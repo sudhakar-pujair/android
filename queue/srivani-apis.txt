@@ -1,0 +1,106 @@
+POST https://tirupatibalaji.ap.gov.in/v1/authenticate
+POST https://tirupatibalaji.ap.gov.in/user/getUserContext
+POST https://tirupatibalaji.ap.gov.in/common/getUserDetail/{userId}
+POST https://tirupatibalaji.ap.gov.in/common/isDonorFlag
+POST https://tirupatibalaji.ap.gov.in/dms/darshansummarySrivaniCurrentDay
+POST https://tirupatibalaji.ap.gov.in/eDonation/trustsandsubtrusts
+POST https://tirupatibalaji.ap.gov.in/dms/getnoOfPersons/{donationAmount}
+POST https://tirupatibalaji.ap.gov.in/dms/validateAmount
+POST https://tirupatibalaji.ap.gov.in/common/getlinkstatus
+# Observed pre-booking gate: one request returns SUCCESS + fresh paymentNonce.
+# The HAR does not establish a queue join/status API, position, FIFO ordering,
+# token expiry, or retry semantics. Do not treat this as a polling endpoint.
+POST https://tirupatibalaji.ap.gov.in/dms/continue
+GET https://tirupatibalaji.ap.gov.in/common/banks
+POST https://tirupatibalaji.ap.gov.in/dms/srivaniCurrentDayDarshanBooking
+
+# Supporting portal configuration observed in the 7 October 2026 HAR.
+# These are not additional booking steps or virtual-queue endpoints.
+POST https://tirupatibalaji.ap.gov.in/common/activeEnv
+GET https://tirupatibalaji.ap.gov.in/content/Timer.json
+POST https://tirupatibalaji.ap.gov.in/common/getTimerProperties
+POST https://tirupatibalaji.ap.gov.in/common/serviceAndRequestTypeIds
+GET https://tirupatibalaji.ap.gov.in/common/getAllCountryDetails
+
+# Payment flow observed in the former ttds captures _18 and _19 (raw files removed).
+# UNION additionally observed in ch/outputs/srivani-full-network.har on 6 October 2026.
+
+# TTD payment initiation: JSON POST with orderId and account/trust/payment fields.
+# Captured pgId="11" (ICICI) and pgId="1" (UNION) use this same endpoint.
+# Includes ttd-auth-token and x-payment-nonce; client initiation timeout is 50 seconds.
+# Returns HTTP 302 with a server-issued Location, not a JSON payment response.
+POST https://tirupatibalaji.ap.gov.in/wlpgpayment/iciciPaymentDetails
+
+# Browser handoff: follow the fresh Location exactly; do not construct/reuse payload.
+# Returns HTML that initializes Paytm checkout, not an API JSON response.
+GET https://tirupatibalaji.ap.gov.in/pg/sendWLPGRequest.jsp?payload={payload}
+
+# Paytm checkout APIs observed with HTTP 200; require the checkout token/context.
+# Merchant configuration.
+POST https://securegw.paytm.in/theia/api/v1/fetchMerchantConfig?mid={mid}
+# Available payment options.
+POST https://securegw.paytm.in/theia/api/v5/fetchPaymentOptions?mid={mid}&orderId={orderId}
+# Payment-method fees and charges.
+POST https://securegw.paytm.in/theia/api/v1/fetchPcfDetails?mid={mid}&orderId={orderId}
+
+# Browser-managed manual UPI payment; observed in the 7 October 2026 HAR.
+# Not replayed by the booking client.
+POST https://securegw.paytm.in/theia/api/v1/vpa/validate
+POST https://securegw.paytm.in/theia/api/v1/processTransaction
+
+# Supporting checkout asset configuration; not payment initiation.
+GET https://securegw.paytm.in/merchantpgpui/checkoutjs/{merchantId}
+
+# Manual payment completion observed in the 7 October 2026 HAR for UNION pgId="1".
+# The browser observes these calls passively; the client does not issue/replay them.
+# Paytm polls this endpoint. HTTP 200 or a generic "Success" is insufficient.
+# Terminal success requires body.txnInfo.STATUS="TXN_SUCCESS", RESPCODE="01",
+# isPollingRequired=false, and INR amount/orderId matching this booking.
+# Saved state at this point: gateway_success_ttd_unverified.
+POST https://securegw.paytm.in/theia/v1/transactionStatus?mid={mid}&orderId={orderId}
+
+# TTD receives Paytm's payment fields/checksum via this callback.
+# Matching successful order/amount after terminal Paytm success, followed by
+# HTTP 302 to the official /index.html#/acknowledgement_Srivani_currentday route,
+# gives saved state payment_completion_observed. This is observed browser
+# completion evidence, not independent settlement or ticket verification.
+POST https://tirupatibalaji.ap.gov.in/wlpgpayment/getPaymentResponsePaytm
+
+# Captured HTTP 200 with all response fields null; not a usable status checker.
+POST https://tirupatibalaji.ap.gov.in/common/getAckDetails/{orderId}/EDON
+
+# History and receipts found in captured JavaScript only; successful responses
+# were not captured. Optional read-only tools are implemented in srivani_recovery.py
+# but remain live-unverified. They never clear guards or confirm ticket issuance.
+POST https://tirupatibalaji.ap.gov.in/eDonation/srivaniAdvanceDarshanHistory/{userId}
+GET https://tirupatibalaji.ap.gov.in/eDonation/getReceipt/{offeringID}
+GET https://tirupatibalaji.ap.gov.in/pdf/edonation/{returned-path}
+# This endpoint's controller consumes JSON despite the Pdf suffix.
+POST https://tirupatibalaji.ap.gov.in/dms/srivaniAdvanceDarshanPdf/{bookingNumber}
+
+# Placeholders above are not captured credentials. HTTP success does not confirm payment.
+# Completion evidence is saved immediately/atomically in private srivani-payment.json.
+# No raw tokens, checksums or UPI details are saved in completion metadata.
+# Merchant/transaction IDs and checksum are correlated in memory, not cryptographically
+# verified. Contradictory valid identities give payment_confirmation_conflict:
+# review is required; mismatch is not a paid result. Duplicate guards remain active.
+# Detection stays active with --no-capture, independently of the capture report.
+# All booking/payment guards remain active; observation adds no requests or network retries.
+# Failed local evidence writes remain pending, retry during checkout, and flush on exit.
+
+# ----------------------------------------------------------------------------
+# Additional Paytm checkout-setup calls seen in tirupatibalaji.ap.gov.in.har
+# (190 KB capture). This HAR stops at UPI method selection: it reaches checkout
+# setup only and never records VPA entry, transactionStatus, or the TTD payment
+# callback. The two endpoints below are supporting infrastructure, NOT payment,
+# status, or booking APIs. They are inventoried for completeness; the client
+# neither issues nor replays them, and they are not useful to reproduce.
+
+# Paytm front-end telemetry logger. Records checkout UI events (API_INIT,
+# API_SUCCESS, FETCHPCF_CALL). No payment effect; no UPI/payer data captured.
+POST https://securegw.paytm.in/ui/uilogger/log?id={clientLogId}
+
+# Checkout headers/bot-protection handshake (Akamai). Supporting asset context,
+# not payment initiation. Observed as the concrete call behind the earlier
+# /merchantpgpui/checkoutjs/{merchantId} entry.
+GET https://securegw.paytm.in/merchantpgpui/headers

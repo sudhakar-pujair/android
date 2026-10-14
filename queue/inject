@@ -1,0 +1,20 @@
+#!/bin/bash
+# Short wrapper for the SRIVANI current-day booking client with queue injection.
+# Bypasses normal /dms/continue flow and injects directly into the queue.
+# Runs from the script's own folder so the relative paths resolve,
+# and forwards extra flags (e.g. ./inject --inject-position 2 --no-ntp).
+cd "$(dirname "$0")" || exit 1
+if [ -x .venv-capture/bin/python ]; then
+  booking_python=.venv-capture/bin/python
+elif [ -x .venv/bin/python ]; then
+  booking_python=.venv/bin/python
+elif command -v python3 >/dev/null 2>&1; then
+  booking_python=python3
+else
+  echo "Python 3 was not found. Install Python 3.10+ and follow the setup in README.md." >&2
+  exit 127
+fi
+exec "$booking_python" srivani_booking.py \
+  --config srivani-config.json \
+  --submit \
+  --inject "$@"

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Booking Automation Launcher</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">TTD</span>
+      <div>
+        <h1>Booking Automation Launcher</h1>
+        <p class="subtitle">Select a branch, pick a sheet, and launch a run</p>
+      </div>
+    </div>
+    <span id="pill" class="pill idle">Idle</span>
+  </header>
+
+  <main class="layout">
+    <section class="controls card">
+      <h2 class="card-title">Configuration</h2>
+
+      <div class="field">
+        <label for="branch">Branch</label>
+        <select id="branch">
+          <option value="retry" selected>Retry (automation-retry)</option>
+          <option value="queue">Queue (automation-queue)</option>
+        </select>
+        <small class="hint">Retry = standard flow · Queue = direct inject mode</small>
+      </div>
+
+      <div class="field">
+        <label for="tab">Sheet tab</label>
+        <select id="tab"></select>
+        <small class="hint">Pilgrim data source from the configured Google Sheet</small>
+      </div>
+
+      <div class="field">
+        <span class="group-label">Flags</span>
+        <label class="check check-bare"><input type="checkbox" id="no_ntp"> <span>No NTP <code>--no-ntp</code></span></label>
+        <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof <code>--show-aadhaar</code></span></label>
+      </div>
+
+      <div class="field inject-group" id="inject-group" hidden>
+        <span class="group-label">Inject <em>(Queue only)</em></span>
+        <label class="check"><input type="checkbox" id="inject"> <span>Inject <code>--inject</code></span></label>
+        <label class="inline">Inject position
+          <input type="number" id="inject_position" min="0" step="1" value="2">
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="start" type="button" class="btn btn-primary">▶ Start</button>
+        <button id="stop" type="button" class="btn btn-ghost" disabled>■ Stop</button>
+      </div>
+
+      <p id="status" class="status"></p>
+    </section>
+
+    <section class="output card">
+      <div class="output-head">
+        <h2 class="card-title">Live output</h2>
+        <button id="clear" type="button" class="btn-mini">Clear</button>
+      </div>
+      <pre id="log"><span class="log-empty">Output will appear here once a run starts…</span></pre>
+    </section>
+  </main>
+
+  <script>
+    const branchSelect = document.getElementById('branch');
+    const tabSelect = document.getElementById('tab');
+    const injectGroup = document.getElementById('inject-group');
+    const injectBox = document.getElementById('inject');
+    const injectPos = document.getElementById('inject_position');
+    const startBtn = document.getElementById('start');
+    const stopBtn = document.getElementById('stop');
+    const statusEl = document.getElementById('status');
+    const logEl = document.getElementById('log');
+    const pill = document.getElementById('pill');
+    const clearBtn = document.getElementById('clear');
+
+    let source = null;
+
+    function setPill(state, text) {
+      pill.className = 'pill ' + state;
+      pill.textContent = text;
+    }
+
+    function currentBranch() {
+      return branchSelect.value;
+    }
+
+    function setStatus(msg, isError) {
+      statusEl.textContent = msg || '';
+      statusEl.classList.toggle('error', !!isError);
+    }
+
+    async function loadConfig() {
+      const branch = currentBranch();
+      const isQueue = branch === 'queue';
+      injectGroup.hidden = !isQueue;
+      // Queue defaults to inject on (its intended mode); still toggleable.
+      // Retry has no inject support, so keep it off.
+      injectBox.checked = isQueue;
+      try {
+        const resp = await fetch('/api/config/' + branch);
+        const data = await resp.json();
+        if (!resp.ok) {
+          setStatus(data.error || 'failed to load config', true);
+          return;
+        }
+        tabSelect.innerHTML = '';
+        data.tabs.forEach(function (name) {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          if (name === data.default_tab) opt.selected = true;
+          tabSelect.appendChild(opt);
+        });
+        if (typeof data.inject_position === 'number') {
+          injectPos.value = data.inject_position;
+        }
+        setStatus('');
+      } catch (err) {
+        setStatus('failed to load config: ' + err, true);
+      }
+    }
+
+    function setRunning(running) {
+      startBtn.disabled = running;
+      stopBtn.disabled = !running;
+      setPill(running ? 'running' : 'idle', running ? 'Running' : 'Idle');
+    }
+
+    function atBottom() {
+      return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
+    }
+
+    function openStream() {
+      if (source) source.close();
+      // EventSource auto-reconnects and sends Last-Event-ID, so the server
+      // resumes from the exact next line — no output is missed or duplicated.
+      source = new EventSource('/stream');
+      source.onmessage = function (event) {
+        const stick = atBottom();
+        logEl.textContent += event.data + '\n';
+        if (stick) logEl.scrollTop = logEl.scrollHeight;
+      };
+      source.addEventListener('end', function (event) {
+        logEl.textContent += '\n[process exited with code ' + event.data + ']\n';
+        logEl.scrollTop = logEl.scrollHeight;
+        setStatus('Finished (exit code ' + event.data + ')');
+        setRunning(false);
+        const code = parseInt(event.data, 10);
+        setPill(code === 0 ? 'idle' : 'error', code === 0 ? 'Finished' : 'Exited ' + event.data);
+        source.close();
+        source = null;
+      });
+      source.onerror = function () {
+        // Let EventSource auto-reconnect (it resends Last-Event-ID). Do not
+        // close the source here, or buffered lines after reconnect are lost.
+        setStatus('Reconnecting to output stream…');
+      };
+    }
+
+    async function start() {
+      const branch = currentBranch();
+      const body = {
+        branch: branch,
+        tab: tabSelect.value,
+        no_ntp: document.getElementById('no_ntp').checked,
+        show_aadhaar: document.getElementById('show_aadhaar').checked,
+        inject: branch === 'queue' && injectBox.checked,
+        inject_position: parseInt(injectPos.value, 10) || 0
+      };
+      try {
+        const resp = await fetch('/api/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          setStatus(data.error || 'failed to start', true);
+          return;
+        }
+        logEl.textContent = '';
+        setStatus('Launched ' + branch + ' / ' + body.tab);
+        setRunning(true);
+        openStream();
+      } catch (err) {
+        setStatus('failed to start: ' + err, true);
+      }
+    }
+
+    async function stop() {
+      try {
+        const resp = await fetch('/api/stop', { method: 'POST' });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          setStatus(data.message || 'failed to stop', true);
+          return;
+        }
+        setStatus('Stopping...');
+      } catch (err) {
+        setStatus('failed to stop: ' + err, true);
+      }
+    }
+
+    branchSelect.addEventListener('change', loadConfig);
+    startBtn.addEventListener('click', start);
+    stopBtn.addEventListener('click', stop);
+    clearBtn.addEventListener('click', function () { logEl.textContent = ''; });
+
+    loadConfig();
+  </script>
+</body>
+</html>

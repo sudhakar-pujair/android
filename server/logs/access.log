@@ -1,0 +1,141 @@
+2026-10-14 18:01:38 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:01:38 WARNING app: config request rejected for 'bogus': invalid branch: 'bogus'
+2026-10-14 18:01:38 INFO app: 127.0.0.1 GET /api/config/bogus -> 400
+2026-10-14 18:01:54 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5000
+2026-10-14 18:01:54 INFO werkzeug: [33mPress CTRL+C to quit[0m
+2026-10-14 18:02:12 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:02:12 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:12] "GET / HTTP/1.1" 200 -
+2026-10-14 18:02:12 INFO app: 127.0.0.1 GET /static/app.css -> 200
+2026-10-14 18:02:12 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:12] "GET /static/app.css HTTP/1.1" 200 -
+2026-10-14 18:02:12 INFO app: 127.0.0.1 GET /api/config/retry -> 200
+2026-10-14 18:02:12 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:12] "GET /api/config/retry HTTP/1.1" 200 -
+2026-10-14 18:02:33 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:02:33 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:33] "GET / HTTP/1.1" 200 -
+2026-10-14 18:02:33 INFO app: 127.0.0.1 GET /static/app.css -> 304
+2026-10-14 18:02:33 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:33] "[36mGET /static/app.css HTTP/1.1[0m" 304 -
+2026-10-14 18:02:33 INFO app: 127.0.0.1 GET /api/config/retry -> 200
+2026-10-14 18:02:33 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:33] "GET /api/config/retry HTTP/1.1" 200 -
+2026-10-14 18:02:33 ERROR app: Unhandled exception on GET /favicon.ico
+Traceback (most recent call last):
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 880, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 854, in dispatch_request
+    self.raise_routing_exception(req)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 463, in raise_routing_exception
+    raise request.routing_exception  # type: ignore[misc]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/ctx.py", line 362, in match_request
+    result = self.url_adapter.match(return_rule=True)  # type: ignore
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/werkzeug/routing/map.py", line 629, in match
+    raise NotFound() from None
+werkzeug.exceptions.NotFound: 404 Not Found: The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.
+2026-10-14 18:02:33 INFO app: 127.0.0.1 GET /favicon.ico -> 500
+2026-10-14 18:02:33 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:02:33] "[35m[1mGET /favicon.ico HTTP/1.1[0m" 500 -
+2026-10-14 18:03:06 INFO app: run 1 started: branch=retry tab=A2 argv=['/Users/sudhakarpujair/Desktop/automation/retry/book', '--tab', 'A2', '--show-aadhaar']
+2026-10-14 18:03:06 INFO app: 127.0.0.1 POST /api/start -> 200
+2026-10-14 18:03:06 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:03:06] "POST /api/start HTTP/1.1" 200 -
+2026-10-14 18:03:06 INFO app: 127.0.0.1 GET /stream -> 200
+2026-10-14 18:03:06 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:03:06] "GET /stream HTTP/1.1" 200 -
+2026-10-14 18:03:11 WARNING app: run 1 exited with code 2
+2026-10-14 18:04:14 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5001
+2026-10-14 18:04:14 INFO werkzeug: [33mPress CTRL+C to quit[0m
+2026-10-14 18:04:16 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5001
+2026-10-14 18:04:16 INFO werkzeug: [33mPress CTRL+C to quit[0m
+2026-10-14 18:04:16 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:04:16 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:04:16] "GET / HTTP/1.1" 200 -
+2026-10-14 18:04:47 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5001
+2026-10-14 18:04:47 INFO werkzeug: [33mPress CTRL+C to quit[0m
+2026-10-14 18:04:57 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:04:57 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:04:57] "GET / HTTP/1.1" 200 -
+2026-10-14 18:04:57 INFO app: 127.0.0.1 GET /static/app.css -> 200
+2026-10-14 18:04:57 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:04:57] "GET /static/app.css HTTP/1.1" 200 -
+2026-10-14 18:04:57 INFO app: 127.0.0.1 GET /api/config/retry -> 200
+2026-10-14 18:04:57 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:04:57] "GET /api/config/retry HTTP/1.1" 200 -
+2026-10-14 18:04:57 ERROR app: Unhandled exception on GET /favicon.ico
+Traceback (most recent call last):
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 880, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 854, in dispatch_request
+    self.raise_routing_exception(req)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 463, in raise_routing_exception
+    raise request.routing_exception  # type: ignore[misc]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/ctx.py", line 362, in match_request
+    result = self.url_adapter.match(return_rule=True)  # type: ignore
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/werkzeug/routing/map.py", line 629, in match
+    raise NotFound() from None
+werkzeug.exceptions.NotFound: 404 Not Found: The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.
+2026-10-14 18:04:57 INFO app: 127.0.0.1 GET /favicon.ico -> 500
+2026-10-14 18:04:57 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:04:57] "[35m[1mGET /favicon.ico HTTP/1.1[0m" 500 -
+2026-10-14 18:06:19 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5001
+2026-10-14 18:06:19 INFO werkzeug: [33mPress CTRL+C to quit[0m
+2026-10-14 18:06:22 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:06:22 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:06:22] "GET / HTTP/1.1" 200 -
+2026-10-14 18:06:22 INFO app: 127.0.0.1 GET /static/app.css -> 200
+2026-10-14 18:06:22 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:06:22] "GET /static/app.css HTTP/1.1" 200 -
+2026-10-14 18:06:22 INFO app: 127.0.0.1 GET /api/config/retry -> 200
+2026-10-14 18:06:22 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:06:22] "GET /api/config/retry HTTP/1.1" 200 -
+2026-10-14 18:06:22 ERROR app: Unhandled exception on GET /favicon.ico
+Traceback (most recent call last):
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 880, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 854, in dispatch_request
+    self.raise_routing_exception(req)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 463, in raise_routing_exception
+    raise request.routing_exception  # type: ignore[misc]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/ctx.py", line 362, in match_request
+    result = self.url_adapter.match(return_rule=True)  # type: ignore
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/werkzeug/routing/map.py", line 629, in match
+    raise NotFound() from None
+werkzeug.exceptions.NotFound: 404 Not Found: The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.
+2026-10-14 18:06:22 INFO app: 127.0.0.1 GET /favicon.ico -> 500
+2026-10-14 18:06:22 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:06:22] "[35m[1mGET /favicon.ico HTTP/1.1[0m" 500 -
+2026-10-14 18:07:39 INFO werkzeug: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5001
+2026-10-14 18:07:39 INFO werkzeug: [33mPress CTRL+C to quit[0m
+2026-10-14 18:07:45 INFO app: 127.0.0.1 GET / -> 200
+2026-10-14 18:07:45 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:07:45] "GET / HTTP/1.1" 200 -
+2026-10-14 18:07:45 INFO app: 127.0.0.1 GET /static/app.css -> 304
+2026-10-14 18:07:45 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:07:45] "[36mGET /static/app.css HTTP/1.1[0m" 304 -
+2026-10-14 18:07:45 INFO app: 127.0.0.1 GET /api/config/retry -> 200
+2026-10-14 18:07:45 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:07:45] "GET /api/config/retry HTTP/1.1" 200 -
+2026-10-14 18:07:45 ERROR app: Unhandled exception on GET /favicon.ico
+Traceback (most recent call last):
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 880, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 854, in dispatch_request
+    self.raise_routing_exception(req)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/app.py", line 463, in raise_routing_exception
+    raise request.routing_exception  # type: ignore[misc]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/flask/ctx.py", line 362, in match_request
+    result = self.url_adapter.match(return_rule=True)  # type: ignore
+  File "/Users/sudhakarpujair/Desktop/automation/server/.venv/lib/python3.14/site-packages/werkzeug/routing/map.py", line 629, in match
+    raise NotFound() from None
+werkzeug.exceptions.NotFound: 404 Not Found: The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.
+2026-10-14 18:07:45 INFO app: 127.0.0.1 GET /favicon.ico -> 500
+2026-10-14 18:07:45 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:07:45] "[35m[1mGET /favicon.ico HTTP/1.1[0m" 500 -
+2026-10-14 18:08:00 INFO app: run 1 started: branch=retry tab=A2 argv=['/Users/sudhakarpujair/Desktop/automation/retry/book', '--tab', 'A2', '--show-aadhaar']
+2026-10-14 18:08:00 INFO app: 127.0.0.1 POST /api/start -> 200
+2026-10-14 18:08:00 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:08:00] "POST /api/start HTTP/1.1" 200 -
+2026-10-14 18:08:00 INFO app: 127.0.0.1 GET /stream -> 200
+2026-10-14 18:08:00 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:08:00] "GET /stream HTTP/1.1" 200 -
+2026-10-14 18:08:05 WARNING app: run 1 exited with code 2
+2026-10-14 18:10:16 INFO app: 127.0.0.1 GET /api/config/queue -> 200
+2026-10-14 18:10:16 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:10:16] "GET /api/config/queue HTTP/1.1" 200 -
+2026-10-14 18:10:18 INFO app: run 2 started: branch=queue tab=A1 argv=['/Users/sudhakarpujair/Desktop/automation/queue/book', '--tab', 'A1', '--show-aadhaar', '--inject', '--inject-position', '2']
+2026-10-14 18:10:18 INFO app: 127.0.0.1 POST /api/start -> 200
+2026-10-14 18:10:18 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:10:18] "POST /api/start HTTP/1.1" 200 -
+2026-10-14 18:10:18 INFO app: 127.0.0.1 GET /stream -> 200
+2026-10-14 18:10:18 INFO werkzeug: 127.0.0.1 - - [14/Oct/2026 18:10:18] "GET /stream HTTP/1.1" 200 -
+2026-10-14 18:10:25 WARNING app: run 2 exited with code 2

@@ -7,6 +7,10 @@
   "terms_accepted": true,
   "continue_race_count": 5,
   "continue_timeout_seconds": 20,
+  "initiate_payment": true,
+  "open_payment_page": true,
+  "payment_browser_mode": "persistent-tab",
+  "payment_remote_debugging_port": 9333,
   "booking_parameters": {
     "slot_id": 31,
     "slot_name": null,

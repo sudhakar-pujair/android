@@ -186,10 +186,14 @@ def logout():
     return redirect(url_for("login"))
 
 
-# Hard-coded branch -> worktree directory map.
+# Branch -> worktree directory map. The worktrees are siblings of this
+# server directory (i.e. <project_root>/retry and <project_root>/queue), so we
+# resolve them relative to this file rather than hard-coding an absolute path.
+# Override with env vars RETRY_WORKTREE / QUEUE_WORKTREE if your layout differs.
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRANCHES = {
-    "retry": "/Users/sudhakarpujair/Desktop/automation/retry",
-    "queue": "/Users/sudhakarpujair/Desktop/automation/queue",
+    "retry": os.environ.get("RETRY_WORKTREE", os.path.join(_PROJECT_ROOT, "retry")),
+    "queue": os.environ.get("QUEUE_WORKTREE", os.path.join(_PROJECT_ROOT, "queue")),
 }
 
 # Default inject position used when a branch config omits inject_position.

@@ -112,10 +112,41 @@
     const clearBtn = document.getElementById('clear');
 
     let source = null;
+    // True when the form has unsaved changes. Start is blocked until the user
+    // clicks "Save settings", so a run always reflects what was saved.
+    let dirty = false;
+    let running = false;
+    // When true, programmatic form changes (during config load / restore) are
+    // ignored by markDirty so they don't wrongly block Start.
+    let suppressDirty = false;
 
     function setPill(state, text) {
       pill.className = 'pill ' + state;
       pill.textContent = text;
+    }
+
+    // Reflect the dirty state in the UI: block Start while there are unsaved
+    // changes and tell the user to save first.
+    function updateStartState() {
+      startBtn.disabled = running || dirty;
+      if (!running && dirty) {
+        startBtn.title = 'Save settings before starting';
+      } else {
+        startBtn.title = '';
+      }
+    }
+
+    function markDirty() {
+      if (suppressDirty) return;
+      if (dirty) return;
+      dirty = true;
+      updateStartState();
+      setStatus('Unsaved changes — click “Save settings” before starting.', true);
+    }
+
+    function markClean() {
+      dirty = false;
+      updateStartState();
     }
 
     function currentBranch() {
@@ -165,10 +196,11 @@
       }
     }
 
-    function setRunning(running) {
-      startBtn.disabled = running;
-      stopBtn.disabled = !running;
-      setPill(running ? 'running' : 'idle', running ? 'Running' : 'Idle');
+    function setRunning(isRunning) {
+      running = isRunning;
+      stopBtn.disabled = !isRunning;
+      setPill(isRunning ? 'running' : 'idle', isRunning ? 'Running' : 'Idle');
+      updateStartState();
     }
 
     // A "Remaining Time HH:MM:SS ..." countdown tick (the booking script emits
@@ -233,6 +265,10 @@
     }
 
     async function start() {
+      if (dirty) {
+        setStatus('Please save your settings before starting.', true);
+        return;
+      }
       const branch = currentBranch();
       const body = {
         branch: branch,
@@ -346,15 +382,25 @@
     // loadConfig() is async; re-apply saved settings once it has finished so
     // our values win over the freshly-loaded defaults.
     async function loadConfigAndRestore() {
-      await loadConfig();
-      applySettings(readSettings());
+      // Programmatic field changes during loadConfig()/applySettings() fire
+      // 'change'/'input' events that would wrongly mark the form dirty. Suppress
+      // dirtying for the duration of the restore; the caller sets the final
+      // state explicitly (clean on first load, dirty on a branch switch).
+      suppressDirty = true;
+      try {
+        await loadConfig();
+        applySettings(readSettings());
+      } finally {
+        suppressDirty = false;
+      }
     }
 
     branchSelect.addEventListener('change', function () {
-      // Switching branch just reloads that branch's tabs/defaults and re-applies
+      // Switching branch reloads that branch's tabs/defaults and re-applies
       // any previously saved field values. Nothing is persisted until the user
-      // clicks "Save settings".
-      loadConfigAndRestore();
+      // clicks "Save settings", so mark the form dirty (Start stays blocked
+      // until they save).
+      loadConfigAndRestore().then(markDirty);
     });
     startBtn.addEventListener('click', start);
     stopBtn.addEventListener('click', stop);
@@ -390,8 +436,22 @@
     const saveBtn = document.getElementById('save-settings');
     saveBtn.addEventListener('click', function () {
       saveSettings();
+      markClean();
       setStatus('Settings saved.');
     });
+
+    // Any change to a configuration control marks the form dirty, which blocks
+    // Start until the user saves. Covers the tab, all flags, inject position,
+    // and retry-count inputs. (Branch changes are handled in the branch
+    // listener below so the dirty flag is set after loadConfigAndRestore.)
+    ['tab', 'no_ntp', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
+      .forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.addEventListener('change', markDirty);
+          el.addEventListener('input', markDirty);
+        }
+      });
 
     // On first load, restore the saved branch BEFORE loading its config so the
     // correct branch's tabs/defaults are fetched, then re-apply field values.

@@ -110,7 +110,9 @@ def main():
                 # second barrier; route.fetch below still targets localhost.
                 checkout.context = browser.new_context(service_workers="block", offline=True)
                 checkout.context.on("page", lambda page: page.on("pageerror", lambda error: errors.append(str(error))))
-                checkout.page = checkout.context.new_page()
+                # open() now creates the checkout page itself; the fixture's
+                # mid-flow checkout.page.close() targets that page.
+                checkout.page = None
                 deadline = time.monotonic() + 15
                 checkout.browser = SimpleNamespace(is_connected=lambda: time.monotonic() < deadline and
                                                   (not states or states[-1] != "payment_completion_observed"))

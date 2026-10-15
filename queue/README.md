@@ -150,6 +150,9 @@ These optional fields can be merged into your existing config:
   "payment_gateway": "ICICI",
   "initiate_payment": true,
   "open_payment_page": true,
+  "payment_browser_mode": "persistent-tab",
+  "payment_remote_debugging_port": 9333,
+  "payment_user_data_dir": null,
   "icici_payment": {
     "user_id": "a",
     "address": ""
@@ -168,6 +171,15 @@ resolved from the live bank list and carried into the payment payload.
 The amount is the validated booking total. All fields except the new order ID are
 prepared before booking. Only an unambiguous top-level `orderId` response proceeds
 to payment; conflicting or unfamiliar replies stay unknown.
+
+`payment_browser_mode` (default `"persistent-tab"`) controls how checkout opens.
+In `persistent-tab` mode a single Chrome is launched once with a dedicated profile
+dir and kept running in the background; each run attaches to it and opens checkout
+as a new tab in that one window. `payment_remote_debugging_port` (default `9333`)
+is the port that Chrome exposes for the attach, and `payment_user_data_dir`
+(default `null` → `~/.ttd-booking/payment-profile`) is that profile dir. Set
+`payment_browser_mode` to `"window"` to fall back to launching a fresh browser
+window each run.
 
 Set `payment_browser_channel` to `"chrome"` or `"msedge"` to use that installed
 browser instead of Playwright Chromium. A separate temporary profile is used.

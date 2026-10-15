@@ -1636,6 +1636,8 @@ def main(argv=None) -> int:
                         help="Do not query NTP for the clock offset; use the TTD Date-header offset.")
     parser.add_argument("--ntp-server", default=None,
                         help=f"NTP server for the clock-offset query (default: {DEFAULT_NTP_SERVER}).")
+    parser.add_argument("--continue-race-count", type=int, default=None,
+                        help="Override continue_race_count from config (number of concurrent /dms/continue attempts; retry branch 'retry times').")
     args = parser.parse_args(argv)
     capture_stack = ExitStack()
     try:
@@ -1644,6 +1646,8 @@ def main(argv=None) -> int:
             raise BookingError("Configuration must be a JSON object.")
         if args.gateway is not None and isinstance(config, dict):
             config["payment_gateway"] = args.gateway
+        if args.continue_race_count is not None and isinstance(config, dict):
+            config["continue_race_count"] = args.continue_race_count
         # Load once before validation/login so the existing booking checks still apply.
         sheet_url = sheet_source.resolve_tab_url(config, args.tab)
         if sheet_url:

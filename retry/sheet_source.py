@@ -12,10 +12,11 @@ The sheet has two blocks on one tab:
      columns (e.g. "Age Calculator") are ignored.
 
   2. A credentials block under a header row:
-       Username | Password | UPI ID
+       Username | Password | UPI ID | payment_gateway
      with the values in the row directly beneath it.
 
-load_sheet() returns {"pilgrims": [...], "username", "password", "upi_vpa"}.
+load_sheet() returns {"pilgrims": [...], "username", "password", "upi_vpa",
+"payment_gateway"}.
 Fields that are absent in the sheet are omitted so the caller keeps its JSON
 / env values for them. The pilgrim dicts match srivani_booking.prepare()'s
 shape, so all existing validation (Aadhaar Verhoeff, gender, dedupe, 1-4
@@ -56,6 +57,8 @@ CRED_HEADERS = {
     "username": "username", "user": "username", "email": "username", "loginid": "username",
     "password": "password", "pass": "password", "pwd": "password",
     "upiid": "upi_vpa", "upi": "upi_vpa", "vpa": "upi_vpa", "upivpa": "upi_vpa",
+    "paymentgateway": "payment_gateway", "gateway": "payment_gateway",
+    "bank": "payment_gateway", "paymentbank": "payment_gateway",
 }
 
 
@@ -199,7 +202,7 @@ def parse_credentials(rows: list[list[str]]) -> dict:
     header_index, mapping = found
     # Only treat it as the credentials block if it actually maps a credential
     # header (not just an incidental "email"/"user" column in the pilgrim area).
-    if not ({"username", "password", "upi_vpa"} & set(mapping.values())):
+    if not ({"username", "password", "upi_vpa", "payment_gateway"} & set(mapping.values())):
         return creds
     for row in rows[header_index + 1:]:
         if not any(cell for cell in row):
@@ -213,7 +216,7 @@ def parse_credentials(rows: list[list[str]]) -> dict:
 
 
 def load_sheet(url: str, timeout: int = 30) -> dict:
-    """Fetch and parse the published sheet into {pilgrims, username?, password?, upi_vpa?}."""
+    """Fetch and parse the published sheet into {pilgrims, username?, password?, upi_vpa?, payment_gateway?}."""
     rows = _rows(fetch_csv(url, timeout))
     if not any(any(cell for cell in row) for row in rows):
         raise SheetError("The sheet appears to be empty.")

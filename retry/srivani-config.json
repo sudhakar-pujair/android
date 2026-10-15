@@ -2,7 +2,6 @@
   "darshan_date": "today",
   "darshan_price_per_person": 500,
   "donation_per_person": 10000,
-  "payment_gateway": "UNION",
   "indian_citizenship_declared": true,
   "corpus_split_accepted": true,
   "terms_accepted": true,

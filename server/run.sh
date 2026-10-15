@@ -10,6 +10,17 @@
 # The server runs detached; its console output goes to logs/server.log.
 # Application access/error logs are written to logs/access.log and
 # logs/error.log by app.py itself.
+#
+# Authentication (set these in the environment before starting; never commit
+# real values):
+#   APP_USERNAME     Login username. Optional; defaults to "admin".
+#   APP_PASSWORD     Login password. REQUIRED to protect the app — if unset,
+#                    login is disabled and the app is left UNPROTECTED.
+#   APP_SECRET_KEY   Secret used to sign session cookies. Set this so sessions
+#                    survive a restart; if unset, a random key is generated at
+#                    startup and users are logged out on every restart.
+# Example:
+#   APP_USERNAME=admin APP_PASSWORD=... APP_SECRET_KEY=... ./run.sh start
 set -euo pipefail
 
 cd "$(dirname "$0")"

@@ -6,7 +6,7 @@
   <title>Booking Automation Launcher</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body class="theme-light">
   <header class="topbar">
     <div class="brand">
       <span class="logo">TTD</span>
@@ -15,7 +15,12 @@
         <p class="subtitle">Select a branch, pick a sheet, and launch a run</p>
       </div>
     </div>
-    <span id="pill" class="pill idle">Idle</span>
+    <div class="topbar-actions">
+      <span id="pill" class="pill idle">Idle</span>
+      <form method="post" action="/logout" class="logout-form">
+        <button type="submit" class="btn-mini">Log out</button>
+      </form>
+    </div>
   </header>
 
   <main class="layout">
@@ -51,18 +56,41 @@
         </label>
       </div>
 
+      <div class="field inject-group" id="retry-count-group" hidden>
+        <span class="group-label">Retry times <em>(Retry only)</em></span>
+        <label class="inline" for="retry-count">Retry times
+          <input type="number" id="retry-count" min="1" max="10" step="1" value="5">
+        </label>
+        <small class="hint">How many concurrent <code>/dms/continue</code> attempts fire to grab a payment nonce (the retry branch <code>continue_race_count</code>).</small>
+      </div>
+
+      <div class="actions">
+        <button id="save-settings" type="button" class="btn btn-ghost">💾 Save settings</button>
+      </div>
+
       <div class="actions">
         <button id="start" type="button" class="btn btn-primary">▶ Start</button>
         <button id="stop" type="button" class="btn btn-ghost" disabled>■ Stop</button>
       </div>
 
       <p id="status" class="status"></p>
+
+      <div class="field theme-field">
+        <label for="theme-select">Theme</label>
+        <select id="theme-select" aria-label="Theme">
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+        </select>
+      </div>
     </section>
 
     <section class="output card">
       <div class="output-head">
         <h2 class="card-title">Live output</h2>
-        <button id="clear" type="button" class="btn-mini">Clear</button>
+        <div class="output-actions">
+          <button id="copy" type="button" class="btn-mini">Copy</button>
+          <button id="clear" type="button" class="btn-mini">Clear</button>
+        </div>
       </div>
       <pre id="log"><span class="log-empty">Output will appear here once a run starts…</span></pre>
     </section>
@@ -74,6 +102,8 @@
     const injectGroup = document.getElementById('inject-group');
     const injectBox = document.getElementById('inject');
     const injectPos = document.getElementById('inject_position');
+    const retryCountGroup = document.getElementById('retry-count-group');
+    const retryCount = document.getElementById('retry-count');
     const startBtn = document.getElementById('start');
     const stopBtn = document.getElementById('stop');
     const statusEl = document.getElementById('status');
@@ -101,6 +131,8 @@
       const branch = currentBranch();
       const isQueue = branch === 'queue';
       injectGroup.hidden = !isQueue;
+      // Retry times is retry-only; the fetch below confirms via supports_retry_count.
+      retryCountGroup.hidden = branch !== 'retry';
       // Queue defaults to inject on (its intended mode); still toggleable.
       // Retry has no inject support, so keep it off.
       injectBox.checked = isQueue;
@@ -122,6 +154,11 @@
         if (typeof data.inject_position === 'number') {
           injectPos.value = data.inject_position;
         }
+        // Retry times is a retry-only control; show it and prefill from config.
+        retryCountGroup.hidden = !data.supports_retry_count;
+        if (data.supports_retry_count && typeof data.continue_race_count === 'number') {
+          retryCount.value = data.continue_race_count;
+        }
         setStatus('');
       } catch (err) {
         setStatus('failed to load config: ' + err, true);
@@ -132,6 +169,23 @@
       startBtn.disabled = running;
       stopBtn.disabled = !running;
       setPill(running ? 'running' : 'idle', running ? 'Running' : 'Idle');
+    }
+
+    // A "Remaining Time HH:MM:SS ..." countdown tick (the booking script emits
+    // one per second). The leading whitespace matches the script's indent.
+    function isCountdown(line) {
+      return /^\s*Remaining Time \d{2}:\d{2}:\d{2}\b/.test(line);
+    }
+
+    // True when the last line currently in the log is a countdown tick, so the
+    // next countdown tick can overwrite it rather than append.
+    function lastLineIsCountdown() {
+      const text = logEl.textContent;
+      if (!text.endsWith('\n')) return false;
+      const trimmed = text.slice(0, -1);
+      const cut = trimmed.lastIndexOf('\n');
+      const last = cut === -1 ? trimmed : trimmed.slice(cut + 1);
+      return isCountdown(last);
     }
 
     function atBottom() {
@@ -145,7 +199,20 @@
       source = new EventSource('/stream');
       source.onmessage = function (event) {
         const stick = atBottom();
-        logEl.textContent += event.data + '\n';
+        const line = event.data;
+        // Collapse the per-second "Remaining Time" countdown into one line that
+        // updates in place: if this line and the previous one are both the
+        // countdown, overwrite the previous line instead of appending a new one.
+        if (isCountdown(line) && lastLineIsCountdown()) {
+          const text = logEl.textContent;
+          // Drop the trailing newline, then everything back to (and incl.) the
+          // newline before the last line, i.e. replace just the last line.
+          const trimmed = text.slice(0, -1);
+          const cut = trimmed.lastIndexOf('\n');
+          logEl.textContent = trimmed.slice(0, cut + 1) + line + '\n';
+        } else {
+          logEl.textContent += line + '\n';
+        }
         if (stick) logEl.scrollTop = logEl.scrollHeight;
       };
       source.addEventListener('end', function (event) {
@@ -175,6 +242,10 @@
         inject: branch === 'queue' && injectBox.checked,
         inject_position: parseInt(injectPos.value, 10) || 0
       };
+      // Retry times only applies to the retry branch; omit it otherwise.
+      if (branch === 'retry') {
+        body.continue_race_count = parseInt(retryCount.value, 10);
+      }
       try {
         const resp = await fetch('/api/start', {
           method: 'POST',
@@ -209,12 +280,157 @@
       }
     }
 
-    branchSelect.addEventListener('change', loadConfig);
+    // ---- Persist form settings across reloads (browser localStorage) ----
+    // On reload the form would otherwise reset to server/config defaults. We
+    // remember the user's last choices and re-apply them after loadConfig()
+    // has populated the branch-specific defaults and tab list.
+    const SETTINGS_KEY = 'bookingLauncherSettings';
+
+    function saveSettings() {
+      const settings = {
+        branch: branchSelect.value,
+        tab: tabSelect.value,
+        no_ntp: document.getElementById('no_ntp').checked,
+        show_aadhaar: document.getElementById('show_aadhaar').checked,
+        inject_position: injectPos.value,
+        retry_count: retryCount.value
+      };
+      // Only persist the Inject choice when it is meaningful (queue branch).
+      // Saving it from the retry branch (where inject is forced off) would
+      // store `false` and wrongly override queue's checked-by-default later.
+      if (currentBranch() === 'queue') {
+        settings.inject = injectBox.checked;
+      }
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (err) {
+        /* storage unavailable (private mode / disabled) — just skip persisting */
+      }
+    }
+
+    function readSettings() {
+      try {
+        return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || null;
+      } catch (err) {
+        return null;
+      }
+    }
+
+    // Apply saved values on top of the defaults loadConfig() just set. Only
+    // apply a saved tab if it still exists for this branch; otherwise keep the
+    // server default. Checkboxes/numbers are applied as-is.
+    function applySettings(settings) {
+      if (!settings) return;
+      if (settings.tab) {
+        const hasTab = Array.from(tabSelect.options)
+          .some(function (o) { return o.value === settings.tab; });
+        if (hasTab) tabSelect.value = settings.tab;
+      }
+      if (typeof settings.no_ntp === 'boolean') {
+        document.getElementById('no_ntp').checked = settings.no_ntp;
+      }
+      if (typeof settings.show_aadhaar === 'boolean') {
+        document.getElementById('show_aadhaar').checked = settings.show_aadhaar;
+      }
+      // Inject only matters for the queue branch (the group is hidden otherwise).
+      if (!injectGroup.hidden && typeof settings.inject === 'boolean') {
+        injectBox.checked = settings.inject;
+      }
+      if (settings.inject_position) injectPos.value = settings.inject_position;
+      // Retry times only matters for the retry branch (group hidden otherwise).
+      if (!retryCountGroup.hidden && settings.retry_count) {
+        retryCount.value = settings.retry_count;
+      }
+    }
+
+    // loadConfig() is async; re-apply saved settings once it has finished so
+    // our values win over the freshly-loaded defaults.
+    async function loadConfigAndRestore() {
+      await loadConfig();
+      applySettings(readSettings());
+    }
+
+    branchSelect.addEventListener('change', function () {
+      // Switching branch just reloads that branch's tabs/defaults and re-applies
+      // any previously saved field values. Nothing is persisted until the user
+      // clicks "Save settings".
+      loadConfigAndRestore();
+    });
     startBtn.addEventListener('click', start);
     stopBtn.addEventListener('click', stop);
     clearBtn.addEventListener('click', function () { logEl.textContent = ''; });
 
-    loadConfig();
+    // Copy the full live-output log to the clipboard. Uses the async Clipboard
+    // API when available (localhost counts as a secure context), with a
+    // document.execCommand fallback for older browsers.
+    const copyBtn = document.getElementById('copy');
+    copyBtn.addEventListener('click', async function () {
+      const text = logEl.textContent;
+      if (!text) { setStatus('Nothing to copy.'); return; }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        setStatus('Output copied to clipboard.');
+      } catch (err) {
+        setStatus('Could not copy output: ' + err, true);
+      }
+    });
+
+    // Explicit Save: settings persist only when the user clicks this button.
+    const saveBtn = document.getElementById('save-settings');
+    saveBtn.addEventListener('click', function () {
+      saveSettings();
+      setStatus('Settings saved.');
+    });
+
+    // On first load, restore the saved branch BEFORE loading its config so the
+    // correct branch's tabs/defaults are fetched, then re-apply field values.
+    (function init() {
+      const settings = readSettings();
+      if (settings && settings.branch) {
+        const hasBranch = Array.from(branchSelect.options)
+          .some(function (o) { return o.value === settings.branch; });
+        if (hasBranch) branchSelect.value = settings.branch;
+      }
+      loadConfigAndRestore();
+    })();
+  </script>
+
+  <script>
+    // Neumorphism theme toggle (A = dark, B = light), additive and separate
+    // from the app logic above. Shares the login page's localStorage key so
+    // login and dashboard honour the same choice. Does not touch app state.
+    (function () {
+      var body = document.body;
+      var select = document.getElementById('theme-select');
+      var STORAGE_KEY = 'loginTheme';
+
+      function applyTheme(theme) {
+        var t = theme === 'light' ? 'light' : 'dark';
+        body.classList.toggle('theme-light', t === 'light');
+        body.classList.toggle('theme-dark', t === 'dark');
+        if (select) select.value = t;
+        try { localStorage.setItem(STORAGE_KEY, t); } catch (e) { /* ignore */ }
+      }
+
+      var saved = null;
+      try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+      applyTheme(saved || 'light');
+
+      if (select) {
+        select.addEventListener('change', function () { applyTheme(select.value); });
+      }
+    })();
   </script>
 </body>
 </html>

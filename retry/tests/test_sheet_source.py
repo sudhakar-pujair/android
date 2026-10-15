@@ -30,6 +30,17 @@ class SheetSourceTests(unittest.TestCase):
         self.assertEqual(data, {"pilgrims": [PERSON], "username": "sheet@example.invalid",
                                 "password": "sheet-secret", "upi_vpa": "test@bank"})
 
+    def test_credentials_block_reads_payment_gateway_when_present(self):
+        rows = sheets._rows("Username,Password,UPI ID,payment_gateway\n"
+                            "sheet@example.invalid,sheet-secret,test@bank,UNION\n")
+        creds = sheets.parse_credentials(rows)
+        self.assertEqual(creds["payment_gateway"], "UNION")
+
+    def test_credentials_block_omits_payment_gateway_when_absent(self):
+        rows = sheets._rows("Username,Password,UPI ID\n"
+                            "sheet@example.invalid,sheet-secret,test@bank\n")
+        self.assertNotIn("payment_gateway", sheets.parse_credentials(rows))
+
     def test_one_to_four_pilgrims_and_optional_credentials(self):
         for count in range(1, 5):
             text = CSV.splitlines()[0] + "\n" + "\n".join([CSV.splitlines()[1]] * count)

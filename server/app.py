@@ -7,14 +7,26 @@ This app does NOT modify any file inside the retry/queue worktrees; it only
 reads their config and runs their executable `book` launcher.
 """
 
+import hmac
 import json
 import logging
 import os
+import secrets
 import subprocess
 import threading
+from functools import wraps
 from logging.handlers import RotatingFileHandler
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 app = Flask(__name__)
 
@@ -78,6 +90,102 @@ def _log_exception(exc):
     app.logger.exception("Unhandled exception on %s %s", request.method, request.path)
     return jsonify({"ok": False, "error": "internal server error"}), 500
 
+
+# ---------- Session-based authentication ----------
+# Secret key for signing session cookies. Prefer the env var so sessions
+# survive a restart; otherwise fall back to a random key and warn.
+_secret_key = os.environ.get("APP_SECRET_KEY")
+if not _secret_key:
+    _secret_key = secrets.token_hex(32)
+    app.logger.warning(
+        "APP_SECRET_KEY is not set; using a random key. Sessions will NOT "
+        "persist across restarts. Set APP_SECRET_KEY to keep users logged in."
+    )
+app.secret_key = _secret_key
+
+# Credentials. Default to admin/admin so the app works out of the box; the
+# env vars APP_USERNAME / APP_PASSWORD override them. These defaults are NOT
+# secure — set the env vars (or move to a sheet/secret store) before exposing
+# the app beyond localhost.
+APP_USERNAME = os.environ.get("APP_USERNAME", "admin")
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "admin")
+if not os.environ.get("APP_PASSWORD"):
+    app.logger.warning(
+        "APP_PASSWORD is not set; using the default password 'admin'. This is "
+        "insecure — set APP_PASSWORD before exposing the app beyond localhost."
+    )
+
+# Routes whose auth failure should return JSON 401 instead of an HTML
+# redirect (API + SSE endpoints consumed by fetch/EventSource).
+_API_ENDPOINTS = {"api_config", "api_start", "stream", "api_stop"}
+
+
+def _check_credentials(username, password):
+    """Constant-time compare of submitted credentials against the configured
+    ones. Returns False when APP_PASSWORD is unset (nothing to match)."""
+    if not APP_PASSWORD:
+        return False
+    user_ok = hmac.compare_digest(username or "", APP_USERNAME)
+    pass_ok = hmac.compare_digest(password or "", APP_PASSWORD)
+    return user_ok and pass_ok
+
+
+def _is_safe_next(target):
+    """Allow only local paths to prevent open-redirect: must start with a
+    single '/' and must not be scheme-relative ('//') or contain a scheme."""
+    if not target or not target.startswith("/"):
+        return False
+    if target.startswith("//"):
+        return False
+    if "://" in target or "\\" in target:
+        return False
+    return True
+
+
+def login_required(view):
+    """Require an authenticated session. Page routes redirect to /login;
+    API/stream routes return a JSON 401."""
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("logged_in"):
+            if request.endpoint in _API_ENDPOINTS:
+                return jsonify({"ok": False, "error": "authentication required"}), 401
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    next_param = request.values.get("next", "")
+    if request.method == "POST":
+        username = request.form.get("username", "")
+        password = request.form.get("password", "")
+        if _check_credentials(username, password):
+            session.permanent = True
+            session["logged_in"] = True
+            app.logger.info("login success for user %r", username)
+            target = request.form.get("next", "")
+            if _is_safe_next(target):
+                return redirect(target)
+            return redirect(url_for("index"))
+        # Never log the attempted password.
+        app.logger.warning("login failed for user %r", username)
+        error = "Invalid username or password."
+        return render_template("login.html", error=error, next=next_param), 401
+    return render_template("login.html", error=error, next=next_param)
+
+
+@app.route("/logout", methods=["GET", "POST"])
+def logout():
+    session.clear()
+    app.logger.info("logout")
+    return redirect(url_for("login"))
+
+
 # Hard-coded branch -> worktree directory map.
 BRANCHES = {
     "retry": "/Users/sudhakarpujair/Desktop/automation/retry",
@@ -86,6 +194,10 @@ BRANCHES = {
 
 # Default inject position used when a branch config omits inject_position.
 DEFAULT_INJECT_POSITION = 2
+
+# Default continue_race_count ("retry times") used when the retry branch
+# config omits it. Matches the retry branch's current srivani-config.json.
+DEFAULT_CONTINUE_RACE_COUNT = 5
 
 
 class RunState:
@@ -144,14 +256,23 @@ def load_branch_config(branch):
         "default_tab": sheet.get("default_tab"),
         "inject_position": config.get("inject_position", DEFAULT_INJECT_POSITION),
         "supports_inject": branch == "queue",
+        "continue_race_count": config.get(
+            "continue_race_count", DEFAULT_CONTINUE_RACE_COUNT
+        ),
+        "supports_retry_count": branch == "retry",
     }
 
 
-def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position):
+def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
+               continue_race_count=None):
     """Validate inputs and build the argv list for the branch's book script.
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
-    branch's sheet.tabs allowlist), or inject requested for the retry branch.
+    branch's sheet.tabs allowlist), inject requested for the retry branch, or
+    an out-of-range retry count on the retry branch. A continue_race_count
+    passed for a non-retry branch is ignored (not an error). The payment bank
+    is NOT set here: it comes from the Google Sheet's payment_gateway column
+    (read by the booking script), so no --gateway flag is passed.
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
@@ -172,6 +293,14 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position):
     if inject and branch == "queue":
         argv.append("--inject")
         argv.extend(["--inject-position", str(int(inject_position))])
+    if branch == "retry" and continue_race_count is not None:
+        try:
+            count = int(continue_race_count)
+        except (TypeError, ValueError):
+            raise BranchError("retry times must be an integer between 1 and 10")
+        if count < 1 or count > 10:
+            raise BranchError("retry times must be an integer between 1 and 10")
+        argv.extend(["--continue-race-count", str(count)])
     return argv
 
 
@@ -200,9 +329,11 @@ def _reader(process, run_id):
                 app.logger.warning("run %s exited with code %s", run_id, code)
 
 
-def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position):
+def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
+              continue_race_count=None):
     """Start the branch's book script. Returns (ok, error_message)."""
-    argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position)
+    argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
+                      continue_race_count)
 
     with state.lock:
         if state.running:
@@ -255,11 +386,13 @@ def stop_run():
 
 
 @app.route("/")
+@login_required
 def index():
     return render_template("index.html")
 
 
 @app.route("/api/config/<branch>")
+@login_required
 def api_config(branch):
     try:
         return jsonify(load_branch_config(branch))
@@ -272,6 +405,7 @@ def api_config(branch):
 
 
 @app.route("/api/start", methods=["POST"])
+@login_required
 def api_start():
     body = request.get_json(silent=True) or {}
     branch = body.get("branch")
@@ -281,10 +415,12 @@ def api_start():
     show_aadhaar = bool(body.get("show_aadhaar"))
     inject = bool(body.get("inject"))
     inject_position = body.get("inject_position", DEFAULT_INJECT_POSITION)
+    continue_race_count = body.get("continue_race_count")
 
     try:
         ok, error = start_run(
-            branch, tab, no_ntp, show_aadhaar, inject, inject_position
+            branch, tab, no_ntp, show_aadhaar, inject, inject_position,
+            continue_race_count
         )
     except BranchError as exc:
         app.logger.warning("start request rejected: %s", exc)
@@ -299,6 +435,7 @@ def api_start():
 
 
 @app.route("/stream")
+@login_required
 def stream():
     # Resume from the browser's last-seen line index on reconnect, so no line
     # is replayed twice and none is skipped. EventSource sends Last-Event-ID
@@ -352,6 +489,7 @@ def stream():
 
 
 @app.route("/api/stop", methods=["POST"])
+@login_required
 def api_stop():
     ok, message = stop_run()
     status = 200 if ok else 409

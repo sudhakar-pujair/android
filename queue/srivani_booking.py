@@ -1684,6 +1684,10 @@ def main(argv=None) -> int:
             for key in ("username", "password", "upi_vpa"):
                 if sheet.get(key):
                     config[key] = sheet[key]
+            # Gateway precedence: --gateway (set above, must not be overwritten),
+            # then the sheet's payment_gateway, then the JSON config value.
+            if args.gateway is None and sheet.get("payment_gateway"):
+                config["payment_gateway"] = sheet["payment_gateway"]
             ok(f"Loaded {len(config['pilgrims'])} pilgrim(s) from the sheet.")
         # Reading a prior order must work even if today's booking configuration
         # is expired or its pilgrim data is incomplete.

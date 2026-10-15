@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Server runtime artifacts (not source)
+server/logs/
+server/.agents/
+
+# Agent workflow scratch
+.agents/
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example

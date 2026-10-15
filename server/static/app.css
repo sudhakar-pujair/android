@@ -43,6 +43,9 @@ body {
 
 .brand { display: flex; align-items: center; gap: 0.9rem; }
 
+.topbar-actions { display: flex; align-items: center; gap: 0.8rem; }
+.logout-form { margin: 0; }
+
 .logo {
   display: grid;
   place-items: center;
@@ -117,8 +120,17 @@ body {
 
 /* Configuration = full-height sidebar that scrolls internally if needed. */
 .controls {
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* Theme dropdown pinned to the bottom of the sidebar. */
+.theme-field {
+  margin-top: auto;
+  margin-bottom: 0;
+  padding-top: 1rem;
 }
 
 /* Output fills remaining height; the log grows to fill it. */
@@ -283,6 +295,7 @@ code {
   margin-bottom: 0.8rem;
 }
 .output-head .card-title { margin: 0; }
+.output-actions { display: flex; gap: 0.5rem; }
 
 pre#log {
   flex: 1 1 auto;
@@ -304,3 +317,453 @@ pre#log {
 
 pre#log::-webkit-scrollbar { width: 10px; }
 pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
+
+/* ---------- Neumorphism (soft UI) theme system ----------
+   Two themes usable on BOTH the login page and the dashboard:
+     A) .theme-dark  — soft UI on a dark slate surface (matches the app).
+     B) .theme-light — classic light-grey neumorphism.
+   Each theme sets a surface colour and a light/dark shadow pair as custom
+   properties; cards, inputs and buttons reuse those for extruded (raised)
+   and inset (pressed) looks. The variables live on the body-level theme
+   class so <body class="login-body theme-dark"> and the dashboard
+   <body class="theme-dark"> both inherit them. */
+
+/* A — dark neumorphism */
+.theme-dark {
+  --neu-surface: #1b2236;
+  --neu-fg: #e8ecf6;
+  --neu-muted: #9aa6c4;
+  --neu-shadow-dark: #141926;
+  --neu-shadow-light: #222c46;
+  --neu-accent: #4f7cff;
+  --neu-accent-2: #6a5cff;
+}
+
+/* B — light neumorphism */
+.theme-light {
+  --neu-surface: #e4ebf5;
+  --neu-fg: #31344b;
+  --neu-muted: #6b7294;
+  --neu-shadow-dark: #c3cad6;
+  --neu-shadow-light: #ffffff;
+  --neu-accent: #4f7cff;
+  --neu-accent-2: #6a5cff;
+}
+
+/* Login page uses the themed surface as a centred flat backdrop. */
+.login-body {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  margin: 0;
+  padding: 1.5rem;
+  background: var(--neu-surface);
+  color: var(--neu-fg);
+  transition: background 0.3s ease, color 0.3s ease;
+}
+
+.login-shell {
+  width: 100%;
+  display: grid;
+  place-items: center;
+}
+
+/* Raised (extruded) neumorphic card. Overrides the shared .card gradient. */
+.neu-card {
+  width: 100%;
+  max-width: 380px;
+  padding: 2rem 1.9rem 2.1rem;
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 24px;
+  box-shadow:
+    -9px -9px 18px var(--neu-shadow-light),
+     9px  9px 18px var(--neu-shadow-dark);
+}
+
+/* Theme toggle: two small pressed/raised pills. */
+.theme-switch {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-bottom: 1.2rem;
+}
+.theme-btn {
+  padding: 0.35rem 0.9rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--neu-muted);
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+  transition: color 0.15s, box-shadow 0.15s;
+}
+.theme-btn:hover { color: var(--neu-fg); }
+/* The active theme's button looks pressed (inset). */
+.theme-btn[aria-pressed="true"] {
+  color: var(--neu-accent);
+  box-shadow:
+    inset -3px -3px 6px var(--neu-shadow-light),
+    inset  3px  3px 6px var(--neu-shadow-dark);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-bottom: 1.5rem;
+}
+.login-brand h1 { font-size: 1.05rem; margin: 0; font-weight: 700; color: var(--neu-fg); }
+.login-brand .subtitle { margin: 2px 0 0; font-size: 0.82rem; color: var(--neu-muted); }
+
+/* Soft raised logo chip (keeps the brand gradient fill). */
+.neu-logo {
+  background: linear-gradient(135deg, var(--neu-accent), var(--neu-accent-2));
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+}
+
+.login-error {
+  margin: 0 0 1.2rem;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--red);
+  border-radius: 12px;
+  background: var(--neu-surface);
+  box-shadow:
+    inset -3px -3px 6px var(--neu-shadow-light),
+    inset  3px  3px 6px var(--neu-shadow-dark);
+}
+
+.login-form .field { margin-bottom: 1.2rem; }
+.login-form label {
+  display: block;
+  margin-bottom: 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--neu-fg);
+}
+
+/* Inset (pressed-in) inputs — the hallmark neumorphic field. */
+.login-form input[type="text"],
+.login-form input[type="password"] {
+  width: 100%;
+  padding: 0.7rem 0.85rem;
+  color: var(--neu-fg);
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  outline: none;
+  box-shadow:
+    inset -4px -4px 8px var(--neu-shadow-light),
+    inset  4px  4px 8px var(--neu-shadow-dark);
+  transition: box-shadow 0.15s;
+}
+.login-form input::placeholder { color: var(--neu-muted); }
+.login-form input[type="text"]:focus,
+.login-form input[type="password"]:focus {
+  box-shadow:
+    inset -4px -4px 8px var(--neu-shadow-light),
+    inset  4px  4px 8px var(--neu-shadow-dark),
+    0 0 0 2px color-mix(in srgb, var(--neu-accent) 55%, transparent);
+}
+
+/* Raised submit button that depresses (goes inset) on press. */
+.neu-submit {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.8rem 1rem;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  color: var(--neu-accent);
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 14px;
+  box-shadow:
+    -6px -6px 12px var(--neu-shadow-light),
+     6px  6px 12px var(--neu-shadow-dark);
+  transition: box-shadow 0.12s, color 0.12s;
+}
+.neu-submit:hover { color: var(--neu-accent-2); }
+.neu-submit:active {
+  box-shadow:
+    inset -5px -5px 10px var(--neu-shadow-light),
+    inset  5px  5px 10px var(--neu-shadow-dark);
+}
+
+/* ---------- Dashboard: Neumorphism (soft UI) ----------
+   The dashboard <body> carries a bare theme class (.theme-dark / .theme-light,
+   no .login-body). These rules convert the dark-glass dashboard into a single
+   flat neumorphic surface using the shared --neu-* vars, so it adapts to both
+   themes. Scoped to themed bodies that are NOT the login shell, so login stays
+   visually unchanged. */
+
+body.theme-dark:not(.login-body),
+body.theme-light:not(.login-body) {
+  background: var(--neu-surface);
+  color: var(--neu-fg);
+  transition: background 0.3s ease, color 0.3s ease;
+}
+
+/* Top bar blends flat into the surface (no hard border / blur glass). */
+body.theme-dark:not(.login-body) .topbar,
+body.theme-light:not(.login-body) .topbar {
+  border-bottom: none;
+  backdrop-filter: none;
+}
+
+body.theme-dark:not(.login-body) .topbar h1,
+body.theme-light:not(.login-body) .topbar h1 { color: var(--neu-fg); }
+body.theme-dark:not(.login-body) .subtitle,
+body.theme-light:not(.login-body) .subtitle { color: var(--neu-muted); }
+
+/* Soft raised logo chip, keeping the accent gradient fill (like .neu-logo). */
+body.theme-dark:not(.login-body) .logo,
+body.theme-light:not(.login-body) .logo {
+  background: linear-gradient(135deg, var(--neu-accent), var(--neu-accent-2));
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+}
+
+/* Dashboard theme toggle, mirroring the login .theme-switch pills. */
+body.theme-dark:not(.login-body) .theme-switch,
+body.theme-light:not(.login-body) .theme-switch {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Raised neumorphic panels — no border, soft dual shadow. */
+body.theme-dark:not(.login-body) .card,
+body.theme-light:not(.login-body) .card {
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 22px;
+  box-shadow:
+    -9px -9px 18px var(--neu-shadow-light),
+     9px  9px 18px var(--neu-shadow-dark);
+}
+
+body.theme-dark:not(.login-body) .card-title,
+body.theme-light:not(.login-body) .card-title { color: var(--neu-muted); }
+
+body.theme-dark:not(.login-body) .field > label,
+body.theme-light:not(.login-body) .field > label,
+body.theme-dark:not(.login-body) .group-label,
+body.theme-light:not(.login-body) .group-label { color: var(--neu-fg); }
+body.theme-dark:not(.login-body) .group-label em,
+body.theme-light:not(.login-body) .group-label em,
+body.theme-dark:not(.login-body) .hint,
+body.theme-light:not(.login-body) .hint { color: var(--neu-muted); }
+
+/* Inset (pressed-in) fields with an accent focus ring. */
+body.theme-dark:not(.login-body) select,
+body.theme-light:not(.login-body) select,
+body.theme-dark:not(.login-body) input[type="number"],
+body.theme-light:not(.login-body) input[type="number"] {
+  background: var(--neu-surface);
+  color: var(--neu-fg);
+  border: none;
+  border-radius: 12px;
+  box-shadow:
+    inset -4px -4px 8px var(--neu-shadow-light),
+    inset  4px  4px 8px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) select:focus,
+body.theme-light:not(.login-body) select:focus,
+body.theme-dark:not(.login-body) input[type="number"]:focus,
+body.theme-light:not(.login-body) input[type="number"]:focus {
+  box-shadow:
+    inset -4px -4px 8px var(--neu-shadow-light),
+    inset  4px  4px 8px var(--neu-shadow-dark),
+    0 0 0 2px color-mix(in srgb, var(--neu-accent) 55%, transparent);
+}
+
+/* Keep a visible native select arrow in both themes. */
+body.theme-dark:not(.login-body) select,
+body.theme-light:not(.login-body) select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--neu-muted) 50%),
+    linear-gradient(135deg, var(--neu-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) calc(50% - 2px),
+    calc(100% - 13px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 2rem;
+}
+
+/* Checkbox rows: raised soft chips; bare rows stay flat. */
+body.theme-dark:not(.login-body) .check,
+body.theme-light:not(.login-body) .check {
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 12px;
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) .check:hover,
+body.theme-light:not(.login-body) .check:hover { border-color: transparent; }
+body.theme-dark:not(.login-body) .check-bare,
+body.theme-light:not(.login-body) .check-bare {
+  background: transparent;
+  box-shadow: none;
+}
+body.theme-dark:not(.login-body) .check input,
+body.theme-light:not(.login-body) .check input { accent-color: var(--neu-accent); }
+body.theme-dark:not(.login-body) .check code,
+body.theme-light:not(.login-body) .check code,
+body.theme-dark:not(.login-body) code,
+body.theme-light:not(.login-body) code { color: var(--neu-muted); }
+
+/* Grouped controls: soft inset grouping (no dashed border). */
+body.theme-dark:not(.login-body) .inject-group,
+body.theme-light:not(.login-body) .inject-group {
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 16px;
+  box-shadow:
+    inset -4px -4px 8px var(--neu-shadow-light),
+    inset  4px  4px 8px var(--neu-shadow-dark);
+}
+/* Inside an inset group, nested fields read better flat/raised than inset. */
+body.theme-dark:not(.login-body) .inject-group input[type="number"],
+body.theme-light:not(.login-body) .inject-group input[type="number"] {
+  box-shadow:
+    -3px -3px 6px var(--neu-shadow-light),
+     3px  3px 6px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) .inject-group input[type="number"]:focus,
+body.theme-light:not(.login-body) .inject-group input[type="number"]:focus {
+  box-shadow:
+    -3px -3px 6px var(--neu-shadow-light),
+     3px  3px 6px var(--neu-shadow-dark),
+    0 0 0 2px color-mix(in srgb, var(--neu-accent) 55%, transparent);
+}
+
+/* Raised neumorphic buttons that depress on :active. */
+body.theme-dark:not(.login-body) .btn,
+body.theme-light:not(.login-body) .btn {
+  background: var(--neu-surface);
+  color: var(--neu-fg);
+  border: none;
+  border-radius: 14px;
+  box-shadow:
+    -6px -6px 12px var(--neu-shadow-light),
+     6px  6px 12px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) .btn-primary,
+body.theme-light:not(.login-body) .btn-primary {
+  color: var(--neu-accent);
+}
+body.theme-dark:not(.login-body) .btn:active:not(:disabled),
+body.theme-light:not(.login-body) .btn:active:not(:disabled) {
+  transform: none;
+  box-shadow:
+    inset -5px -5px 10px var(--neu-shadow-light),
+    inset  5px  5px 10px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) .btn-ghost:hover:not(:disabled),
+body.theme-light:not(.login-body) .btn-ghost:hover:not(:disabled) {
+  color: var(--red);
+}
+body.theme-dark:not(.login-body) .btn:disabled,
+body.theme-light:not(.login-body) .btn:disabled {
+  opacity: 0.5;
+  color: var(--neu-muted);
+  box-shadow:
+    -6px -6px 12px var(--neu-shadow-light),
+     6px  6px 12px var(--neu-shadow-dark);
+}
+
+/* Mini buttons (Log out, Copy, Clear, theme toggle): raised soft pills. */
+body.theme-dark:not(.login-body) .btn-mini,
+body.theme-light:not(.login-body) .btn-mini {
+  color: var(--neu-muted);
+  background: var(--neu-surface);
+  border: none;
+  border-radius: 999px;
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+  transition: color 0.15s, box-shadow 0.15s;
+}
+body.theme-dark:not(.login-body) .btn-mini:hover,
+body.theme-light:not(.login-body) .btn-mini:hover {
+  color: var(--neu-fg);
+  border-color: transparent;
+}
+body.theme-dark:not(.login-body) .btn-mini:active,
+body.theme-light:not(.login-body) .btn-mini:active {
+  box-shadow:
+    inset -3px -3px 6px var(--neu-shadow-light),
+    inset  3px  3px 6px var(--neu-shadow-dark);
+}
+
+/* Theme toggle: active theme button looks pressed (inset), like login. */
+body.theme-dark:not(.login-body) .theme-btn[aria-pressed="true"],
+body.theme-light:not(.login-body) .theme-btn[aria-pressed="true"] {
+  color: var(--neu-accent);
+  box-shadow:
+    inset -3px -3px 6px var(--neu-shadow-light),
+    inset  3px  3px 6px var(--neu-shadow-dark);
+}
+
+/* Soft neumorphic status pill; keep the coloured dot + running pulse. */
+body.theme-dark:not(.login-body) .pill,
+body.theme-light:not(.login-body) .pill {
+  background: var(--neu-surface);
+  border: none;
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) .pill.idle,
+body.theme-light:not(.login-body) .pill.idle { color: var(--neu-muted); }
+
+body.theme-dark:not(.login-body) .status,
+body.theme-light:not(.login-body) .status { color: var(--neu-muted); }
+body.theme-dark:not(.login-body) .status.error,
+body.theme-light:not(.login-body) .status.error { color: var(--red); }
+
+/* OUTPUT LOG: always a dark, high-contrast terminal screen set INTO the card
+   as an inset neumorphic frame — readable in both themes. */
+body.theme-dark:not(.login-body) pre#log,
+body.theme-light:not(.login-body) pre#log {
+  background: #05080f;
+  color: #cfe3ff;
+  border: none;
+  border-radius: 14px;
+  box-shadow:
+    inset -5px -5px 10px var(--neu-shadow-light),
+    inset  5px  5px 10px var(--neu-shadow-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-body,
+  .theme-btn,
+  .login-form input,
+  .neu-submit,
+  body.theme-dark:not(.login-body),
+  body.theme-light:not(.login-body),
+  body.theme-dark:not(.login-body) .btn-mini,
+  body.theme-light:not(.login-body) .btn-mini,
+  .pill.running::before {
+    transition: none;
+    animation: none;
+  }
+}

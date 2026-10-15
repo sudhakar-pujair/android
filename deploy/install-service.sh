@@ -80,8 +80,24 @@ else
   cp "$ENV_EXAMPLE" "$ENV_FILE"
   chown "$RUN_AS_USER:$RUN_AS_GROUP" "$ENV_FILE"
   chmod 600 "$ENV_FILE"
-  warn "Created $ENV_FILE from the example."
-  warn "EDIT IT NOW and set APP_PASSWORD and APP_SECRET_KEY before exposing the app."
+
+  # Auto-generate a strong APP_SECRET_KEY so sessions survive restarts without
+  # the user having to create one by hand. Replace the placeholder line in the
+  # freshly-copied env file with a fresh 64-char hex token.
+  SECRET_KEY="$("$SERVER_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_hex(32))')"
+  if [[ -z "$SECRET_KEY" ]]; then
+    err "Failed to generate APP_SECRET_KEY. Set it manually in $ENV_FILE."
+  else
+    # Rewrite the APP_SECRET_KEY=... line in place. Using a tmp file keeps the
+    # 600 perms and avoids sed -i portability differences.
+    tmp="$(mktemp)"
+    sed "s|^APP_SECRET_KEY=.*|APP_SECRET_KEY=${SECRET_KEY}|" "$ENV_FILE" > "$tmp"
+    cat "$tmp" > "$ENV_FILE"
+    rm -f "$tmp"
+    log "Generated a random APP_SECRET_KEY in $ENV_FILE (sessions persist across restarts)."
+  fi
+
+  warn "Created $ENV_FILE. Now set APP_PASSWORD (and review APP_USERNAME) before exposing the app."
 fi
 
 # ----------------------------------------------------------------------------

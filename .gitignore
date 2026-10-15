@@ -17,3 +17,8 @@ server/.agents/
 .env
 .env.*
 !.env.example
+
+# systemd service env (holds the login password); keep only the example
+server/booking-automation.env
+*.env
+!*.env.example

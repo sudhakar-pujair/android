@@ -108,11 +108,11 @@ app.secret_key = _secret_key
 # secure — set the env vars (or move to a sheet/secret store) before exposing
 # the app beyond localhost.
 APP_USERNAME = os.environ.get("APP_USERNAME", "admin")
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "admin")
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "password")
 if not os.environ.get("APP_PASSWORD"):
     app.logger.warning(
-        "APP_PASSWORD is not set; using the default password 'admin'. This is "
-        "insecure — set APP_PASSWORD before exposing the app beyond localhost."
+        "APP_PASSWORD is not set; using the default password 'password'. This "
+        "is insecure — set APP_PASSWORD before exposing the app beyond localhost."
     )
 
 # Routes whose auth failure should return JSON 401 instead of an HTML

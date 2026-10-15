@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+#
+# install-service.sh — install the Booking Automation web UI as a systemd
+# service so it starts automatically on boot (Ubuntu / any systemd Linux).
+#
+# What it does:
+#   1. Verifies the server venv exists (run ../install.sh first if not).
+#   2. Creates server/booking-automation.env from the example (chmod 600) if
+#      it does not already exist, so you can set the login credentials.
+#   3. Renders deploy/booking-automation.service with this repo's paths and the
+#      chosen run-as user, installs it to /etc/systemd/system/, then enables
+#      and starts it (enable => auto-start on boot).
+#
+# Usage, from the repo root (needs sudo for the systemd parts):
+#   sudo ./deploy/install-service.sh
+#   # or run a specific user's service:
+#   sudo RUN_AS_USER=ubuntu ./deploy/install-service.sh
+#
+# Manage afterwards:
+#   sudo systemctl status  booking-automation
+#   sudo systemctl restart booking-automation
+#   sudo systemctl stop    booking-automation
+#   sudo systemctl disable booking-automation   # stop auto-start on boot
+#   journalctl -u booking-automation -f         # live logs
+
+set -euo pipefail
+
+SERVICE_NAME="booking-automation"
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
+SERVER_DIR="$ROOT_DIR/server"
+UNIT_TEMPLATE="$DEPLOY_DIR/${SERVICE_NAME}.service"
+ENV_EXAMPLE="$DEPLOY_DIR/${SERVICE_NAME}.env.example"
+ENV_FILE="$SERVER_DIR/${SERVICE_NAME}.env"
+UNIT_DEST="/etc/systemd/system/${SERVICE_NAME}.service"
+
+log()  { printf '\033[0;32m[service]\033[0m %s\n' "$*"; }
+warn() { printf '\033[0;33m[service]\033[0m %s\n' "$*"; }
+err()  { printf '\033[0;31m[service]\033[0m %s\n' "$*" >&2; }
+
+# ----------------------------------------------------------------------------
+# 0. Preconditions: systemd present, running as root (for the install steps).
+# ----------------------------------------------------------------------------
+if ! command -v systemctl >/dev/null 2>&1; then
+  err "systemctl not found. This installer targets Ubuntu/Linux with systemd."
+  err "On macOS, start the app with: cd server && ./run.sh start"
+  exit 1
+fi
+
+if [[ "$EUID" -ne 0 ]]; then
+  err "Please run with sudo: sudo ./deploy/install-service.sh"
+  exit 1
+fi
+
+# The user the service runs as. Default to the owner of the repo (usually the
+# human who checked it out), not root, so the app and its venvs run unprivileged.
+RUN_AS_USER="${RUN_AS_USER:-$(stat -c '%U' "$ROOT_DIR")}"
+RUN_AS_GROUP="$(id -gn "$RUN_AS_USER")"
+log "Service will run as user '$RUN_AS_USER' (group '$RUN_AS_GROUP')."
+
+# ----------------------------------------------------------------------------
+# 1. Verify the server venv exists.
+# ----------------------------------------------------------------------------
+if [[ ! -x "$SERVER_DIR/.venv/bin/python" ]]; then
+  err "Server venv not found at $SERVER_DIR/.venv."
+  err "Run the installer first:  ./install.sh"
+  exit 1
+fi
+
+# ----------------------------------------------------------------------------
+# 2. Create the env file from the example if absent, and lock it down.
+# ----------------------------------------------------------------------------
+if [[ -f "$ENV_FILE" ]]; then
+  log "Env file already exists at $ENV_FILE; leaving it untouched."
+else
+  if [[ ! -f "$ENV_EXAMPLE" ]]; then
+    err "Missing $ENV_EXAMPLE."
+    exit 1
+  fi
+  cp "$ENV_EXAMPLE" "$ENV_FILE"
+  chown "$RUN_AS_USER:$RUN_AS_GROUP" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+  warn "Created $ENV_FILE from the example."
+  warn "EDIT IT NOW and set APP_PASSWORD and APP_SECRET_KEY before exposing the app."
+fi
+
+# ----------------------------------------------------------------------------
+# 3. Render and install the unit, then enable + start it.
+# ----------------------------------------------------------------------------
+log "Writing systemd unit to $UNIT_DEST ..."
+sed -e "s|__USER__|$RUN_AS_USER|g" \
+    -e "s|__GROUP__|$RUN_AS_GROUP|g" \
+    -e "s|__SERVER_DIR__|$SERVER_DIR|g" \
+    "$UNIT_TEMPLATE" > "$UNIT_DEST"
+chmod 644 "$UNIT_DEST"
+
+log "Reloading systemd and enabling the service (auto-start on boot) ..."
+systemctl daemon-reload
+systemctl enable "$SERVICE_NAME"
+systemctl restart "$SERVICE_NAME"
+
+sleep 1
+if systemctl is-active --quiet "$SERVICE_NAME"; then
+  log "Service '$SERVICE_NAME' is running and will start automatically on boot."
+else
+  err "Service failed to start. Check logs:"
+  err "  journalctl -u $SERVICE_NAME -n 50 --no-pager"
+  exit 1
+fi
+
+cat <<EOF
+
+$(log "Done.")
+
+The web UI now starts on boot. Useful commands:
+  sudo systemctl status  $SERVICE_NAME
+  sudo systemctl restart $SERVICE_NAME
+  sudo systemctl stop    $SERVICE_NAME
+  sudo systemctl disable $SERVICE_NAME     # stop auto-start on boot
+  journalctl -u $SERVICE_NAME -f           # follow logs
+
+Credentials/host/port live in: $ENV_FILE
+After editing that file, apply changes with:
+  sudo systemctl restart $SERVICE_NAME
+EOF

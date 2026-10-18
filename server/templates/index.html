@@ -42,26 +42,23 @@
         <small class="hint">Pilgrim data source from the configured Google Sheet</small>
       </div>
 
-      <div class="field">
-        <span class="group-label">Flags</span>
-        <label class="check check-bare"><input type="checkbox" id="no_ntp"> <span>No NTP <code>--no-ntp</code></span></label>
-        <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof <code>--show-aadhaar</code></span></label>
-      </div>
-
-      <div class="field inject-group" id="inject-group" hidden>
-        <span class="group-label">Inject <em>(Queue only)</em></span>
-        <label class="check"><input type="checkbox" id="inject"> <span>Inject <code>--inject</code></span></label>
+      <div class="field" id="inject-position-group" hidden>
         <label class="inline">Inject position
           <input type="number" id="inject_position" min="0" step="1" value="2">
         </label>
       </div>
 
-      <div class="field inject-group" id="retry-count-group" hidden>
-        <span class="group-label">Retry times <em>(Retry only)</em></span>
+      <div class="field">
+        <span class="group-label">Flags</span>
+        <label class="check check-bare"><input type="checkbox" id="no_ntp"> <span>No NTP <code>--no-ntp</code></span></label>
+        <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof <code>--show-aadhaar</code></span></label>
+        <label class="check check-bare" id="inject-group" hidden><input type="checkbox" id="inject"> <span>Inject <code>--inject</code></span></label>
+      </div>
+
+      <div class="field" id="retry-count-group" hidden>
         <label class="inline" for="retry-count">Retry times
           <input type="number" id="retry-count" min="1" max="10" step="1" value="5">
         </label>
-        <small class="hint">How many concurrent <code>/dms/continue</code> attempts fire to grab a payment nonce (the retry branch <code>continue_race_count</code>).</small>
       </div>
 
       <div class="actions">
@@ -100,6 +97,7 @@
     const branchSelect = document.getElementById('branch');
     const tabSelect = document.getElementById('tab');
     const injectGroup = document.getElementById('inject-group');
+    const injectPosGroup = document.getElementById('inject-position-group');
     const injectBox = document.getElementById('inject');
     const injectPos = document.getElementById('inject_position');
     const retryCountGroup = document.getElementById('retry-count-group');
@@ -162,6 +160,7 @@
       const branch = currentBranch();
       const isQueue = branch === 'queue';
       injectGroup.hidden = !isQueue;
+      injectPosGroup.hidden = !isQueue;
       // Retry times is retry-only; the fetch below confirms via supports_retry_count.
       retryCountGroup.hidden = branch !== 'retry';
       // Queue defaults to inject on (its intended mode); still toggleable.

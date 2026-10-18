@@ -183,6 +183,7 @@ input[type="number"]:focus {
 }
 
 /* checkbox rows */
+.check[hidden] { display: none; }
 .check {
   display: flex;
   align-items: center;

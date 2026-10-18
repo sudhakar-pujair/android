@@ -22,3 +22,6 @@ server/.agents/
 server/booking-automation.env
 *.env
 !*.env.example
+# Node dependencies (not source)
+node_modules/
+dashboard/

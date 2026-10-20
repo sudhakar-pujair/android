@@ -8,10 +8,15 @@
 #   2. The web server venv (server/.venv) with Flask.
 #   3. Each branch's capture venv (queue/.venv-capture, retry/.venv-capture)
 #      with Playwright + Chromium + the Linux system libs Chromium needs.
+#   4. (Optional) The systemd service so the web UI starts on boot, via
+#      deploy/install-service.sh — only with --deploy (or DEPLOY=1) on a
+#      systemd host, and it needs sudo/root.
 #
 # Usage, from the repo root:
 #   chmod +x install.sh
-#   ./install.sh
+#   ./install.sh                 # install venvs + browsers only
+#   ./install.sh --deploy        # also install + enable the systemd service
+#   sudo DEPLOY=1 ./install.sh   # same, via env var
 #
 # Safe to re-run: existing venvs are reused and configs are left untouched.
 #
@@ -36,6 +41,16 @@ MIN_PY_MINOR=10
 SERVER_DIR="$ROOT_DIR/server"
 SERVER_VENV="$SERVER_DIR/.venv"
 BRANCHES=(queue retry)
+
+# Opt-in deployment: install + enable the systemd service after the venvs are
+# built. Enabled by --deploy / -d on the command line or DEPLOY=1 in the env.
+DEPLOY="${DEPLOY:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --deploy|-d) DEPLOY=1 ;;
+    *) ;;
+  esac
+done
 
 log()  { printf '\033[0;32m[install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[0;33m[install]\033[0m %s\n' "$*"; }
@@ -141,11 +156,57 @@ for branch in "${BRANCHES[@]}"; do
 done
 
 # ----------------------------------------------------------------------------
-# 4. Done — print how to run.
+# 4. (Optional) Deploy as a systemd service so the web UI starts on boot.
+#    Opt-in via --deploy / DEPLOY=1. Requires systemd and root/sudo; delegated
+#    to deploy/install-service.sh, which renders the unit, creates the env
+#    file, and enables + starts the service.
 # ----------------------------------------------------------------------------
+SERVICE_INSTALLER="$ROOT_DIR/deploy/install-service.sh"
+DEPLOYED=0
+if [[ "$DEPLOY" == "1" ]]; then
+  if [[ ! -f "$SERVICE_INSTALLER" ]]; then
+    warn "Deployment requested but $SERVICE_INSTALLER was not found; skipping."
+  elif ! command -v systemctl >/dev/null 2>&1; then
+    warn "Deployment requested but systemd (systemctl) is not available here."
+    warn "Skipping the service install. On macOS run the app with: cd server && ./run.sh start"
+  else
+    log "Deploying the web UI as a systemd service (needs root/sudo) ..."
+    if [[ "$EUID" -eq 0 ]]; then
+      bash "$SERVICE_INSTALLER"
+      DEPLOYED=1
+    elif command -v sudo >/dev/null 2>&1; then
+      # Pass RUN_AS_USER through so the service runs as the invoking user, not
+      # root, matching install-service.sh's own default of the repo owner.
+      sudo RUN_AS_USER="${RUN_AS_USER:-$USER}" bash "$SERVICE_INSTALLER"
+      DEPLOYED=1
+    else
+      err "Deployment needs root or sudo. Re-run as root, or: sudo ./deploy/install-service.sh"
+    fi
+  fi
+fi
+
+# ----------------------------------------------------------------------------
+# 5. Done — print how to run.
+# ----------------------------------------------------------------------------
+log "Installation complete."
+
+if [[ "$DEPLOYED" == "1" ]]; then
 cat <<EOF
 
-$(log "Installation complete.")
+The web UI is installed as the 'booking-automation' systemd service and starts
+automatically on boot. Manage it with:
+  sudo systemctl status  booking-automation
+  sudo systemctl restart booking-automation
+  sudo systemctl stop    booking-automation
+  sudo systemctl disable booking-automation   # stop auto-start on boot
+  journalctl -u booking-automation -f         # follow logs
+
+Set the login password before exposing the app: edit
+  $SERVER_DIR/booking-automation.env
+then: sudo systemctl restart booking-automation
+EOF
+else
+cat <<EOF
 
 Start the web UI:
   cd server
@@ -162,6 +223,14 @@ Manage the server:
   ./run.sh status      # is it running?
   ./run.sh stop        # stop it
   ./run.sh restart     # restart
+
+Deploy as a boot-time service (Ubuntu/systemd):
+  ./install.sh --deploy            # install + enable the systemd service
+  # or directly: sudo ./deploy/install-service.sh
+EOF
+fi
+
+cat <<EOF
 
 Reminder: the payment checkout opens a VISIBLE browser and needs a graphical
 display. On a headless server use a desktop session, X forwarding, or xvfb,

@@ -5,9 +5,9 @@
 #
 # What it does:
 #   1. Verifies the server venv exists (run ../install.sh first if not).
-#   2. Creates server/booking-automation.env from the example (chmod 600) if
+#   2. Creates server/bal.env from the example (chmod 600) if
 #      it does not already exist, so you can set the login credentials.
-#   3. Renders deploy/booking-automation.service with this repo's paths and the
+#   3. Renders deploy/bal.service with this repo's paths and the
 #      chosen run-as user, installs it to /etc/systemd/system/, then enables
 #      and starts it (enable => auto-start on boot).
 #
@@ -17,15 +17,15 @@
 #   sudo RUN_AS_USER=ubuntu ./deploy/install-service.sh
 #
 # Manage afterwards:
-#   sudo systemctl status  booking-automation
-#   sudo systemctl restart booking-automation
-#   sudo systemctl stop    booking-automation
-#   sudo systemctl disable booking-automation   # stop auto-start on boot
-#   journalctl -u booking-automation -f         # live logs
+#   sudo systemctl status  bal
+#   sudo systemctl restart bal
+#   sudo systemctl stop    bal
+#   sudo systemctl disable bal   # stop auto-start on boot
+#   journalctl -u bal -f         # live logs
 
 set -euo pipefail
 
-SERVICE_NAME="booking-automation"
+SERVICE_NAME="bal"
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
 SERVER_DIR="$ROOT_DIR/server"

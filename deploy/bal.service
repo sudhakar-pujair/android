@@ -2,7 +2,7 @@
 #
 # This is a TEMPLATE. Do not install it as-is: the placeholders __USER__,
 # __GROUP__ and __SERVER_DIR__ are filled in by deploy/install-service.sh,
-# which writes the final unit to /etc/systemd/system/booking-automation.service.
+# which writes the final unit to /etc/systemd/system/bal.service.
 #
 # The service runs app.py in the foreground under the server venv so systemd
 # supervises the process directly (logs to journald, restarts on failure, and
@@ -21,7 +21,7 @@ WorkingDirectory=__SERVER_DIR__
 
 # Credentials and host/port live in this env file (chmod 600, not in git).
 # APP_USERNAME / APP_PASSWORD / APP_SECRET_KEY / HOST / PORT.
-EnvironmentFile=__SERVER_DIR__/booking-automation.env
+EnvironmentFile=__SERVER_DIR__/bal.env
 
 # Run the Flask app directly in the foreground (no nohup/PID file); systemd
 # owns the process lifecycle.
@@ -31,7 +31,7 @@ ExecStart=__SERVER_DIR__/.venv/bin/python __SERVER_DIR__/app.py
 Restart=on-failure
 RestartSec=3
 
-# Send stdout/stderr to the journal: view with `journalctl -u booking-automation`.
+# Send stdout/stderr to the journal: view with `journalctl -u bal`.
 StandardOutput=journal
 StandardError=journal
 

@@ -19,7 +19,7 @@ server/.agents/
 !.env.example
 
 # systemd service env (holds the login password); keep only the example
-server/booking-automation.env
+server/bal.env
 *.env
 !*.env.example
 # Node dependencies (not source)

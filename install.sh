@@ -198,17 +198,17 @@ GENERATED_SECRET_KEY="$("$PYTHON" -c 'import secrets; print(secrets.token_hex(32
 if [[ "$DEPLOYED" == "1" ]]; then
 cat <<EOF
 
-The web UI is installed as the 'booking-automation' systemd service and starts
+The web UI is installed as the 'bal' systemd service and starts
 automatically on boot. Manage it with:
-  sudo systemctl status  booking-automation
-  sudo systemctl restart booking-automation
-  sudo systemctl stop    booking-automation
-  sudo systemctl disable booking-automation   # stop auto-start on boot
-  journalctl -u booking-automation -f         # follow logs
+  sudo systemctl status  bal
+  sudo systemctl restart bal
+  sudo systemctl stop    bal
+  sudo systemctl disable bal   # stop auto-start on boot
+  journalctl -u bal -f         # follow logs
 
 Set the login password before exposing the app: edit
-  $SERVER_DIR/booking-automation.env
-then: sudo systemctl restart booking-automation
+  $SERVER_DIR/bal.env
+then: sudo systemctl restart bal
 
 install-service.sh already generated a random APP_SECRET_KEY in that env file.
 To create another one yourself:

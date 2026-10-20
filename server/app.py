@@ -301,9 +301,9 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
         try:
             count = int(continue_race_count)
         except (TypeError, ValueError):
-            raise BranchError("retry times must be an integer between 1 and 10")
-        if count < 1 or count > 10:
-            raise BranchError("retry times must be an integer between 1 and 10")
+            raise BranchError("retry times must be an integer between 1 and 100")
+        if count < 1 or count > 100:
+            raise BranchError("retry times must be an integer between 1 and 100")
         argv.extend(["--continue-race-count", str(count)])
     return argv
 

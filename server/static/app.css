@@ -415,7 +415,9 @@ pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
 
 .login-brand {
   display: flex;
+  flex-direction: column;
   align-items: center;
+  text-align: center;
   gap: 0.9rem;
   margin-bottom: 1.5rem;
 }

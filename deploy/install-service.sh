@@ -70,8 +70,35 @@ fi
 # ----------------------------------------------------------------------------
 # 2. Create the env file from the example if absent, and lock it down.
 # ----------------------------------------------------------------------------
+
+# Generate a fresh 64-char hex APP_SECRET_KEY and write it into $ENV_FILE,
+# replacing an existing APP_SECRET_KEY= line or appending one if absent. Using
+# a tmp file preserves the 600 perms and avoids sed -i portability differences.
+# Regenerating the key logs out any current sessions, which is expected on a
+# (re)deploy.
+regenerate_secret_key() {
+  local secret tmp
+  secret="$("$SERVER_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_hex(32))')"
+  if [[ -z "$secret" ]]; then
+    err "Failed to generate APP_SECRET_KEY. Set it manually in $ENV_FILE."
+    return 1
+  fi
+  tmp="$(mktemp)"
+  if grep -q '^APP_SECRET_KEY=' "$ENV_FILE"; then
+    sed "s|^APP_SECRET_KEY=.*|APP_SECRET_KEY=${secret}|" "$ENV_FILE" > "$tmp"
+  else
+    cat "$ENV_FILE" > "$tmp"
+    printf 'APP_SECRET_KEY=%s\n' "$secret" >> "$tmp"
+  fi
+  cat "$tmp" > "$ENV_FILE"
+  rm -f "$tmp"
+}
+
 if [[ -f "$ENV_FILE" ]]; then
-  log "Env file already exists at $ENV_FILE; leaving it untouched."
+  log "Env file already exists at $ENV_FILE; refreshing APP_SECRET_KEY only (other values kept)."
+  if regenerate_secret_key; then
+    log "Regenerated APP_SECRET_KEY in $ENV_FILE (this logs out any current sessions)."
+  fi
 else
   if [[ ! -f "$ENV_EXAMPLE" ]]; then
     err "Missing $ENV_EXAMPLE."
@@ -82,18 +109,8 @@ else
   chmod 600 "$ENV_FILE"
 
   # Auto-generate a strong APP_SECRET_KEY so sessions survive restarts without
-  # the user having to create one by hand. Replace the placeholder line in the
-  # freshly-copied env file with a fresh 64-char hex token.
-  SECRET_KEY="$("$SERVER_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_hex(32))')"
-  if [[ -z "$SECRET_KEY" ]]; then
-    err "Failed to generate APP_SECRET_KEY. Set it manually in $ENV_FILE."
-  else
-    # Rewrite the APP_SECRET_KEY=... line in place. Using a tmp file keeps the
-    # 600 perms and avoids sed -i portability differences.
-    tmp="$(mktemp)"
-    sed "s|^APP_SECRET_KEY=.*|APP_SECRET_KEY=${SECRET_KEY}|" "$ENV_FILE" > "$tmp"
-    cat "$tmp" > "$ENV_FILE"
-    rm -f "$tmp"
+  # the user having to create one by hand.
+  if regenerate_secret_key; then
     log "Generated a random APP_SECRET_KEY in $ENV_FILE (sessions persist across restarts)."
   fi
 

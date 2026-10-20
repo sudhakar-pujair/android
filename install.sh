@@ -190,6 +190,11 @@ fi
 # ----------------------------------------------------------------------------
 log "Installation complete."
 
+# Generate a ready-to-use session-signing key so the user can copy it straight
+# into APP_SECRET_KEY without having to run the one-liner themselves.
+SECRET_KEY_CMD="python3 -c 'import secrets; print(secrets.token_hex(32))'"
+GENERATED_SECRET_KEY="$("$PYTHON" -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null || true)"
+
 if [[ "$DEPLOYED" == "1" ]]; then
 cat <<EOF
 
@@ -204,6 +209,11 @@ automatically on boot. Manage it with:
 Set the login password before exposing the app: edit
   $SERVER_DIR/booking-automation.env
 then: sudo systemctl restart booking-automation
+
+install-service.sh already generated a random APP_SECRET_KEY in that env file.
+To create another one yourself:
+  $SECRET_KEY_CMD
+  # e.g. $GENERATED_SECRET_KEY
 EOF
 else
 cat <<EOF
@@ -215,6 +225,10 @@ Start the web UI:
     APP_SECRET_KEY=\$($PYTHON -c 'import secrets;print(secrets.token_hex(32))') \\
     ./run.sh start
   # then open http://127.0.0.1:5001
+
+Generate an APP_SECRET_KEY (signs session cookies so logins survive restarts):
+  $SECRET_KEY_CMD
+  # ready to use now: $GENERATED_SECRET_KEY
 
   # or plainly (uses the built-in default login admin/password):
   ./run.sh start

@@ -83,7 +83,11 @@ class ValidationTests(unittest.TestCase):
                 booking.validate_summary({**SUMMARY, "quotaCount": quota}, dict(PAYLOAD), require_quota=True)
 
     def test_refresh_checks_latest_release_price_day_and_quota(self):
-        cases = ({"quotaReleaseTime": "09:04:00"}, {"quotaReleaseTime": None},
+        # Note: a missing quotaReleaseTime (None/"") is NO LONGER an error.
+        # Like the automation-retry flow, refresh_before_continue then proceeds
+        # to fire /dms/continue (inject) immediately, so it is not in this
+        # "must raise" set.
+        cases = ({"quotaReleaseTime": "09:04:00"},
                  {"quotaCount": 0}, {"darshanAmount": 600}, {"maxAmount": 10000})
         for changes in cases:
             with self.subTest(changes=changes), patch.object(booking, "now_ist", return_value=NOW):

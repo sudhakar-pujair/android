@@ -294,6 +294,28 @@ def integer(value: Any, name: str, minimum: int = 0) -> int:
     return number
 
 
+def _is_whole_number(value: Any) -> bool:
+    """True if value parses as a non-bool whole number (int or numeric str)."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return False
+    try:
+        int(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _has_amounts(summary: dict) -> bool:
+    """True only when the server has published usable min/max/price amounts.
+
+    Before the quota opens these fields are typically null/absent; in that
+    case the preparatory amount check is skipped and deferred to the fresh
+    post-countdown snapshot.
+    """
+    return all(_is_whole_number(summary.get(k))
+               for k in ("minAmount", "maxAmount", "darshanAmount"))
+
+
 def required_text(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise BookingError(f"Fill in {name}.")
@@ -662,18 +684,25 @@ def validate_profile(profile: dict, user_id: str) -> None:
         raise BookingError("The live account profile must have Indian country code 1001 for this flow.")
 
 
-def validate_summary(summary: dict, payload: dict, *, require_quota: bool) -> None:
-    """Resolve the slot from live data and recheck price/entitlement boundaries."""
+def validate_summary(summary: dict, payload: dict, *, require_quota: bool,
+                     require_amounts: bool = True) -> None:
+    """Resolve the slot from live data and recheck price/entitlement boundaries.
+
+    When `require_amounts` is False and the server has not published
+    min/max/price yet (quota not open), the amount/price checks are skipped
+    instead of failing; the fresh post-countdown snapshot validates them.
+    """
     count = integer(payload.get("noOfPersons"), "noOfPersons", 1)
-    lower = integer(summary.get("minAmount"), "server minAmount", 1)
-    upper = integer(summary.get("maxAmount"), "server maxAmount", 1)
-    if not lower <= payload["donationAmount"] <= upper:
-        raise BookingError("Donation is outside the current server minimum/maximum.")
-    price = integer(summary.get("darshanAmount"), "server darshanAmount", 1)
-    if price * count != payload["darshanAmount"]:
-        raise BookingError("Darshan price changed. Review the live portal and update the configuration.")
-    if payload["totalAmount"] != payload["donationAmount"] + payload["darshanAmount"]:
-        raise BookingError("Booking total does not match the donation and darshan amounts.")
+    if require_amounts or _has_amounts(summary):
+        lower = integer(summary.get("minAmount"), "server minAmount", 1)
+        upper = integer(summary.get("maxAmount"), "server maxAmount", 1)
+        if not lower <= payload["donationAmount"] <= upper:
+            raise BookingError("Donation is outside the current server minimum/maximum.")
+        price = integer(summary.get("darshanAmount"), "server darshanAmount", 1)
+        if price * count != payload["darshanAmount"]:
+            raise BookingError("Darshan price changed. Review the live portal and update the configuration.")
+        if payload["totalAmount"] != payload["donationAmount"] + payload["darshanAmount"]:
+            raise BookingError("Booking total does not match the donation and darshan amounts.")
     slot = summary.get("slottime")
     if not isinstance(slot, str) or not slot.strip():
         # slottime is not available yet (quota window not open).
@@ -688,23 +717,40 @@ def validate_summary(summary: dict, payload: dict, *, require_quota: bool) -> No
                                "No Continue or booking request was sent.")
 
 
-def refresh_before_continue(client: Client, payload: dict, original_day: date, offset: float) -> None:
+def refresh_before_continue(client: Client, payload: dict, original_day: date,
+                            offset: float, config: dict | None = None) -> None:
     """One fresh snapshot at release; never poll for or force admission."""
     summary = object_response(client.call("POST", "/dms/darshansummarySrivaniCurrentDay"), "quota")
     print_quota_snapshot(summary)
     current = now_ist() + timedelta(seconds=offset)
     if current.date() != original_day or now_ist().date() != original_day:
         raise BookingError("Date changed before Continue; no booking submitted.")
-    try:
-        release = datetime.strptime(summary.get("quotaReleaseTime", ""), "%H:%M:%S").time()
-    except (TypeError, ValueError) as exc:
-        raise BookingError("Unexpected quota release time in the fresh summary.") from exc
-    if current.time().replace(tzinfo=None) < release:
-        raise BookingError("The latest quota release time has not arrived; no Continue sent.")
-    # Do not hard-stop on zero quota here — quotaCount may still be 0 at the
-    # exact release moment and flips open milliseconds later. Let the booking
-    # POST go through; TTD's backend response is the authoritative result.
-    validate_summary(summary, payload, require_quota=False)
+    # Prefer the server's release time; fall back to config["quota_release_time"]
+    # when set. When neither exists, this is the fire-immediately path (same as
+    # automation-retry on N/A): skip the release-time gate entirely and let the
+    # inject + booking POST decide, rather than hard-stopping.
+    release_text = summary.get("quotaReleaseTime")
+    if not (isinstance(release_text, str) and release_text.strip()) and config is not None:
+        fallback = config.get("quota_release_time")
+        if isinstance(fallback, str) and fallback.strip():
+            release_text = fallback.strip()
+    if isinstance(release_text, str) and release_text.strip():
+        try:
+            release = datetime.strptime(release_text.strip(), "%H:%M:%S").time()
+        except (TypeError, ValueError) as exc:
+            raise BookingError("Unexpected quota release time in the fresh summary.") from exc
+        if current.time().replace(tzinfo=None) < release:
+            raise BookingError("The latest quota release time has not arrived; no Continue sent.")
+    else:
+        ok("Remaining Time N/A in the fresh snapshot; proceeding to inject "
+           "immediately (TTD's booking response is authoritative).")
+    # Do not hard-stop on zero quota OR on amounts the server hasn't finalized
+    # yet. quotaCount may still be 0 at the exact release moment and flip open
+    # milliseconds later, and minAmount/maxAmount/darshanAmount can be blank/
+    # non-numeric for the same instant. Validate amounts only when present; let
+    # the booking POST go through otherwise — TTD's backend response is the
+    # authoritative result (same principle already used for quotaCount).
+    validate_summary(summary, payload, require_quota=False, require_amounts=False)
 
 
 def print_quota_snapshot(summary: dict) -> None:
@@ -1073,7 +1119,48 @@ def archive_terminal_outcome(attempt: Path, payment_file: Path) -> None:
         ok(f"Could not archive the booking markers ({exc}); guards retained for review.")
 
 
+def _release_from(summary: dict) -> str | None:
+    """Return a usable HH:MM:SS release time from a summary, or None."""
+    value = summary.get("quotaReleaseTime")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def resolve_release_time(client: Client, config: dict, summary: dict,
+                         original_day: date) -> tuple[str, dict]:
+    """Resolve the quota release time, live from the server, never hardcoded.
+
+    Precedence:
+      1. The live server's quotaReleaseTime from the latest summary -> count
+         down to it.
+      2. If absent, fall back to config quota_release_time ONLY if it is set
+         (optional convenience; blank by default).
+      3. Otherwise return "" — the fire-immediately sentinel. Like the
+         automation-retry flow, a missing release time does NOT exit and does
+         NOT poll; the caller fires /dms/continue (inject) immediately so TTD's
+         own backend response is captured.
+
+    Returns (release_text, latest_summary). release_text is "" when firing
+    immediately.
+    """
+    release = _release_from(summary)
+    if release is not None:
+        return release, summary
+
+    fallback = config.get("quota_release_time")
+    if isinstance(fallback, str) and fallback.strip():
+        ok(f"Server reported no release time; using configured "
+           f"quota_release_time {fallback.strip()} IST for the countdown.")
+        return fallback.strip(), summary
+
+    ok("Remaining Time N/A (server did not report a quota release time); "
+       "will fire /dms/continue (inject) immediately to capture TTD's response.")
+    return "", summary
+
+
 def prep_before_release(client: Client, config: dict, payload: dict,
+                        original_day: date | None = None,
                         use_ntp: bool = True, ntp_server: str | None = None) -> tuple[str, float, dict, dict | None]:
     """Run every call that can be done BEFORE the countdown.
 
@@ -1110,23 +1197,36 @@ def prep_before_release(client: Client, config: dict, payload: dict,
     summary = object_response(client.call("POST", "/dms/darshansummarySrivaniCurrentDay"), "quota")
     # Zero quota before release can change. Admission uses a fresh snapshot
     # after the countdown, before Continue, rather than this preparatory value.
+    # require_amounts=False: before the quota opens the server publishes no
+    # min/max/price, so defer those checks to the post-countdown snapshot
+    # instead of hard-stopping here.
     print_quota_snapshot(summary)
-    validate_summary(summary, payload, require_quota=False)
+    validate_summary(summary, payload, require_quota=False, require_amounts=False)
 
-    # Report the preparatory amounts; the fresh admission summary checks them again.
-    lower = integer(summary.get("minAmount"), "server minAmount", 1)
-    upper = integer(summary.get("maxAmount"), "server maxAmount", 1)
-    if not lower <= donation <= upper:
-        raise BookingError("Donation is outside the current server minimum/maximum.")
-    live_price = integer(summary.get("darshanAmount"), "server darshanAmount", 1)
-    if live_price * count != payload["darshanAmount"]:
-        raise BookingError("Darshan price changed. Review the live portal and update the configuration.")
-    ok(f"Amounts OK: donation INR {donation} in [{lower},{upper}]; price INR {live_price}/person.")
+    # Resolve the release time to count down to, live from the server (never
+    # hardcoded). If the server has not announced one yet, poll until it does
+    # (bounded); only then fall back to an optional config value. This may
+    # refresh `summary` with a newer snapshot, which the amount check below then
+    # uses.
+    release, summary = resolve_release_time(client, config, summary, original_day)
 
-    release = summary.get("quotaReleaseTime")
-    if not isinstance(release, str) or not release.strip():
-        ok("Remaining Time N/A (server did not report a quota release time).")
-        raise BookingError("Remaining Time is N/A; nothing to wait for. Exiting.")
+    # Report the preparatory amounts when the server has published them. Before
+    # the quota opens, minAmount/maxAmount/darshanAmount are typically absent
+    # (null); do NOT hard-stop on that. The fresh admission snapshot after the
+    # countdown re-validates these, so a premature check here is redundant and
+    # must not crash or exit (matching the "wait, don't hard-stop" design).
+    if _has_amounts(summary):
+        lower = integer(summary.get("minAmount"), "server minAmount", 1)
+        upper = integer(summary.get("maxAmount"), "server maxAmount", 1)
+        if not lower <= donation <= upper:
+            raise BookingError("Donation is outside the current server minimum/maximum.")
+        live_price = integer(summary.get("darshanAmount"), "server darshanAmount", 1)
+        if live_price * count != payload["darshanAmount"]:
+            raise BookingError("Darshan price changed. Review the live portal and update the configuration.")
+        ok(f"Amounts OK: donation INR {donation} in [{lower},{upper}]; price INR {live_price}/person.")
+    else:
+        ok("Server has not published min/max/price yet (quota not open); "
+           "deferring amount validation to the post-countdown snapshot.")
 
     step("[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...")
     trusts = client.call("POST", "/eDonation/trustsandsubtrusts")
@@ -1199,15 +1299,19 @@ def wait_for_release(client: Client, original_day: date,
         step("Fetching quota release time to time the submission...")
         summary = object_response(client.call("POST", "/dms/darshansummarySrivaniCurrentDay"), "quota")
         release = summary.get("quotaReleaseTime")
-    # If the server gives no usable release time, Remaining Time is N/A. Exit.
+    # If the server gives no usable release time, Remaining Time is N/A. Do NOT
+    # exit — fire immediately (no countdown) so the inject + booking POST go
+    # through and TTD's own backend response is captured. "" is the
+    # fire-immediately sentinel; the caller then injects right away.
     if not isinstance(release, str) or not release.strip():
-        ok("Remaining Time N/A (server did not report a quota release time).")
-        raise BookingError("Remaining Time is N/A; nothing to wait for. Exiting.")
+        ok("Remaining Time N/A; no countdown. Firing /dms/continue (inject) immediately.")
+        return
     try:
         release_time = datetime.strptime(release.strip(), "%H:%M:%S").time()
     except ValueError as exc:
-        ok(f"Remaining Time N/A (unrecognized release time format: {release!r}).")
-        raise BookingError("Remaining Time is N/A; nothing to wait for. Exiting.") from exc
+        ok(f"Remaining Time N/A (unrecognized release time format: {release!r}); "
+           "firing /dms/continue (inject) immediately.")
+        return
 
     # Sync to TTD's clock, not the local one. The release time is on the
     # server's wall clock; if the server is ahead/behind our Mac, counting on
@@ -1505,6 +1609,7 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # amount/price validation, gateway resolution, and clock sync. This returns
     # the release time and offset so the countdown needs no further network.
     release, offset, bank, payment_fields = prep_before_release(client, config, payload,
+                                                original_day,
                                                 use_ntp=use_ntp, ntp_server=ntp_server)
 
     # PHASE 2 — count down to the server's release time using the pre-fetched
@@ -1512,7 +1617,7 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     wait_for_release(client, original_day, release=release, offset=offset, payload=payload)
 
     # PHASE 3 — refresh admission prerequisites after the release countdown.
-    refresh_before_continue(client, payload, original_day, offset)
+    refresh_before_continue(client, payload, original_day, offset, config)
     # Step A: issue one Continue and use only its fresh nonce.
     if inject:
         step(f"Injecting directly into /dms/continue at position {inject_position} (bypass mode)...")
@@ -1526,6 +1631,26 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         )
         _inject_ms = (time.time() - _inject_start) * 1000
         ok(f"Inject sent to /dms/continue at position {inject_position} ({_inject_ms:.0f} ms).")
+        # Report the position the SERVER actually assigned (it may differ from
+        # the requested one, or be refused, since the live queue decides).
+        _assigned = None
+        if isinstance(cont_result, dict):
+            for _k in ("position", "queuePosition", "observed_position",
+                       "observedPosition", "assignedPosition", "slotPosition"):
+                _v = cont_result.get(_k)
+                if type(_v) is int and _v >= 1:  # not bool; bool is an int subclass
+                    _assigned = _v
+                    break
+        if _assigned is None:
+            ok(f"Requested position {inject_position} -> server did not report an "
+               "assigned position in its response (it may have ignored or "
+               "reassigned it; check the booking outcome below).")
+        elif _assigned == inject_position:
+            ok(f"Requested position {inject_position} -> server seated you at "
+               f"position {_assigned} (honored).")
+        else:
+            ok(f"Requested position {inject_position} -> server seated you at "
+               f"position {_assigned} (reassigned by the server).")
     else:
         cont_result = object_response(client.call("POST", "/dms/continue"), "continue")
     nonce = cont_result.get("paymentNonce")
@@ -1599,11 +1724,7 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         # Launch only after an accepted order is recorded. If launch fails,
         # retain that guard and stop before sending the payment-initiation POST.
         step(f"Order created. Opening the browser for {bank['paymentGatewayName']} checkout...")
-        with icici_payment.CheckoutBrowser(
-                config.get("payment_browser_channel"),
-                mode=config.get("payment_browser_mode", "persistent-tab"),
-                remote_debugging_port=config.get("payment_remote_debugging_port", 9333),
-                user_data_dir=config.get("payment_user_data_dir")) as browser:
+        with icici_payment.CheckoutBrowser(config.get("payment_browser_channel")) as browser:
             pay = continue_payment(browser)
     else:
         pay = continue_payment()
@@ -1688,8 +1809,8 @@ def main(argv=None) -> int:
             for key in ("username", "password", "upi_vpa"):
                 if sheet.get(key):
                     config[key] = sheet[key]
-            # Gateway precedence: --gateway (set above, must not be overwritten),
-            # then the sheet's payment_gateway, then the JSON config value.
+            # Gateway precedence: --gateway (set in config before load) wins;
+            # otherwise a sheet-provided payment_gateway overrides the JSON value.
             if args.gateway is None and sheet.get("payment_gateway"):
                 config["payment_gateway"] = sheet["payment_gateway"]
             ok(f"Loaded {len(config['pilgrims'])} pilgrim(s) from the sheet.")

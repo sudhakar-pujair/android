@@ -194,7 +194,7 @@ def _coerce_pilgrim(record: dict, line_no: int) -> dict:
 
 
 def parse_credentials(rows: list[list[str]]) -> dict:
-    """Read the Username/Password/UPI ID block if present. Absent fields omitted."""
+    """Read the Username/Password/UPI ID/payment_gateway block if present. Absent fields omitted."""
     found = _find_header(rows, CRED_HEADERS, set())  # match any subset
     creds: dict = {}
     if found is None:

@@ -6,14 +6,9 @@ use the same contract but their checkout compatibility remains unverified.
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import subprocess
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 from collect_payment_api import capture_browser
 from payment_confirmation import PaymentCompletion
@@ -127,96 +122,21 @@ def initiate(opener, token, nonce, body, timeout=50):
         raise PaymentUncertain("Payment initiation result is unknown; no retry was made. Check the order on TTD.") from None
 
 
-def _debugger_alive(endpoint):
-    """Return True if a Chrome DevTools endpoint answers on its debugging port."""
-    try:
-        with urllib.request.urlopen(endpoint + "/json/version", timeout=1) as response:
-            return response.status == 200
-    except OSError:
-        return False
-
-
 class CheckoutBrowser:
-    """Launch after order creation, then keep checkout open for manual payment.
-
-    In the default ``persistent-tab`` mode the checkout opens as a new tab in a
-    single, script-managed Chrome that is launched once with a remote-debugging
-    port and a dedicated profile dir and then survives across runs; the script
-    attaches over CDP. The legacy ``window`` mode launches a fresh browser
-    window each run and remains available as a fallback.
-    """
-    def __init__(self, channel=None, *, mode="persistent-tab",
-                 remote_debugging_port=9333, user_data_dir=None):
+    """Launch after order creation, then keep checkout open for manual payment."""
+    def __init__(self, channel=None):
         if channel not in (None, "chrome", "msedge"):
             raise PaymentError("payment_browser_channel must be chrome, msedge, or null.")
-        if mode not in ("window", "persistent-tab"):
-            raise PaymentError("payment_browser_mode must be window or persistent-tab.")
         self.channel = channel
-        self.mode = mode
-        self.port = remote_debugging_port
-        if user_data_dir is None:
-            self.user_data_dir = Path.home() / ".ttd-booking" / "payment-profile"
-        else:
-            self.user_data_dir = Path(user_data_dir)
-        self.user_data_dir.mkdir(parents=True, exist_ok=True)
-        self.playwright = self.browser = self.context = self.page = None
-        self._attached = False
-
-    def _binary(self):
-        """Resolve the browser executable to launch detached for persistent-tab.
-
-        chrome/msedge select the installed browser; None uses the Playwright
-        bundled Chromium. Raise PaymentError if a requested channel is missing.
-        """
-        if self.channel is None:
-            return self.playwright.chromium.executable_path
-        candidates = {
-            "chrome": [
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                shutil.which("google-chrome"), shutil.which("google-chrome-stable"),
-                shutil.which("chrome"),
-            ],
-            "msedge": [
-                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                shutil.which("microsoft-edge"), shutil.which("msedge"),
-            ],
-        }[self.channel]
-        for path in candidates:
-            if path and os.path.exists(path):
-                return path
-        raise PaymentError(
-            f"payment_browser_channel '{self.channel}' is set but that browser was not found.")
+        self.playwright = self.browser = self.context = None
 
     def __enter__(self):
         try:
             from playwright.sync_api import sync_playwright
-            if self.mode == "window":
-                self.playwright = sync_playwright().start()
-                self.browser = self.playwright.chromium.launch(headless=False, channel=self.channel)
-                self.context = self.browser.new_context(service_workers="block")
-                self.page = None
-                self._attached = False
-                return self
-            # persistent-tab (Option A2): attach to a surviving Chrome, or launch
-            # one detached if none is already listening on the debugging port.
             self.playwright = sync_playwright().start()
-            endpoint = f"http://127.0.0.1:{self.port}"
-            if not _debugger_alive(endpoint):
-                binary = self._binary()
-                args = [binary, f"--remote-debugging-port={self.port}",
-                        f"--user-data-dir={self.user_data_dir}",
-                        "--no-first-run", "--no-default-browser-check"]
-                subprocess.Popen(args, start_new_session=True)
-                deadline = time.monotonic() + 15
-                while not _debugger_alive(endpoint):
-                    if time.monotonic() > deadline:
-                        raise PaymentError(
-                            "Could not reach the persistent checkout browser on its debugging port.")
-                    time.sleep(0.25)
-            self.browser = self.playwright.chromium.connect_over_cdp(endpoint)
-            self.context = self.browser.contexts[0]
-            self.page = None
-            self._attached = True
+            self.browser = self.playwright.chromium.launch(headless=False, channel=self.channel)
+            self.context = self.browser.new_context(service_workers="block")
+            self.page = self.context.new_page()
             return self
         except Exception:
             self.__exit__(None, None, None)
@@ -228,12 +148,6 @@ class CheckoutBrowser:
             ) from None
 
     def __exit__(self, *_):
-        if self._attached:
-            # Leave the detached Chrome running so the next run attaches to the
-            # same window and adds a tab; only release the Playwright client.
-            if self.playwright:
-                self.playwright.stop()
-            return
         try:
             if self.browser:
                 self.browser.close()
@@ -283,24 +197,10 @@ class CheckoutBrowser:
                          if k.lower() not in {"ttd-auth-token", "x-payment-nonce"}}
                 route.continue_(headers=clean)
 
-        # Track the checkout page we create plus any popups it spawns, so the
-        # observe loop ignores other pre-existing tabs in a shared window but
-        # still follows a payment popup after the checkout opener is closed.
-        relevant = []
-
-        def track_popup(page):
-            relevant.append(page)
-
         self.context.route("**/*", route_request)
         if completion is not None:
             self.context.on("requestfinished", completion.finished)
         try:
-            # Open checkout as a new tab in the same window/context the script
-            # uses; the shared context preserves auth via context.route. In
-            # persistent-tab mode this adds a tab to the surviving window.
-            self.page = self.context.new_page()
-            relevant.append(self.page)
-            self.page.on("popup", track_popup)
             self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
             if errors or not loaded:
                 raise PaymentError("Authenticated checkout could not load.")
@@ -309,21 +209,16 @@ class CheckoutBrowser:
                 print("Payment completion is observed automatically. Close all checkout tabs when finished.", flush=True)
             else:
                 print("Close all checkout tabs when finished, then check payment in TTD history.", flush=True)
-            # Observe only the checkout page we opened and its popups; ignore
-            # any other pre-existing tabs in a shared window. Keep pumping until
-            # none of our relevant pages remain open or the browser disconnects.
-            while self.browser.is_connected():
-                live = [p for p in relevant if not p.is_closed()]
-                if not live:
-                    break
-                waiting_page = live[0]
+            while self.browser.is_connected() and self.context.pages:
+                waiting_page = self.context.pages[0]
                 try:
                     waiting_page.wait_for_timeout(250)
                 except Exception:
                     # Closing the opener is normal when checkout has a popup.
-                    # Continue pumping events on a remaining relevant page;
-                    # retain real errors from a page that is still open.
-                    if (self.browser.is_connected() and not waiting_page.is_closed()):
+                    # Continue pumping events on a remaining page; retain real
+                    # errors from a page that is still open.
+                    if (self.browser.is_connected() and waiting_page in self.context.pages
+                            and not waiting_page.is_closed()):
                         raise
                 if completion is not None:
                     completion.publish()
@@ -336,9 +231,4 @@ class CheckoutBrowser:
                 if not completion.publish(force=True):
                     print("Payment evidence remains unsaved; the saved payment state may be stale. "
                           "Check the order in TTD history.", flush=True)
-            # The context may outlive this run (persistent-tab); remove the
-            # per-run route and capture listeners so they do not accumulate.
-            self.context.unroute("**/*", route_request)
-            if observer is not None:
-                observer.detach(self.context)
         return completion.snapshot() if completion is not None else None

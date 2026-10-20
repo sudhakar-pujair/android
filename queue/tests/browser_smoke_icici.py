@@ -7,12 +7,9 @@ import io
 import contextlib
 import json
 from pathlib import Path
-import socket
-import subprocess
 import sys
 import threading
 import tempfile
-import time
 from types import SimpleNamespace
 from unittest.mock import patch
 import urllib.request
@@ -87,14 +84,19 @@ def run_capture(report_path, local, fetch_local, continue_offline, external):
             url = payment.initiate(capture.capture_opener(urllib.request.build_opener(NoRedirect())), "dummy-token",
                                    "dummy-nonce", {"orderId": "fixture", "pgId": "11"})
         assert url == URL
-        # Default launched path: the browser owns its own context/window.
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             try:
                 checkout = payment.CheckoutBrowser()
                 checkout.context = browser.new_context(service_workers="block")
-                checkout.page = None
-                check_handoff(checkout, fetch_local, continue_offline)
+                checkout.page = checkout.context.new_page()
+                # Skip the user-operated wait loop; inspect the loaded page directly.
+                checkout.browser = SimpleNamespace(is_connected=lambda: False)
+                with patch.object(Route, "fetch", fetch_local), patch.object(Route, "continue_", continue_offline), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    checkout.open(URL, "dummy-token", "dummy-nonce")
+                    checkout.page.wait_for_function("document.documentElement.dataset.gatewayLoaded === 'yes'")
+                    assert checkout.page.url == URL
             finally:
                 browser.close()
         assert [item[0] for item in seen] == ["POST", "GET"]
@@ -112,83 +114,7 @@ def run_capture(report_path, local, fetch_local, continue_offline, external):
     assert "dummy-token" not in report_path.read_text()
     assert "dummy-nonce" not in report_path.read_text()
     assert "synthetic" not in report_path.read_text()
-    # Option A2 path (no capture context): a detached Chrome on a debugging
-    # port, attached twice (two runs) to prove the surviving context gains a
-    # tab per attach and that an attached __exit__ does not close the browser.
-    check_persistent_tab()
     print("PASS: local ICICI handoff, browser rendering, isolated headers, combined redacted capture.")
-
-
-def check_handoff(checkout, fetch_local, continue_offline):
-    # Keep the wait loop (and the context route) alive until the fixture's
-    # gateway fetch has resolved on the page open() created, then stop. This
-    # exercises open()'s own page-tracking loop instead of inspecting the page
-    # after the route is torn down.
-    def loaded():
-        page = checkout.page
-        if page is None:
-            return False
-        try:
-            return bool(page.evaluate("document.documentElement.dataset.gatewayLoaded === 'yes'"))
-        except Exception:
-            return False
-    checkout.browser = SimpleNamespace(is_connected=lambda: not loaded())
-    with patch.object(Route, "fetch", fetch_local), patch.object(Route, "continue_", continue_offline), \
-         contextlib.redirect_stdout(io.StringIO()):
-        checkout.open(URL, "dummy-token", "dummy-nonce")
-        # open() created the page; the loop ran until the gateway fetch loaded.
-        assert checkout.page.url == URL
-        assert checkout.page.evaluate("document.documentElement.dataset.gatewayLoaded") == "yes"
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def check_persistent_tab():
-    """Attach to a detached Chrome twice and assert tab-reuse + lifecycle."""
-    from playwright.sync_api import sync_playwright
-    port = free_port()
-    endpoint = f"http://127.0.0.1:{port}"
-    with tempfile.TemporaryDirectory() as udd:
-        with sync_playwright() as resolver:
-            binary = resolver.chromium.executable_path
-        proc = subprocess.Popen(
-            [binary, f"--remote-debugging-port={port}", f"--user-data-dir={udd}",
-             "--headless=new", "--no-first-run", "--no-default-browser-check"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        try:
-            deadline = time.monotonic() + 20
-            while not payment._debugger_alive(endpoint):
-                assert time.monotonic() < deadline, "detached Chrome never came up"
-                time.sleep(0.25)
-            # Simulate two independent runs: each attaches via the real
-            # persistent-tab __enter__/__exit__, adds a tab to the one surviving
-            # window, and detaches without closing the browser. The route-based
-            # auth handoff is already covered by check_handoff above; here the
-            # focus is the cross-run tab-reuse and lifecycle contract.
-            tab_counts = []
-            for _ in range(2):
-                with payment.CheckoutBrowser(mode="persistent-tab",
-                                             remote_debugging_port=port,
-                                             user_data_dir=udd) as checkout:
-                    # __enter__ attached over CDP to the already-running Chrome.
-                    assert checkout._attached
-                    page = checkout.context.new_page()
-                    page.goto("about:blank")
-                    tab_counts.append(len(checkout.context.pages))
-                # Attached __exit__ must leave the detached Chrome running.
-                assert payment._debugger_alive(endpoint), "attached __exit__ closed the browser"
-            # Second run added another tab to the same surviving window/context.
-            assert tab_counts[1] > tab_counts[0], tab_counts
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
 
 
 if __name__ == "__main__":

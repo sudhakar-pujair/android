@@ -286,22 +286,9 @@ def capture_opener(opener):
 class BrowserCapture:
     def __init__(self, context, capture):
         self.capture, self.pending, self.authenticated = capture, {}, set()
-        self._listeners = []
         for event, handler in (("request", self.started), ("response", self.responded),
                                ("requestfinished", self.finished), ("requestfailed", self.failed)):
-            bound = lambda value, handler=handler: capture.safely(handler, value)
-            self._listeners.append((event, bound))
-            context.on(event, bound)
-
-    def detach(self, context):
-        # Remove the context listeners so they do not accumulate on a surviving
-        # (persistent/attached) context reused across runs. Safe to call twice.
-        for event, bound in self._listeners:
-            try:
-                context.remove_listener(event, bound)
-            except Exception:
-                pass
-        self._listeners = []
+            context.on(event, lambda value, handler=handler: capture.safely(handler, value))
 
     def started(self, request):
         if request in self.pending or not wanted(request.url, request.resource_type):

@@ -30,6 +30,15 @@ class SheetSourceTests(unittest.TestCase):
         self.assertEqual(data, {"pilgrims": [PERSON], "username": "sheet@example.invalid",
                                 "password": "sheet-secret", "upi_vpa": "test@bank"})
 
+    def test_payment_gateway_column_is_read_and_omitted_when_absent(self):
+        with_gateway = ('Username,Password,UPI ID,payment_gateway\n'
+                        'sheet@example.invalid,sheet-secret,test@bank,UNION\n')
+        rows = sheets._rows(with_gateway)
+        self.assertEqual(sheets.parse_credentials(rows).get("payment_gateway"), "UNION")
+        without_gateway = ('Username,Password,UPI ID\n'
+                           'sheet@example.invalid,sheet-secret,test@bank\n')
+        self.assertNotIn("payment_gateway", sheets.parse_credentials(sheets._rows(without_gateway)))
+
     def test_one_to_four_pilgrims_and_optional_credentials(self):
         for count in range(1, 5):
             text = CSV.splitlines()[0] + "\n" + "\n".join([CSV.splitlines()[1]] * count)

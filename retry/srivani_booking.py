@@ -292,6 +292,28 @@ def integer(value: Any, name: str, minimum: int = 0) -> int:
     return number
 
 
+def _is_whole_number(value: Any) -> bool:
+    """True if value parses as a non-bool whole number (int or numeric str)."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return False
+    try:
+        int(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _has_amounts(summary: dict) -> bool:
+    """True only when the server has published usable min/max/price amounts.
+
+    Before the quota opens these fields are typically null/absent; in that
+    case the preparatory amount check is skipped and deferred (the booking
+    response is the authoritative result).
+    """
+    return all(_is_whole_number(summary.get(k))
+               for k in ("minAmount", "maxAmount", "darshanAmount"))
+
+
 def required_text(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise BookingError(f"Fill in {name}.")
@@ -1097,15 +1119,22 @@ def prep_before_release(client: Client, config: dict, payload: dict,
     print_quota_snapshot(summary)
 
     # Validate amounts/price now, while we have the summary, so nothing numeric
-    # needs re-checking at T=0.
-    lower = integer(summary.get("minAmount"), "server minAmount", 1)
-    upper = integer(summary.get("maxAmount"), "server maxAmount", 1)
-    if not lower <= donation <= upper:
-        raise BookingError("Donation is outside the current server minimum/maximum.")
-    live_price = integer(summary.get("darshanAmount"), "server darshanAmount", 1)
-    if live_price * count != payload["darshanAmount"]:
-        raise BookingError("Darshan price changed. Review the live portal and update the configuration.")
-    ok(f"Amounts OK: donation INR {donation} in [{lower},{upper}]; price INR {live_price}/person.")
+    # needs re-checking at T=0. Before the quota opens, the server publishes no
+    # min/max/price (null); do NOT hard-stop on that — defer the check. The
+    # booking response is the authoritative result (same "fire and let TTD
+    # decide" principle this branch already uses for a missing release time).
+    if _has_amounts(summary):
+        lower = integer(summary.get("minAmount"), "server minAmount", 1)
+        upper = integer(summary.get("maxAmount"), "server maxAmount", 1)
+        if not lower <= donation <= upper:
+            raise BookingError("Donation is outside the current server minimum/maximum.")
+        live_price = integer(summary.get("darshanAmount"), "server darshanAmount", 1)
+        if live_price * count != payload["darshanAmount"]:
+            raise BookingError("Darshan price changed. Review the live portal and update the configuration.")
+        ok(f"Amounts OK: donation INR {donation} in [{lower},{upper}]; price INR {live_price}/person.")
+    else:
+        ok("Server has not published min/max/price yet (quota not open); "
+           "deferring amount validation (the booking response is authoritative).")
 
     release = summary.get("quotaReleaseTime")
     # When the server reports no release time ("Remaining Time N/A"), do NOT
@@ -1597,11 +1626,7 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         # Launch only after an accepted order is recorded. If launch fails,
         # retain that guard and stop before sending the payment-initiation POST.
         step(f"Order created. Opening the browser for {bank['paymentGatewayName']} checkout...")
-        with icici_payment.CheckoutBrowser(
-                config.get("payment_browser_channel"),
-                mode=config.get("payment_browser_mode", "persistent-tab"),
-                remote_debugging_port=config.get("payment_remote_debugging_port", 9333),
-                user_data_dir=config.get("payment_user_data_dir")) as browser:
+        with icici_payment.CheckoutBrowser(config.get("payment_browser_channel")) as browser:
             pay = continue_payment(browser)
     else:
         pay = continue_payment()

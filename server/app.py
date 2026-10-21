@@ -14,6 +14,8 @@ import os
 import secrets
 import subprocess
 import threading
+import time
+import urllib.request
 from functools import wraps
 from logging.handlers import RotatingFileHandler
 
@@ -203,6 +205,11 @@ DEFAULT_INJECT_POSITION = 2
 # config omits it. Matches the retry branch's current srivani-config.json.
 DEFAULT_CONTINUE_RACE_COUNT = 5
 
+# Default CDP remote-debugging port the payment checkout attaches to when a
+# branch's srivani-config.json omits payment_remote_debugging_port. Defined
+# once here so the port default is not duplicated across the probe/launch path.
+DEFAULT_PAYMENT_DEBUG_PORT = 9333
+
 
 class RunState:
     """Single global current-run state, guarded by a lock.
@@ -265,6 +272,140 @@ def load_branch_config(branch):
         ),
         "supports_retry_count": branch == "retry",
     }
+
+
+def _payment_debug_port(branch):
+    """Return the CDP remote-debugging port the checkout attaches to for this
+    branch, read fresh from its srivani-config.json. Falls back to
+    DEFAULT_PAYMENT_DEBUG_PORT when the key is absent or the config is
+    unreadable/invalid (the default is defined in exactly one place)."""
+    if branch not in BRANCHES:
+        raise BranchError(f"invalid branch: {branch!r}")
+
+    config_path = os.path.join(BRANCHES[branch], "srivani-config.json")
+    try:
+        with open(config_path, "r", encoding="utf-8") as handle:
+            config = json.load(handle)
+        port = int(config.get("payment_remote_debugging_port",
+                              DEFAULT_PAYMENT_DEBUG_PORT))
+    except (OSError, ValueError, TypeError):
+        return DEFAULT_PAYMENT_DEBUG_PORT
+    return port
+
+
+def _debug_port_alive(port, timeout=2.0):
+    """Return True if a debuggable browser answers on the CDP port.
+
+    Probes http://127.0.0.1:<port>/json/version with a short timeout using
+    stdlib urllib (no new deps). Any connection error / non-200 means not up.
+    """
+    url = f"http://127.0.0.1:{port}/json/version"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def ensure_checkout_browser(branch):
+    """Ensure a debuggable checkout browser is live before a booking starts.
+
+    Returns (ok, message). On success message is None. On failure message is a
+    user-facing string explaining what to do (e.g. run ./start-chrome-debug.sh
+    by hand). This converts the old late failure (order already created, then
+    "no browser on port") into an early, safe refusal before any order exists.
+
+    Never raises for an expected failure (missing/non-executable helper,
+    headless environment, port never comes up): those are returned as
+    (False, message) so the server does not crash.
+    """
+    port = _payment_debug_port(branch)
+
+    # Fast path: a debuggable browser is already listening (the user started
+    # it, or a prior run left it running). Nothing to launch.
+    if _debug_port_alive(port):
+        app.logger.info(
+            "checkout browser already live on port %s for branch %s", port, branch
+        )
+        return True, None
+
+    script = os.path.join(_PROJECT_ROOT, "start-chrome-debug.sh")
+    if not os.path.isfile(script):
+        msg = (
+            f"Checkout browser is not running on port {port} and the helper "
+            f"{script} was not found. Start a debuggable browser manually "
+            f"(e.g. ./start-chrome-debug.sh) before booking."
+        )
+        app.logger.error("ensure_checkout_browser: helper missing at %s", script)
+        return False, msg
+    if not os.access(script, os.X_OK):
+        msg = (
+            f"Checkout browser is not running on port {port} and the helper "
+            f"{script} is not executable. Run 'chmod +x start-chrome-debug.sh' "
+            f"and/or start the browser manually before booking."
+        )
+        app.logger.error("ensure_checkout_browser: helper not executable: %s", script)
+        return False, msg
+
+    # Launch the helper, passing the branch's port through PORT= so a
+    # customized port is honored. The helper itself waits ~15s for the port;
+    # bound our wait a little longer so a slow start is not cut off.
+    app.logger.info(
+        "checkout browser not on port %s; launching %s for branch %s",
+        port, script, branch,
+    )
+    env = dict(os.environ, PORT=str(port))
+    stderr_tail = ""
+    try:
+        result = subprocess.run(
+            [script],
+            cwd=_PROJECT_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=20,
+        )
+        if result.stderr:
+            stderr_tail = result.stderr.strip().splitlines()[-3:]
+            stderr_tail = " | ".join(stderr_tail)
+    except subprocess.TimeoutExpired:
+        app.logger.warning(
+            "start-chrome-debug.sh timed out while starting port %s", port
+        )
+    except OSError as exc:
+        msg = (
+            f"Could not run the checkout browser helper {script}: {exc}. "
+            f"Start a debuggable browser on port {port} manually "
+            f"(e.g. ./start-chrome-debug.sh) before booking."
+        )
+        app.logger.error("ensure_checkout_browser: failed to run helper: %s", exc)
+        return False, msg
+
+    # Poll up to ~15s for the port to come up (the helper may have returned
+    # before the browser fully exposed the endpoint, or timed out above).
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if _debug_port_alive(port):
+            app.logger.info(
+                "checkout browser is now live on port %s for branch %s", port, branch
+            )
+            return True, None
+        time.sleep(0.5)
+
+    msg = (
+        f"Could not start the payment checkout browser on port {port}. "
+        f"Booking was not started so no unpayable order is created. Start a "
+        f"debuggable browser manually by running ./start-chrome-debug.sh "
+        f"(set PORT={port} if needed) on a machine with a desktop, then retry."
+    )
+    if stderr_tail:
+        msg += f" Helper said: {stderr_tail}"
+    app.logger.error(
+        "ensure_checkout_browser: port %s not live after launch for branch %s",
+        port, branch,
+    )
+    return False, msg
 
 
 def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
@@ -338,6 +479,13 @@ def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     """Start the branch's book script. Returns (ok, error_message)."""
     argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
                       continue_race_count)
+
+    # Ensure the payment checkout browser is live BEFORE we create any order.
+    # If it cannot be ensured, refuse to start so we never leave an unpayable
+    # order behind (the old late failure). Runs for both branches.
+    browser_ok, browser_error = ensure_checkout_browser(branch)
+    if not browser_ok:
+        return False, browser_error
 
     with state.lock:
         if state.running:

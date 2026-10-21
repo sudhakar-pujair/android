@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 import subprocess
 import threading
 import time
@@ -120,7 +121,7 @@ if not os.environ.get("APP_PASSWORD"):
 
 # Routes whose auth failure should return JSON 401 instead of an HTML
 # redirect (API + SSE endpoints consumed by fetch/EventSource).
-_API_ENDPOINTS = {"api_config", "api_start", "api_usernames", "stream", "api_stop"}
+_API_ENDPOINTS = {"api_config", "api_start", "api_usernames", "api_upi", "stream", "api_stop"}
 
 
 def _check_credentials(username, password):
@@ -589,6 +590,19 @@ def stop_run():
     if not running or process is None:
         return False, "no run is in progress"
 
+    # Stop like a terminal Ctrl+C: send SIGINT first so the booking script's
+    # interrupt handler runs its cleanup (saves attempt/payment markers, releases
+    # locks, flushes capture). Escalate only if it does not exit in time.
+    try:
+        process.send_signal(signal.SIGINT)
+    except (ProcessLookupError, OSError):
+        return True, "stopped"
+    try:
+        process.wait(timeout=5)
+        return True, "stopped"
+    except subprocess.TimeoutExpired:
+        pass
+    # Did not honor SIGINT in time — escalate to SIGTERM, then SIGKILL.
     process.terminate()
     try:
         process.wait(timeout=3)
@@ -619,7 +633,7 @@ def api_config(branch):
 def _load_usernames_for_branch(branch, timeout=15):
     """Read the branch's "Usernames" tab via its own sheet_source module.
 
-    Returns the dict from load_usernames: {"accounts": [...], "upi_vpa": ...}.
+    Returns the dict from load_usernames: {"accounts": [...]}.
     Raises BranchError on an invalid branch / unreadable config; any sheet or
     network error propagates from load_usernames (callers decide how to
     surface it). Never logs or returns passwords by itself.
@@ -637,15 +651,15 @@ def _load_usernames_for_branch(branch, timeout=15):
 @app.route("/api/usernames/<branch>")
 @login_required
 def api_usernames(branch):
-    """Return login usernames + the single UPI for a branch's Usernames tab.
+    """Return login usernames for a branch's dedicated "Usernames" tab.
 
-    Shape: {"usernames": [<user>, ...], "upi_vpa": "<C8 or null>"}. The
-    username list and UPI come from the dedicated "Usernames" tab (Column A
-    usernames, Column B passwords, cell C8 UPI). Passwords are NEVER returned.
-    Branch is validated via the branch config (400 on an invalid branch). Any
-    sheet/network error returns HTTP 200 with
-    {"usernames": [], "upi_vpa": null, "error": "<short msg>"} so the UI can
-    show "unavailable" without a 500, and nothing secret is ever leaked.
+    Shape: {"usernames": [<user>, ...]}. The username list comes from the
+    "Usernames" tab (Column A usernames, Column B passwords). Passwords are
+    NEVER returned, and there is no UPI here (UPI now comes from the selected
+    booking tab via /api/upi). Branch is validated via the branch config (400
+    on an invalid branch). Any sheet/network error returns HTTP 200 with
+    {"usernames": [], "error": "<short msg>"} so the UI can show "unavailable"
+    without a 500, and nothing secret is ever leaked.
     """
     try:
         load_branch_config(branch)
@@ -659,12 +673,53 @@ def api_usernames(branch):
     try:
         data = _load_usernames_for_branch(branch, timeout=15)
         usernames = [a["username"] for a in data.get("accounts", [])]
-        return jsonify({"usernames": usernames, "upi_vpa": data.get("upi_vpa")})
+        return jsonify({"usernames": usernames})
     except Exception as exc:
         # Do NOT log or return passwords; log only branch and the error.
         app.logger.warning("usernames lookup failed for branch=%s: %s", branch, exc)
-        return jsonify({"usernames": [], "upi_vpa": None,
-                        "error": "usernames unavailable"}), 200
+        return jsonify({"usernames": [], "error": "usernames unavailable"}), 200
+
+
+@app.route("/api/upi/<branch>")
+@login_required
+def api_upi(branch):
+    """Return the UPI ID for a branch's SELECTED booking tab.
+
+    Shape: {"upi_vpa": "<value or null>"}. The tab (?tab=<name>) must be in the
+    branch config's tab allowlist. The UPI is read from that booking tab's
+    "UPI ID" label row (column B) via extract_upi. Branch/tab validation
+    failures return 400 JSON. Any sheet/network error returns HTTP 200
+    {"upi_vpa": null, "error": "<short msg>"} so the UI can show the error
+    without a 500; no other sheet data (pilgrims, passwords) is ever returned.
+    """
+    tab = request.args.get("tab")
+    try:
+        config = load_branch_config(branch)
+    except BranchError as exc:
+        app.logger.warning("upi request rejected for %r: %s", branch, exc)
+        return jsonify({"error": str(exc)}), 400
+    except (OSError, ValueError) as exc:
+        app.logger.error("could not read config for %r: %s", branch, exc)
+        return jsonify({"error": f"could not read config: {exc}"}), 400
+
+    if tab not in config["tabs"]:
+        app.logger.warning("upi request rejected: invalid tab %r for branch %r",
+                          tab, branch)
+        return jsonify({"error": f"invalid tab: {tab!r}"}), 400
+
+    try:
+        config_path = os.path.join(BRANCHES[branch], "srivani-config.json")
+        with open(config_path, "r", encoding="utf-8") as handle:
+            raw_config = json.load(handle)
+        module = _load_sheet_source(branch)
+        url = module.resolve_tab_url(raw_config, tab)
+        rows = module._rows(module.fetch_csv(url, timeout=15))
+        return jsonify({"upi_vpa": module.extract_upi(rows)})
+    except Exception as exc:
+        # Log only branch/tab and the error; never leak sheet contents.
+        app.logger.warning("upi lookup failed for branch=%s tab=%s: %s",
+                          branch, tab, exc)
+        return jsonify({"upi_vpa": None, "error": "upi unavailable"}), 200
 
 
 @app.route("/api/start", methods=["POST"])

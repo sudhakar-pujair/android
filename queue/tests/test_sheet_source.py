@@ -55,9 +55,9 @@ class SheetSourceTests(unittest.TestCase):
                     self.assertRaises(sheets.SheetError):
                 sheets.load_sheet("mock")
 
-    def test_load_usernames_pairs_columns_and_reads_c8_upi(self):
+    def test_load_usernames_pairs_columns(self):
         # Header row + three accounts (one with an empty Column B), a blank
-        # Column-A row (skipped), and a UPI in cell C8 (row index 7, col 2).
+        # Column-A row (skipped). No UPI is read from the Usernames tab anymore.
         csv_text = ("Username,Password,UPI ID\n"
                     "a@x.com,p1\n"
                     "b@x.com,\n"
@@ -67,24 +67,71 @@ class SheetSourceTests(unittest.TestCase):
                     ",,upi@bank\n")
         with patch.object(sheets, "fetch_csv", return_value=csv_text) as fetch:
             data = sheets.load_usernames("test-doc")
-        self.assertEqual(data["accounts"], [
+        self.assertEqual(data, {"accounts": [
             {"username": "a@x.com", "password": "p1"},
             {"username": "b@x.com", "password": ""},
             {"username": "c@x.com", "password": "p3"},
-        ])
-        self.assertEqual(data["upi_vpa"], "upi@bank")
+        ]})
+        self.assertNotIn("upi_vpa", data)
         # Built the by-name gviz URL for the literal "Usernames" tab.
         self.assertTrue(fetch.call_args.args[0].endswith("sheet=Usernames"))
 
-    def test_load_usernames_without_c8_and_empty_sheet(self):
+    def test_load_usernames_empty_sheet(self):
         short = "Username,Password\na@x.com,p1\n"
         with patch.object(sheets, "fetch_csv", return_value=short):
             data = sheets.load_usernames("test-doc")
-        self.assertEqual(data["accounts"], [{"username": "a@x.com", "password": "p1"}])
-        self.assertIsNone(data["upi_vpa"])
+        self.assertEqual(data, {"accounts": [{"username": "a@x.com", "password": "p1"}]})
+        self.assertNotIn("upi_vpa", data)
         with patch.object(sheets, "fetch_csv", return_value=""):
             empty = sheets.load_usernames("test-doc")
-        self.assertEqual(empty, {"accounts": [], "upi_vpa": None})
+        self.assertEqual(empty, {"accounts": []})
+
+    def test_extract_upi_finds_label_row(self):
+        base = [["name", "age", "gender", "id_proof_type", "id_proof_number"],
+                ["Example Person", "35", "Female", "Passport", "P1234567"]]
+        # Column A "UPI ID" -> value in column B.
+        self.assertEqual(sheets.extract_upi(base + [["UPI ID", "foo@kotak"]]), "foo@kotak")
+        # Label normalization: "upi id" and "UPIID" and "UPI" all match.
+        self.assertEqual(sheets.extract_upi([["upi id", "a@b"]]), "a@b")
+        self.assertEqual(sheets.extract_upi([["UPIID", "a@b"]]), "a@b")
+        self.assertEqual(sheets.extract_upi([["UPI", "a@b"]]), "a@b")
+        # Empty value cell -> None.
+        self.assertIsNone(sheets.extract_upi(base + [["UPI ID", ""]]))
+        self.assertIsNone(sheets.extract_upi(base + [["UPI ID"]]))
+        # No label row -> None.
+        self.assertIsNone(sheets.extract_upi(base))
+        # Label not anchored to column A is ignored (only column A is scanned).
+        self.assertIsNone(sheets.extract_upi([["", "UPI ID", "x@y"]]))
+
+    def test_load_sheet_reads_upi_from_booking_tab(self):
+        # Booking tab: header + one pilgrim + blank row + a trailing UPI ID
+        # label row (gviz trims trailing empties, so no fixed index).
+        text = (CSV.splitlines()[0] + "\n"
+                + CSV.splitlines()[1] + "\n"
+                + ",,,,,\n"
+                + "UPI ID,pay@kotak\n")
+        with patch.object(sheets, "fetch_csv", return_value=text):
+            data = sheets.load_sheet("mock")
+        self.assertEqual(data["pilgrims"], [PERSON])
+        self.assertEqual(data["upi_vpa"], "pay@kotak")
+
+    def test_new_sheet_header_and_legacy_header_both_parse(self):
+        # The new standard sheet uses "ID Proof" / "ID Number" (not the older
+        # "ID Proof Type"). Both header spellings must parse (additive alias).
+        new_header = ("Name,Age,Gender,ID Proof,ID Number,Age Calculator\n"
+                      "A DAMODHARAN,41,Male,Aadhaar Card,940865264798,1985\n"
+                      "S N BALAJI,44,Male,Aadhaar Card,316247147316,1982\n"
+                      "MAHANTESH M PATIL,44,Male,Aadhaar Card,902490198889,1982\n"
+                      ",,Female,Aadhaar Card,,\n"
+                      "UPI ID,,,,,\n")
+        pilgrims = sheets.parse_pilgrims(sheets._rows(new_header))
+        self.assertEqual([p["name"] for p in pilgrims],
+                         ["A DAMODHARAN", "S N BALAJI", "MAHANTESH M PATIL"])
+        self.assertTrue(all(p["id_proof_type"] == 1015 for p in pilgrims))
+        # Legacy "ID Proof Type" header still parses (no regression).
+        legacy = ("name,age,gender,ID Proof Type,ID Number,Age Calculator\n"
+                  "Example Person,35,Female,Passport,P1234567,35\n")
+        self.assertEqual(sheets.parse_pilgrims(sheets._rows(legacy)), [PERSON])
 
     def test_tab_selection_and_legacy_fallback(self):
         config = {"sheet": {"doc": "test-doc", "default_tab": "A1", "tabs": {"A1": 0, "A2": 12}},

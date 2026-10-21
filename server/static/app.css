@@ -151,6 +151,10 @@ body {
 
 /* ---------- Fields ---------- */
 .field { margin-bottom: 1.05rem; }
+
+/* Two fields side by side on one row (e.g. Sheet tab + Bank). */
+.field-row { display: flex; gap: 0.9rem; }
+.field-row > .field { flex: 1; min-width: 0; }
 .field > label,
 .group-label {
   display: block;
@@ -162,6 +166,16 @@ body {
 .group-label em { color: var(--muted); font-style: normal; font-weight: 500; }
 
 .hint { display: block; margin-top: 0.35rem; font-size: 0.74rem; color: var(--muted); }
+
+/* UPI ID shown as plain selectable text (no input box) next to the Copy button. */
+.upi-row { display: flex; align-items: center; gap: 0.6rem; }
+.upi-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.95rem;
+  word-break: break-all;
+  user-select: all;
+}
 
 select,
 input[type="number"] {
@@ -231,6 +245,17 @@ code {
   margin-top: 0.5rem;
 }
 .inline input[type="number"] { width: 90px; }
+
+/* Center the value inside number boxes (Inject position, Retry times). */
+input[type="number"] { text-align: center; }
+
+/* Hide the up/down spinner arrows on number inputs (type the value instead). */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 
 .inject-group {
   border: 1px dashed color-mix(in srgb, var(--accent-2) 45%, var(--border));

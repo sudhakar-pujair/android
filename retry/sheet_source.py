@@ -49,6 +49,7 @@ PILGRIM_HEADERS = {
     "age": "age",
     "gender": "gender", "sex": "gender",
     "idprooftype": "id_proof_type", "prooftype": "id_proof_type", "idtype": "id_proof_type",
+    "idproof": "id_proof_type",
     "idproofnumber": "id_proof_number", "proofnumber": "id_proof_number",
     "idnumber": "id_proof_number",
 }
@@ -194,7 +195,7 @@ def _coerce_pilgrim(record: dict, line_no: int) -> dict:
 
 
 def parse_credentials(rows: list[list[str]]) -> dict:
-    """Read the Username/Password/UPI ID block if present. Absent fields omitted."""
+    """Read the Username/Password/UPI ID/payment_gateway block if present. Absent fields omitted."""
     found = _find_header(rows, CRED_HEADERS, set())  # match any subset
     creds: dict = {}
     if found is None:
@@ -215,6 +216,25 @@ def parse_credentials(rows: list[list[str]]) -> dict:
     return creds
 
 
+def extract_upi(rows: list[list[str]]) -> str | None:
+    """Find the UPI ID on a booking tab and return it (or None).
+
+    Booking tabs carry a single "UPI ID" label in column A with the value in
+    column B of the same row (e.g. 'UPI ID' | 'name@kotak'). gviz trims
+    trailing empty rows, so the label is NOT at a fixed index — scan for the
+    first row whose column-A cell normalizes to "upiid" / "upi" (so "UPI ID",
+    "upi id", "UPIID", "UPI" all match) and return column B stripped when
+    non-empty, else None. Returns None when there is no such row.
+    """
+    for row in rows:
+        if not row:
+            continue
+        if _norm(row[0]) in {"upiid", "upi"}:
+            value = row[1].strip() if len(row) > 1 else ""
+            return value or None
+    return None
+
+
 def load_sheet(url: str, timeout: int = 30) -> dict:
     """Fetch and parse the published sheet into {pilgrims, username?, password?, upi_vpa?, payment_gateway?}."""
     rows = _rows(fetch_csv(url, timeout))
@@ -222,6 +242,12 @@ def load_sheet(url: str, timeout: int = 30) -> dict:
         raise SheetError("The sheet appears to be empty.")
     result: dict = {"pilgrims": parse_pilgrims(rows)}
     result.update(parse_credentials(rows))
+    # UPI now comes from the booking tab's "UPI ID" label row (column B). Only
+    # set it when found so an absent booking-tab UPI never clobbers a value
+    # from a credentials block and never adds a None key.
+    upi = extract_upi(rows)
+    if upi is not None:
+        result["upi_vpa"] = upi
     return result
 
 
@@ -231,16 +257,16 @@ def load_pilgrims(url: str, timeout: int = 30) -> list[dict]:
 
 
 def load_usernames(doc_id: str, timeout: int = 30) -> dict:
-    """Read the dedicated "Usernames" tab: login accounts and the single UPI ID.
+    """Read the dedicated "Usernames" tab: login accounts only.
 
     Column A holds usernames (one per row; a cell counts as a username only if
     it contains "@", so a header row and blank cells are skipped). Column B
-    holds the row-aligned password (may be ""). Cell C8 (rows[7][2]) holds a
-    single fixed UPI ID used for all bookings.
+    holds the row-aligned password (may be ""). The Usernames tab has NO UPI —
+    the UPI now lives on the booking tab (see extract_upi).
 
-    Returns {"accounts": [{"username", "password"}, ...], "upi_vpa": <C8 or None>}.
-    Builds the gviz by-name URL for the literal tab "Usernames" (no gid needed)
-    and reuses fetch_csv/_rows. Propagates SheetError from fetch_csv.
+    Returns {"accounts": [{"username", "password"}, ...]}. Builds the gviz
+    by-name URL for the literal tab "Usernames" (no gid needed) and reuses
+    fetch_csv/_rows. Propagates SheetError from fetch_csv.
     """
     url = gviz_url(doc_id, "Usernames")
     rows = _rows(fetch_csv(url, timeout))
@@ -250,8 +276,7 @@ def load_usernames(doc_id: str, timeout: int = 30) -> dict:
         pwd = row[1].strip() if len(row) > 1 else ""
         if "@" in user:
             accounts.append({"username": user, "password": pwd})
-    upi = rows[7][2].strip() if len(rows) > 7 and len(rows[7]) > 2 and rows[7][2].strip() else None
-    return {"accounts": accounts, "upi_vpa": upi}
+    return {"accounts": accounts}
 
 
 def _check_doc(doc_id: str) -> str:

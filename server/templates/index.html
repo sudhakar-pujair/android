@@ -33,34 +33,31 @@
           <option value="retry" selected>Retry (automation-retry)</option>
           <option value="queue">Queue (automation-queue)</option>
         </select>
-        <small class="hint">Retry = standard flow · Queue = direct inject mode</small>
       </div>
 
-      <div class="field">
-        <label for="tab">Sheet tab</label>
-        <select id="tab"></select>
-        <small class="hint">Pilgrim data source from the configured Google Sheet</small>
+      <div class="field-row">
+        <div class="field">
+          <label for="tab">Sheet tab</label>
+          <select id="tab"></select>
+        </div>
+        <div class="field">
+          <label for="gateway">Bank</label>
+          <select id="gateway"></select>
+        </div>
       </div>
 
       <div class="field">
         <label for="username">Username</label>
         <select id="username"></select>
-        <input id="password-mask" type="password" value="••••••••" readonly disabled
-               aria-label="Password (hidden)">
-        <small class="hint">Login account from the “Usernames” sheet tab (password hidden)</small>
       </div>
 
       <div class="field">
-        <label for="upi">UPI ID</label>
-        <input id="upi" readonly placeholder="—">
-        <button id="copy-upi" type="button" class="btn-mini">Copy</button>
-        <small class="hint" id="upi-status">Fixed UPI ID from the “Usernames” sheet (cell C8)</small>
-      </div>
-
-      <div class="field">
-        <label for="gateway">Bank</label>
-        <select id="gateway"></select>
-        <small class="hint">Payment gateway passed to the booking run (<code>--gateway</code>)</small>
+        <label>UPI ID</label>
+        <div class="upi-row">
+          <span id="upi" class="upi-value">-----</span>
+          <button id="copy-upi" type="button" class="btn-mini">Copy</button>
+        </div>
+        <small class="hint" id="upi-status"></small>
       </div>
 
       <div class="field" id="inject-position-group" hidden>
@@ -71,7 +68,6 @@
 
       <div class="field">
         <span class="group-label">Flags</span>
-        <label class="check check-bare"><input type="checkbox" id="no_ntp"> <span>No NTP <code>--no-ntp</code></span></label>
         <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof <code>--show-aadhaar</code></span></label>
         <label class="check check-bare" id="inject-group" hidden><input type="checkbox" id="inject"> <span>Inject <code>--inject</code></span></label>
       </div>
@@ -83,10 +79,7 @@
       </div>
 
       <div class="actions">
-        <button id="save-settings" type="button" class="btn btn-ghost">💾 Save settings</button>
-      </div>
-
-      <div class="actions">
+        <button id="save-settings" type="button" class="btn btn-ghost">💾 Save</button>
         <button id="start" type="button" class="btn btn-primary">▶ Start</button>
         <button id="stop" type="button" class="btn btn-ghost" disabled>■ Stop</button>
       </div>
@@ -119,7 +112,7 @@
     const tabSelect = document.getElementById('tab');
     const gatewaySelect = document.getElementById('gateway');
     const usernameSelect = document.getElementById('username');
-    const upiInput = document.getElementById('upi');
+    const upiEl = document.getElementById('upi');
     const upiStatusEl = document.getElementById('upi-status');
     const injectGroup = document.getElementById('inject-group');
     const injectPosGroup = document.getElementById('inject-position-group');
@@ -230,22 +223,23 @@
       } catch (err) {
         setStatus('failed to load config: ' + err, true);
       }
-      // Username dropdown + UPI come from the branch's "Usernames" tab.
+      // Username dropdown comes from the branch's "Usernames" tab; the UPI
+      // comes from the SELECTED booking tab (fetched separately below).
       await refreshUsernames();
+      await refreshUpi();
     }
 
-    // Fetch the login usernames + fixed UPI from the branch's "Usernames" tab
-    // and populate the dropdown and the read-only UPI field. Username selection
-    // IS saved/sent (it is in the dirty array); the UPI field is display-only
-    // and never saved or sent. Programmatic population is wrapped in
-    // suppressDirty so it never wrongly blocks Start.
+    // Fetch the login usernames from the branch's "Usernames" tab and populate
+    // the dropdown. Username selection IS saved/sent (it is in the dirty
+    // array). The UPI field is NOT driven here anymore — see refreshUpi().
+    // Programmatic population is wrapped in suppressDirty so it never wrongly
+    // blocks Start.
     async function refreshUsernames() {
       const branch = currentBranch();
       const wasSuppressed = suppressDirty;
       suppressDirty = true;
       try {
         usernameSelect.innerHTML = '';
-        upiInput.value = '';
         const resp = await fetch('/api/usernames/' + branch);
         const data = await resp.json();
         const usernames = (data && Array.isArray(data.usernames)) ? data.usernames : [];
@@ -255,17 +249,48 @@
           opt.textContent = name;
           usernameSelect.appendChild(opt);
         });
-        upiInput.value = (data && data.upi_vpa) ? data.upi_vpa : '';
-        if (!usernames.length) {
-          const extra = data && data.error ? ' (' + data.error + ')' : '';
-          upiStatusEl.textContent = 'No usernames available' + extra;
-        } else {
-          upiStatusEl.textContent = 'Fixed UPI ID from the “Usernames” sheet (cell C8)';
-        }
       } catch (err) {
         usernameSelect.innerHTML = '';
-        upiInput.value = '';
-        upiStatusEl.textContent = 'Usernames unavailable';
+      } finally {
+        suppressDirty = wasSuppressed;
+      }
+    }
+
+    // Fetch the UPI ID for the SELECTED booking tab and populate the read-only
+    // #upi field. The UPI is display-only: never saved, never sent to
+    // /api/start, and it must not mark the form dirty, so the write is wrapped
+    // in suppressDirty and #upi has no change handler. On null/error, clear the
+    // field and show the short error text in #upi-status.
+    // Monotonic token so only the LATEST refreshUpi call paints. Without this,
+    // the initial default-tab (A1) fetch could resolve after a later tab (C1)
+    // fetch and overwrite C1's UPI with A1's — a load-order race.
+    let upiRequestSeq = 0;
+    async function refreshUpi() {
+      const branch = currentBranch();
+      const tab = tabSelect.value;
+      const mySeq = ++upiRequestSeq;
+      const wasSuppressed = suppressDirty;
+      suppressDirty = true;
+      // Show the loading placeholder only for the current request.
+      upiEl.textContent = '-----';
+      try {
+        if (!tab) { upiStatusEl.textContent = ''; return; }
+        const resp = await fetch('/api/upi/' + branch + '?tab=' + encodeURIComponent(tab));
+        const data = await resp.json();
+        // A newer refreshUpi started while we were awaiting — discard this result.
+        if (mySeq !== upiRequestSeq) return;
+        if (data && data.upi_vpa) {
+          upiEl.textContent = data.upi_vpa;
+          upiStatusEl.textContent = '';
+        } else {
+          upiEl.textContent = '-----';
+          upiStatusEl.textContent = (data && data.error)
+            ? 'UPI unavailable (' + data.error + ')' : '';
+        }
+      } catch (err) {
+        if (mySeq !== upiRequestSeq) return;
+        upiEl.textContent = '-----';
+        upiStatusEl.textContent = 'UPI unavailable';
       } finally {
         suppressDirty = wasSuppressed;
       }
@@ -350,7 +375,6 @@
         tab: tabSelect.value,
         username: usernameSelect.value,
         gateway: gatewaySelect.value,
-        no_ntp: document.getElementById('no_ntp').checked,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
         inject: branch === 'queue' && injectBox.checked,
         inject_position: parseInt(injectPos.value, 10) || 0
@@ -380,6 +404,8 @@
     }
 
     async function stop() {
+      // Show "Stopping..." immediately on click for feedback.
+      setStatus('Stopping...');
       try {
         const resp = await fetch('/api/stop', { method: 'POST' });
         const data = await resp.json();
@@ -387,9 +413,15 @@
           setStatus(data.message || 'failed to stop', true);
           return;
         }
-        setStatus('Stopping...');
+        // The run may have already finished (the stream's 'end' event fired and
+        // set a "Finished" status) by the time this response returns. Only keep
+        // "Stopping..." while the run is genuinely still running; otherwise do
+        // NOT overwrite the finished status with a stale "Stopping...".
+        if (running) {
+          setStatus('Stopping...');
+        }
       } catch (err) {
-        setStatus('failed to stop: ' + err, true);
+        if (running) setStatus('failed to stop: ' + err, true);
       }
     }
 
@@ -405,7 +437,6 @@
         tab: tabSelect.value,
         username: usernameSelect.value,
         gateway: gatewaySelect.value,
-        no_ntp: document.getElementById('no_ntp').checked,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
         inject_position: injectPos.value,
         retry_count: retryCount.value
@@ -455,9 +486,6 @@
           .some(function (o) { return o.value === settings.username; });
         if (hasUsername) usernameSelect.value = settings.username;
       }
-      if (typeof settings.no_ntp === 'boolean') {
-        document.getElementById('no_ntp').checked = settings.no_ntp;
-      }
       if (typeof settings.show_aadhaar === 'boolean') {
         document.getElementById('show_aadhaar').checked = settings.show_aadhaar;
       }
@@ -483,6 +511,11 @@
       try {
         await loadConfig();
         applySettings(readSettings());
+        // applySettings may change the tab programmatically (restoring a saved
+        // tab like C1), which does NOT fire a 'change' event, so refreshUpi was
+        // not re-run. Re-fetch the UPI for the FINAL selected tab so it matches
+        // the dropdown (otherwise the earlier default-tab UPI stays shown).
+        await refreshUpi();
       } finally {
         suppressDirty = false;
       }
@@ -495,8 +528,10 @@
       // until they save).
       loadConfigAndRestore().then(markDirty);
     });
-    // Username and UPI come from the dedicated "Usernames" tab (not per booking
-    // tab), so changing the Sheet tab no longer refreshes them.
+    // The username list comes from the dedicated "Usernames" tab (not per
+    // booking tab), so changing the Sheet tab does not refresh it. The UPI,
+    // however, is per booking tab, so a tab change refreshes the UPI field.
+    tabSelect.addEventListener('change', refreshUpi);
     startBtn.addEventListener('click', start);
     stopBtn.addEventListener('click', stop);
     clearBtn.addEventListener('click', function () { logEl.textContent = ''; });
@@ -532,8 +567,8 @@
     // it does not mark the form dirty, save, or send anything.
     const copyUpiBtn = document.getElementById('copy-upi');
     copyUpiBtn.addEventListener('click', async function () {
-      const text = upiInput.value;
-      if (!text) { upiStatusEl.textContent = 'No UPI ID to copy.'; return; }
+      const text = upiEl.textContent.trim();
+      if (!text || text === '-----') { upiStatusEl.textContent = 'No UPI ID to copy.'; return; }
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(text);
@@ -565,7 +600,7 @@
     // Start until the user saves. Covers the tab, all flags, inject position,
     // and retry-count inputs. (Branch changes are handled in the branch
     // listener below so the dirty flag is set after loadConfigAndRestore.)
-    ['tab', 'username', 'gateway', 'no_ntp', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
+    ['tab', 'username', 'gateway', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
       .forEach(function (id) {
         const el = document.getElementById(id);
         if (el) {

@@ -40,6 +40,13 @@
         <label for="tab">Sheet tab</label>
         <select id="tab"></select>
         <small class="hint">Pilgrim data source from the configured Google Sheet</small>
+        <small class="hint" id="tab-username">Username (from sheet): …</small>
+      </div>
+
+      <div class="field">
+        <label for="gateway">Bank</label>
+        <select id="gateway"></select>
+        <small class="hint">Payment gateway passed to the booking run (<code>--gateway</code>)</small>
       </div>
 
       <div class="field" id="inject-position-group" hidden>
@@ -96,6 +103,8 @@
   <script>
     const branchSelect = document.getElementById('branch');
     const tabSelect = document.getElementById('tab');
+    const gatewaySelect = document.getElementById('gateway');
+    const tabUsernameEl = document.getElementById('tab-username');
     const injectGroup = document.getElementById('inject-group');
     const injectPosGroup = document.getElementById('inject-position-group');
     const injectBox = document.getElementById('inject');
@@ -189,9 +198,49 @@
         if (data.supports_retry_count && typeof data.continue_race_count === 'number') {
           retryCount.value = data.continue_race_count;
         }
+        // Bank options come from the server (fall back to the three names);
+        // default-select the branch config's current payment_gateway.
+        const gateways = Array.isArray(data.gateways) && data.gateways.length
+          ? data.gateways : ['UNION', 'ICICI', 'HDFC'];
+        gatewaySelect.innerHTML = '';
+        gateways.forEach(function (name) {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          if (name === data.payment_gateway) opt.selected = true;
+          gatewaySelect.appendChild(opt);
+        });
         setStatus('');
       } catch (err) {
         setStatus('failed to load config: ' + err, true);
+      }
+      // Read-only, per-tab username; a plain display that never marks dirty.
+      refreshUsername();
+    }
+
+    // Fetch and show the username for the currently selected tab. This is a
+    // display only: it is not saved, not sent to /api/start, and never marks
+    // the form dirty (no change handlers attached to the display).
+    async function refreshUsername() {
+      const branch = currentBranch();
+      const tab = tabSelect.value;
+      if (!tab) {
+        tabUsernameEl.textContent = 'Username (from sheet): —';
+        return;
+      }
+      tabUsernameEl.textContent = 'Username (from sheet): loading…';
+      try {
+        const resp = await fetch('/api/username/' + branch
+          + '?tab=' + encodeURIComponent(tab));
+        const data = await resp.json();
+        if (resp.ok && data.username) {
+          tabUsernameEl.textContent = 'Username (from sheet): ' + data.username;
+        } else {
+          const extra = data && data.error ? ' (' + data.error + ')' : '';
+          tabUsernameEl.textContent = 'Username (from sheet): unavailable' + extra;
+        }
+      } catch (err) {
+        tabUsernameEl.textContent = 'Username (from sheet): unavailable';
       }
     }
 
@@ -272,6 +321,7 @@
       const body = {
         branch: branch,
         tab: tabSelect.value,
+        gateway: gatewaySelect.value,
         no_ntp: document.getElementById('no_ntp').checked,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
         inject: branch === 'queue' && injectBox.checked,
@@ -325,6 +375,7 @@
       const settings = {
         branch: branchSelect.value,
         tab: tabSelect.value,
+        gateway: gatewaySelect.value,
         no_ntp: document.getElementById('no_ntp').checked,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
         inject_position: injectPos.value,
@@ -361,6 +412,13 @@
           .some(function (o) { return o.value === settings.tab; });
         if (hasTab) tabSelect.value = settings.tab;
       }
+      // Restore the saved bank only if it is still one of the current options
+      // (guards against a stale value no longer offered).
+      if (settings.gateway) {
+        const hasGateway = Array.from(gatewaySelect.options)
+          .some(function (o) { return o.value === settings.gateway; });
+        if (hasGateway) gatewaySelect.value = settings.gateway;
+      }
       if (typeof settings.no_ntp === 'boolean') {
         document.getElementById('no_ntp').checked = settings.no_ntp;
       }
@@ -389,6 +447,10 @@
       try {
         await loadConfig();
         applySettings(readSettings());
+        // applySettings may have restored a different saved tab after
+        // loadConfig's initial fetch, so refresh the username for the final
+        // selected tab. Still a plain read that does not mark the form dirty.
+        refreshUsername();
       } finally {
         suppressDirty = false;
       }
@@ -401,6 +463,10 @@
       // until they save).
       loadConfigAndRestore().then(markDirty);
     });
+    // Changing the tab refreshes the read-only username display. This is a
+    // plain read: it does NOT call markDirty and is NOT in the dirty id array,
+    // so it never blocks Start or marks the form dirty.
+    tabSelect.addEventListener('change', refreshUsername);
     startBtn.addEventListener('click', start);
     stopBtn.addEventListener('click', stop);
     clearBtn.addEventListener('click', function () { logEl.textContent = ''; });
@@ -443,7 +509,7 @@
     // Start until the user saves. Covers the tab, all flags, inject position,
     // and retry-count inputs. (Branch changes are handled in the branch
     // listener below so the dirty flag is set after loadConfigAndRestore.)
-    ['tab', 'no_ntp', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
+    ['tab', 'gateway', 'no_ntp', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
       .forEach(function (id) {
         const el = document.getElementById(id);
         if (el) {

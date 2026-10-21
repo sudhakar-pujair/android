@@ -8,6 +8,7 @@ reads their config and runs their executable `book` launcher.
 """
 
 import hmac
+import importlib.util
 import json
 import logging
 import os
@@ -119,7 +120,7 @@ if not os.environ.get("APP_PASSWORD"):
 
 # Routes whose auth failure should return JSON 401 instead of an HTML
 # redirect (API + SSE endpoints consumed by fetch/EventSource).
-_API_ENDPOINTS = {"api_config", "api_start", "stream", "api_stop"}
+_API_ENDPOINTS = {"api_config", "api_start", "api_username", "stream", "api_stop"}
 
 
 def _check_credentials(username, password):
@@ -210,6 +211,41 @@ DEFAULT_CONTINUE_RACE_COUNT = 5
 # once here so the port default is not duplicated across the probe/launch path.
 DEFAULT_PAYMENT_DEBUG_PORT = 9333
 
+# Payment gateways (banks) the UI offers and the server accepts. This list is
+# the server-side source of truth; load_branch_config also exposes it so the
+# UI renders options from data, but every /api/start request is validated
+# against this tuple regardless of what the client sends.
+ALLOWED_GATEWAYS = ("UNION", "ICICI", "HDFC")
+DEFAULT_GATEWAY = "UNION"
+
+# Cache of per-branch sheet_source modules, keyed by branch name, so each
+# branch's own module (and its config dict handling) is used rather than a
+# global sys.path prepend that would bind whichever branch imported first.
+_sheet_source_cache = {}
+
+
+def _load_sheet_source(branch):
+    """Load and cache the given branch's own sheet_source module by path.
+
+    Each branch worktree ships its own sheet_source.py; loading by path keeps
+    the queue/retry split honest. stdlib-only (csv/io/urllib) so no new deps.
+    """
+    if branch not in BRANCHES:
+        raise BranchError(f"invalid branch: {branch!r}")
+    cached = _sheet_source_cache.get(branch)
+    if cached is not None:
+        return cached
+    module_path = os.path.join(BRANCHES[branch], "sheet_source.py")
+    spec = importlib.util.spec_from_file_location(
+        f"sheet_source_{branch}", module_path
+    )
+    if spec is None or spec.loader is None:
+        raise BranchError(f"could not load sheet_source for branch {branch!r}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _sheet_source_cache[branch] = module
+    return module
+
 
 class RunState:
     """Single global current-run state, guarded by a lock.
@@ -262,6 +298,16 @@ def load_branch_config(branch):
 
     sheet = config.get("sheet", {})
     tabs = sheet.get("tabs", {})
+
+    # Current bank from the branch config, normalized; only honored when it is
+    # one of the allowed gateways, otherwise fall back to the default. The UI
+    # uses this to pre-select the Bank dropdown.
+    raw_gateway = config.get("payment_gateway")
+    if isinstance(raw_gateway, str) and raw_gateway.strip().upper() in ALLOWED_GATEWAYS:
+        payment_gateway = raw_gateway.strip().upper()
+    else:
+        payment_gateway = DEFAULT_GATEWAY
+
     return {
         "tabs": sorted(tabs.keys()),
         "default_tab": sheet.get("default_tab"),
@@ -271,6 +317,8 @@ def load_branch_config(branch):
             "continue_race_count", DEFAULT_CONTINUE_RACE_COUNT
         ),
         "supports_retry_count": branch == "retry",
+        "payment_gateway": payment_gateway,
+        "gateways": list(ALLOWED_GATEWAYS),
     }
 
 
@@ -409,15 +457,17 @@ def ensure_checkout_browser(branch):
 
 
 def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-               continue_race_count=None):
+               continue_race_count=None, gateway=None):
     """Validate inputs and build the argv list for the branch's book script.
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
     branch's sheet.tabs allowlist), inject requested for the retry branch, or
     an out-of-range retry count on the retry branch. A continue_race_count
-    passed for a non-retry branch is ignored (not an error). The payment bank
-    is NOT set here: it comes from the Google Sheet's payment_gateway column
-    (read by the booking script), so no --gateway flag is passed.
+    passed for a non-retry branch is ignored (not an error). When a gateway
+    (bank) is given it is validated against ALLOWED_GATEWAYS and appended as
+    ["--gateway", <BANK>], which both branches' book scripts accept and which
+    overrides the sheet's payment_gateway column. A None gateway leaves the
+    bank to the sheet (no --gateway flag).
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
@@ -446,6 +496,10 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
         if count < 1 or count > 100:
             raise BranchError("retry times must be an integer between 1 and 100")
         argv.extend(["--continue-race-count", str(count)])
+    if gateway is not None:
+        if gateway not in ALLOWED_GATEWAYS:
+            raise BranchError(f"invalid bank: {gateway!r}")
+        argv.extend(["--gateway", gateway])
     return argv
 
 
@@ -475,10 +529,10 @@ def _reader(process, run_id):
 
 
 def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-              continue_race_count=None):
+              continue_race_count=None, gateway=None):
     """Start the branch's book script. Returns (ok, error_message)."""
     argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-                      continue_race_count)
+                      continue_race_count, gateway)
 
     # Ensure the payment checkout browser is live BEFORE we create any order.
     # If it cannot be ensured, refuse to start so we never leave an unpayable
@@ -556,6 +610,51 @@ def api_config(branch):
         return jsonify({"error": f"could not read config: {exc}"}), 500
 
 
+@app.route("/api/username/<branch>")
+@login_required
+def api_username(branch):
+    """Return the sheet username for a tab: {"username": <value or null>}.
+
+    The username is per-tab (one credential row per tab), read-only, and never
+    includes the password or UPI. Branch and tab are validated against the
+    branch config's allowlist (400 on failure). A sheet/network hiccup returns
+    HTTP 200 with {"username": null, "error": "..."} so the UI can show
+    "unavailable" without a 500. Only the username is ever returned.
+    """
+    tab = request.args.get("tab")
+    try:
+        cfg = load_branch_config(branch)
+    except BranchError as exc:
+        app.logger.warning("username request rejected for %r: %s", branch, exc)
+        return jsonify({"error": str(exc)}), 400
+    except (OSError, ValueError) as exc:
+        app.logger.error("could not read config for %r: %s", branch, exc)
+        return jsonify({"error": f"could not read config: {exc}"}), 400
+
+    if not tab or tab not in cfg["tabs"]:
+        app.logger.warning("username request rejected: invalid tab %r for %r",
+                          tab, branch)
+        return jsonify({"error": f"invalid tab: {tab!r}"}), 400
+
+    # Re-read the raw config to get the full dict (with the sheet block) that
+    # resolve_tab_url needs; load_branch_config only returns the UI subset.
+    try:
+        config_path = os.path.join(BRANCHES[branch], "srivani-config.json")
+        with open(config_path, "r", encoding="utf-8") as handle:
+            raw_config = json.load(handle)
+        module = _load_sheet_source(branch)
+        url = module.resolve_tab_url(raw_config, tab)
+        data = module.load_sheet(url, timeout=15)
+        # Only surface the username; never password / upi_vpa.
+        return jsonify({"username": data.get("username")})
+    except Exception as exc:
+        # Do NOT log the password; log only branch, tab, and the error.
+        app.logger.warning(
+            "username lookup failed for branch=%s tab=%s: %s", branch, tab, exc
+        )
+        return jsonify({"username": None, "error": "username unavailable"}), 200
+
+
 @app.route("/api/start", methods=["POST"])
 @login_required
 def api_start():
@@ -569,10 +668,19 @@ def api_start():
     inject_position = body.get("inject_position", DEFAULT_INJECT_POSITION)
     continue_race_count = body.get("continue_race_count")
 
+    # Bank (payment gateway): default to DEFAULT_GATEWAY when omitted, else it
+    # must be one of the allowed banks (server-side source of truth).
+    gateway = body.get("gateway")
+    if gateway is None:
+        gateway = DEFAULT_GATEWAY
+    elif gateway not in ALLOWED_GATEWAYS:
+        app.logger.warning("start request rejected: invalid bank: %r", gateway)
+        return jsonify({"ok": False, "error": f"invalid bank: {gateway}"}), 400
+
     try:
         ok, error = start_run(
             branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-            continue_race_count
+            continue_race_count, gateway
         )
     except BranchError as exc:
         app.logger.warning("start request rejected: %s", exc)

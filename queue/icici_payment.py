@@ -122,38 +122,72 @@ def initiate(opener, token, nonce, body, timeout=50):
         raise PaymentUncertain("Payment initiation result is unknown; no retry was made. Check the order on TTD.") from None
 
 
+def _debugger_alive(endpoint):
+    """Return True if a Chrome DevTools endpoint answers on its debugging port."""
+    try:
+        with urllib.request.urlopen(endpoint + "/json/version", timeout=1) as response:
+            return response.status == 200
+    except OSError:
+        return False
+
+
 class CheckoutBrowser:
-    """Launch after order creation, then keep checkout open for manual payment."""
-    def __init__(self, channel=None):
+    """Attach to the user's already-running Chrome and open checkout as a tab.
+
+    The user must start their own browser with
+    ``--remote-debugging-port=<port>`` (default 9333) before booking. This
+    class attaches to that browser over CDP and opens the checkout as a new
+    tab in the user's existing window; it never launches or owns a browser or
+    profile. If no debugger is reachable on the port, it fails with a clear,
+    actionable error rather than self-launching a separate-profile browser.
+    """
+    def __init__(self, channel=None, *, remote_debugging_port=9333):
         if channel not in (None, "chrome", "msedge"):
             raise PaymentError("payment_browser_channel must be chrome, msedge, or null.")
         self.channel = channel
-        self.playwright = self.browser = self.context = None
+        self.port = remote_debugging_port
+        self.playwright = self.browser = self.context = self.page = None
+        self._attached = False
 
     def __enter__(self):
         try:
             from playwright.sync_api import sync_playwright
+            # Attach to the user's already-running Chrome; never self-launch a
+            # browser. The new checkout page becomes a tab in that window.
             self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=False, channel=self.channel)
-            self.context = self.browser.new_context(service_workers="block")
-            self.page = self.context.new_page()
+            endpoint = f"http://127.0.0.1:{self.port}"
+            if not _debugger_alive(endpoint):
+                raise PaymentError(
+                    f"No Chrome with remote debugging found on port {self.port}. "
+                    "Start your browser with remote debugging before booking, then "
+                    "retry. The booking ORDER ALREADY EXISTS; payment has not run - "
+                    "do NOT resubmit the booking.\n"
+                    "Example (macOS): '/Applications/Google Chrome.app/Contents/MacOS/"
+                    f"Google Chrome' --remote-debugging-port={self.port}\n"
+                    f"(Linux)   google-chrome --remote-debugging-port={self.port}\n"
+                    f"(Windows) chrome.exe --remote-debugging-port={self.port}")
+            self.browser = self.playwright.chromium.connect_over_cdp(endpoint)
+            # Attaching to a real Chrome normally yields at least one existing
+            # context (the user's window); guard the empty case defensively.
+            self.context = self.browser.contexts[0] if self.browser.contexts else self.browser.new_context()
+            self.page = None
+            self._attached = True
             return self
         except Exception:
             self.__exit__(None, None, None)
             raise PaymentError(
-                "Cannot start checkout browser. Install requirements-capture.txt and run "
-                "'python3 -m playwright install chromium' in the same environment. "
-                "A desktop display is required. The booking order already exists; "
-                "payment initiation has not run. Do not resubmit the booking."
+                f"Cannot open checkout. Start your browser with "
+                f"--remote-debugging-port={self.port} before booking, then retry. "
+                "The booking order already exists; payment initiation has not run. "
+                "Do not resubmit the booking."
             ) from None
 
     def __exit__(self, *_):
-        try:
-            if self.browser:
-                self.browser.close()
-        finally:
-            if self.playwright:
-                self.playwright.stop()
+        # The user owns their Chrome; never close it or their tabs. Only
+        # release the Playwright client on both the attached and non-attached
+        # (connect failed before _attached was set) paths.
+        if self.playwright:
+            self.playwright.stop()
 
     def open(self, url, token, nonce, *, order_id=None, amount=None, on_update=None):
         url = checkout_url(url)
@@ -197,10 +231,24 @@ class CheckoutBrowser:
                          if k.lower() not in {"ttd-auth-token", "x-payment-nonce"}}
                 route.continue_(headers=clean)
 
+        # Track the checkout page we create plus any popups it spawns, so the
+        # observe loop ignores other pre-existing tabs in the shared window but
+        # still follows a payment popup after the checkout opener is closed.
+        relevant = []
+
+        def track_popup(page):
+            relevant.append(page)
+
         self.context.route("**/*", route_request)
         if completion is not None:
             self.context.on("requestfinished", completion.finished)
         try:
+            # Open checkout as a new tab in the same window/context the script
+            # attached to; the shared context preserves auth via context.route
+            # and adds a tab to the surviving window.
+            self.page = self.context.new_page()
+            relevant.append(self.page)
+            self.page.on("popup", track_popup)
             self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
             if errors or not loaded:
                 raise PaymentError("Authenticated checkout could not load.")
@@ -209,16 +257,21 @@ class CheckoutBrowser:
                 print("Payment completion is observed automatically. Close all checkout tabs when finished.", flush=True)
             else:
                 print("Close all checkout tabs when finished, then check payment in TTD history.", flush=True)
-            while self.browser.is_connected() and self.context.pages:
-                waiting_page = self.context.pages[0]
+            # Observe only the checkout page we opened and its popups; ignore
+            # any other pre-existing tabs in the shared window. Keep pumping until
+            # none of our relevant pages remain open or the browser disconnects.
+            while self.browser.is_connected():
+                live = [p for p in relevant if not p.is_closed()]
+                if not live:
+                    break
+                waiting_page = live[0]
                 try:
                     waiting_page.wait_for_timeout(250)
                 except Exception:
                     # Closing the opener is normal when checkout has a popup.
-                    # Continue pumping events on a remaining page; retain real
-                    # errors from a page that is still open.
-                    if (self.browser.is_connected() and waiting_page in self.context.pages
-                            and not waiting_page.is_closed()):
+                    # Continue pumping events on a remaining relevant page;
+                    # retain real errors from a page that is still open.
+                    if (self.browser.is_connected() and not waiting_page.is_closed()):
                         raise
                 if completion is not None:
                     completion.publish()
@@ -231,4 +284,9 @@ class CheckoutBrowser:
                 if not completion.publish(force=True):
                     print("Payment evidence remains unsaved; the saved payment state may be stale. "
                           "Check the order in TTD history.", flush=True)
+            # The context may outlive this run (persistent/attached); remove the
+            # per-run route and capture listeners so they do not accumulate.
+            self.context.unroute("**/*", route_request)
+            if observer is not None:
+                observer.detach(self.context)
         return completion.snapshot() if completion is not None else None

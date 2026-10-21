@@ -412,11 +412,65 @@ class PaymentTests(unittest.TestCase):
             client.call.assert_not_called()
             browser.assert_not_called()
 
+    @staticmethod
+    def make_page():
+        # open() now creates its own checkout page via context.new_page() and
+        # registers a popup listener on it. Model that page and capture the
+        # popup callback so a fixture can spawn a payment popup.
+        page = Mock(is_closed=Mock(return_value=False))
+        page.popups = []
+
+        def on(event, callback):
+            if event == "popup":
+                page.popups.append(callback)
+        page.on.side_effect = on
+        return page
+
+    def test_enter_requires_a_live_debugger_and_never_self_launches(self):
+        # With no debugger reachable on the port, __enter__ must raise a clear,
+        # actionable PaymentError (how to start the browser; order already
+        # exists) and must NOT launch any browser. Kept offline by faking the
+        # Playwright client and reporting no debugger on the port.
+        fake_pw = Mock()
+        fake_pw.chromium.connect_over_cdp.side_effect = AssertionError("must not attach")
+        with patch("playwright.sync_api.sync_playwright", return_value=Mock(start=Mock(return_value=fake_pw))), \
+             patch.object(payment, "_debugger_alive", return_value=False) as alive:
+            with self.assertRaises(payment.PaymentError) as caught:
+                payment.CheckoutBrowser(remote_debugging_port=9444).__enter__()
+        message = str(caught.exception)
+        self.assertIn("--remote-debugging-port=9444", message)
+        self.assertIn("do not resubmit", message.lower())
+        alive.assert_called_once_with("http://127.0.0.1:9444")
+        fake_pw.chromium.connect_over_cdp.assert_not_called()
+        fake_pw.stop.assert_called_once()
+
+    def test_enter_attaches_over_cdp_and_opens_a_tab_in_the_users_context(self):
+        # With a live debugger, __enter__ attaches via connect_over_cdp, reuses
+        # the user's existing context (contexts[0]), and leaves page creation to
+        # open(); __exit__ must only stop Playwright, never close the browser.
+        user_context = Mock()
+        fake_browser = Mock(contexts=[user_context])
+        fake_pw = Mock()
+        fake_pw.chromium.connect_over_cdp.return_value = fake_browser
+        with patch("playwright.sync_api.sync_playwright", return_value=Mock(start=Mock(return_value=fake_pw))), \
+             patch.object(payment, "_debugger_alive", return_value=True):
+            checkout = payment.CheckoutBrowser(remote_debugging_port=9444)
+            with checkout as entered:
+                self.assertIs(entered, checkout)
+                self.assertTrue(checkout._attached)
+                self.assertIs(checkout.context, user_context)
+                self.assertIsNone(checkout.page)
+                fake_pw.chromium.connect_over_cdp.assert_called_once_with("http://127.0.0.1:9444")
+        fake_browser.close.assert_not_called()
+        fake_pw.stop.assert_called_once()
+
     def test_browser_scopes_auth_to_exact_ttd_handoff(self):
         browser = payment.CheckoutBrowser()
         browser.browser = Mock()
-        browser.context = Mock(pages=[])
-        browser.page = Mock()
+        page = self.make_page()
+        # Report the checkout page closed so open()'s observe loop exits at once.
+        page.is_closed.return_value = True
+        browser.context = Mock(new_page=Mock(return_value=page))
         headers = {"accept": "text/html"}
         response = Mock(status=200, headers={"content-type": "text/html"})
         ttd = Mock(request=SimpleNamespace(url=URL, method="GET", headers=headers))
@@ -428,7 +482,7 @@ class PaymentTests(unittest.TestCase):
             handler = browser.context.route.call_args.args[1]
             handler(ttd)
             handler(gateway)
-        browser.page.goto.side_effect = goto
+        page.goto.side_effect = goto
         browser.open(URL, "session", "nonce")
         self.assertEqual(ttd.fetch.call_args.kwargs["max_redirects"], 0)
         self.assertEqual(ttd.fetch.call_args.kwargs["max_retries"], 0)
@@ -441,11 +495,11 @@ class PaymentTests(unittest.TestCase):
     def test_browser_does_not_follow_authenticated_redirect(self):
         browser = payment.CheckoutBrowser()
         browser.browser = Mock()
-        browser.context = Mock(pages=[])
-        browser.page = Mock()
+        page = self.make_page()
+        browser.context = Mock(new_page=Mock(return_value=page))
         route = Mock(request=SimpleNamespace(url=URL, method="GET", headers={}))
         route.fetch.return_value = Mock(status=302, headers={"location": "https://evil.example"})
-        browser.page.goto.side_effect = lambda *a, **k: browser.context.route.call_args.args[1](route)
+        page.goto.side_effect = lambda *a, **k: browser.context.route.call_args.args[1](route)
         with self.assertRaises(payment.PaymentError):
             browser.open(URL, "session", "nonce")
         route.abort.assert_called_once()
@@ -454,27 +508,30 @@ class PaymentTests(unittest.TestCase):
     def fake_checkout(self):
         browser = payment.CheckoutBrowser()
         browser.browser = Mock(is_connected=Mock(return_value=True))
-        browser.page = Mock(is_closed=Mock(return_value=False))
-        browser.context = Mock(pages=[browser.page])
+        page = self.make_page()
+        browser.context = Mock(new_page=Mock(return_value=page))
+        browser.page = page
         route = Mock(request=SimpleNamespace(url=URL, method="GET", headers={}))
         route.fetch.return_value = Mock(status=200, headers={"content-type": "text/html"})
-        browser.page.goto.side_effect = lambda *a, **k: browser.context.route.call_args.args[1](route)
+        page.goto.side_effect = lambda *a, **k: browser.context.route.call_args.args[1](route)
         return browser
 
     def test_closing_opener_continues_waiting_on_payment_popup(self):
         browser = self.fake_checkout()
-        popup = Mock()
-        browser.context.pages.append(popup)
+        page = browser.page
+        popup = Mock(is_closed=Mock(return_value=False))
 
         def close_opener(*args):
-            browser.page.is_closed.return_value = True
-            browser.context.pages = [popup]
+            # The checkout opener closes; a payment popup it spawned remains.
+            page.is_closed.return_value = True
+            for callback in page.popups:
+                callback(popup)
             raise RuntimeError("Target page has been closed")
 
         def finish_popup(*args):
-            browser.context.pages = []
+            popup.is_closed.return_value = True
 
-        browser.page.wait_for_timeout.side_effect = close_opener
+        page.wait_for_timeout.side_effect = close_opener
         popup.wait_for_timeout.side_effect = finish_popup
         browser.open(URL, "session", "nonce", order_id="example", amount=21000)
         popup.wait_for_timeout.assert_called_once_with(250)
@@ -490,16 +547,17 @@ class PaymentTests(unittest.TestCase):
         for interruption in (None, KeyboardInterrupt(), RuntimeError("fixture browser error")):
             with self.subTest(interruption=type(interruption).__name__):
                 browser = self.fake_checkout()
+                page = browser.page
                 completion = Mock()
                 completion.publish.return_value = True
 
                 def finish(*args):
                     if interruption is None:
-                        browser.context.pages = []
+                        page.is_closed.return_value = True
                     else:
                         raise interruption
 
-                browser.page.wait_for_timeout.side_effect = finish
+                page.wait_for_timeout.side_effect = finish
                 with patch.object(payment, "PaymentCompletion", return_value=completion):
                     if interruption is None:
                         browser.open(URL, "session", "nonce", order_id="example", amount=21000)
@@ -512,7 +570,7 @@ class PaymentTests(unittest.TestCase):
 
     def test_checkout_warns_when_final_evidence_save_still_fails(self):
         browser = self.fake_checkout()
-        browser.context.pages = []
+        browser.page.is_closed.return_value = True
         completion = Mock()
         completion.publish.return_value = False
         with patch.object(payment, "PaymentCompletion", return_value=completion):

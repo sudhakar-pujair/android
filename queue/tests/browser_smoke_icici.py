@@ -7,6 +7,7 @@ import io
 import contextlib
 import json
 from pathlib import Path
+import socket
 import sys
 import threading
 import tempfile
@@ -84,19 +85,14 @@ def run_capture(report_path, local, fetch_local, continue_offline, external):
             url = payment.initiate(capture.capture_opener(urllib.request.build_opener(NoRedirect())), "dummy-token",
                                    "dummy-nonce", {"orderId": "fixture", "pgId": "11"})
         assert url == URL
+        # Exercise open()'s own page-tracking loop on a plain context/window.
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             try:
                 checkout = payment.CheckoutBrowser()
                 checkout.context = browser.new_context(service_workers="block")
-                checkout.page = checkout.context.new_page()
-                # Skip the user-operated wait loop; inspect the loaded page directly.
-                checkout.browser = SimpleNamespace(is_connected=lambda: False)
-                with patch.object(Route, "fetch", fetch_local), patch.object(Route, "continue_", continue_offline), \
-                     contextlib.redirect_stdout(io.StringIO()):
-                    checkout.open(URL, "dummy-token", "dummy-nonce")
-                    checkout.page.wait_for_function("document.documentElement.dataset.gatewayLoaded === 'yes'")
-                    assert checkout.page.url == URL
+                checkout.page = None
+                check_handoff(checkout, fetch_local, continue_offline)
             finally:
                 browser.close()
         assert [item[0] for item in seen] == ["POST", "GET"]
@@ -114,7 +110,54 @@ def run_capture(report_path, local, fetch_local, continue_offline, external):
     assert "dummy-token" not in report_path.read_text()
     assert "dummy-nonce" not in report_path.read_text()
     assert "synthetic" not in report_path.read_text()
+    # Attach-required path (no self-launch): with no debugger listening on the
+    # port, __enter__ must fail cleanly with a clear, actionable error instead
+    # of launching any browser.
+    check_attach_required()
     print("PASS: local ICICI handoff, browser rendering, isolated headers, combined redacted capture.")
+
+
+def check_handoff(checkout, fetch_local, continue_offline):
+    # Keep the wait loop (and the context route) alive until the fixture's
+    # gateway fetch has resolved on the page open() created, then stop. This
+    # exercises open()'s own page-tracking loop instead of inspecting the page
+    # after the route is torn down.
+    def loaded():
+        page = checkout.page
+        if page is None:
+            return False
+        try:
+            return bool(page.evaluate("document.documentElement.dataset.gatewayLoaded === 'yes'"))
+        except Exception:
+            return False
+    checkout.browser = SimpleNamespace(is_connected=lambda: not loaded())
+    with patch.object(Route, "fetch", fetch_local), patch.object(Route, "continue_", continue_offline), \
+         contextlib.redirect_stdout(io.StringIO()):
+        checkout.open(URL, "dummy-token", "dummy-nonce")
+        # open() created the page; the loop ran until the gateway fetch loaded.
+        assert checkout.page.url == URL
+        assert checkout.page.evaluate("document.documentElement.dataset.gatewayLoaded") == "yes"
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def check_attach_required():
+    """With no debugger on the port, __enter__ must fail cleanly (no launch)."""
+    port = free_port()
+    # Nothing is listening on this free port, so the attach must raise a clear
+    # PaymentError that tells the user how to start their browser and that the
+    # order already exists; it must NOT launch any browser.
+    try:
+        with payment.CheckoutBrowser(remote_debugging_port=port):
+            raise AssertionError("attach should have failed with no debugger present")
+    except payment.PaymentError as error:
+        message = str(error)
+        assert "--remote-debugging-port" in message, message
+        assert "do not resubmit" in message.lower(), message
 
 
 if __name__ == "__main__":

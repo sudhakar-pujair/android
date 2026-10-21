@@ -150,9 +150,44 @@ The amount is the validated booking total. All fields except the new order ID ar
 prepared before booking. Only an unambiguous top-level `orderId` response proceeds
 to payment; conflicting or unfamiliar replies stay unknown.
 
-Set `payment_browser_channel` to `"chrome"` or `"msedge"` to use that installed
-browser instead of Playwright Chromium. A separate temporary profile is used.
-The Playwright dependency remains required. `open_payment_page: false` permits
+Checkout opens as a new tab in a Chrome you start with remote debugging. The
+script attaches to that browser over CDP and opens the checkout as a tab in it;
+it never launches or owns a browser itself. If no browser is listening on the
+port, booking fails with a clear message telling you how to start it (the order
+is not resubmitted).
+
+Easiest setup — use the helper at the repo root (one command, no profile-lock
+conflicts, reused automatically if already running):
+
+```
+./start-chrome-debug.sh
+```
+
+It launches Chrome on port 9333 with a dedicated debug profile
+(`~/.chrome-debug-booking`), so it does NOT collide with your everyday Chrome's
+profile lock. Then open the launcher (http://127.0.0.1:5001) IN THAT WINDOW and
+run your booking. IMPORTANT: leave that Chrome window open for the whole booking
+— if you close it the debug port dies and booking will stop before checkout.
+
+Manual alternative (starts the debug port on your DEFAULT profile — you must
+FULLY QUIT Chrome first, or you get a `SingletonLock … Operation not permitted`
+error because your running Chrome already holds the profile):
+
+```
+# macOS
+'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --remote-debugging-port=9333
+# Linux
+google-chrome --remote-debugging-port=9333
+# Windows
+chrome.exe --remote-debugging-port=9333
+```
+
+`payment_remote_debugging_port` (default `9333`) sets that port; use a free port
+if `9333` is already taken on the machine, and start your browser with the same
+port (pass it to the helper with `PORT=9444 ./start-chrome-debug.sh`).
+`payment_browser_channel` (`"chrome"` or `"msedge"`) is still validated but
+only records which browser you intend to use; the script attaches to whatever is
+listening on the port. The Playwright dependency remains required. `open_payment_page: false` permits
 headless initiation and saves the redirect, but the saved URL alone may not work
 in another browser without the original authenticated context. For no automatic
 payment-initiation request at all, set `initiate_payment: false`.

@@ -1626,7 +1626,9 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         # Launch only after an accepted order is recorded. If launch fails,
         # retain that guard and stop before sending the payment-initiation POST.
         step(f"Order created. Opening the browser for {bank['paymentGatewayName']} checkout...")
-        with icici_payment.CheckoutBrowser(config.get("payment_browser_channel")) as browser:
+        with icici_payment.CheckoutBrowser(
+                config.get("payment_browser_channel"),
+                remote_debugging_port=config.get("payment_remote_debugging_port", 9333)) as browser:
             pay = continue_payment(browser)
     else:
         pay = continue_payment()

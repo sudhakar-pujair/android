@@ -54,9 +54,11 @@ body {
   border-radius: 12px;
   font-weight: 800;
   letter-spacing: 0.5px;
-  color: #fff;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  box-shadow: 0 6px 18px rgba(79, 124, 255, 0.35);
+  /* Logo-only brand palette: Jet Black text on a Cerulean Blue -> Neon Rose
+     gradient. Scoped to the logo so the rest of the app theme is unchanged. */
+  color: #0a0a0a;
+  background: linear-gradient(135deg, #00a3d9 0%, #ff2e88 100%);
+  box-shadow: 0 6px 18px rgba(255, 46, 136, 0.35);
 }
 
 .topbar h1 { font-size: 1.15rem; margin: 0; font-weight: 700; }
@@ -449,9 +451,10 @@ pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
 .login-brand h1 { font-size: 1.05rem; margin: 0; font-weight: 700; color: var(--neu-fg); }
 .login-brand .subtitle { margin: 2px 0 0; font-size: 0.82rem; color: var(--neu-muted); }
 
-/* Soft raised logo chip (keeps the brand gradient fill). */
+/* Soft raised logo chip — Cerulean Blue -> Neon Rose brand gradient, Jet Black text. */
 .neu-logo {
-  background: linear-gradient(135deg, var(--neu-accent), var(--neu-accent-2));
+  color: #0a0a0a;
+  background: linear-gradient(135deg, #00a3d9 0%, #ff2e88 100%);
   box-shadow:
     -4px -4px 8px var(--neu-shadow-light),
      4px  4px 8px var(--neu-shadow-dark);
@@ -556,10 +559,12 @@ body.theme-light:not(.login-body) .topbar h1 { color: var(--neu-fg); }
 body.theme-dark:not(.login-body) .subtitle,
 body.theme-light:not(.login-body) .subtitle { color: var(--neu-muted); }
 
-/* Soft raised logo chip, keeping the accent gradient fill (like .neu-logo). */
+/* Soft raised logo chip — fixed Cerulean Blue -> Neon Rose brand gradient,
+   Jet Black text, independent of the app theme. */
 body.theme-dark:not(.login-body) .logo,
 body.theme-light:not(.login-body) .logo {
-  background: linear-gradient(135deg, var(--neu-accent), var(--neu-accent-2));
+  color: #0a0a0a;
+  background: linear-gradient(135deg, #00a3d9 0%, #ff2e88 100%);
   box-shadow:
     -4px -4px 8px var(--neu-shadow-light),
      4px  4px 8px var(--neu-shadow-dark);

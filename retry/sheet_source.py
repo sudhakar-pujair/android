@@ -230,6 +230,30 @@ def load_pilgrims(url: str, timeout: int = 30) -> list[dict]:
     return load_sheet(url, timeout)["pilgrims"]
 
 
+def load_usernames(doc_id: str, timeout: int = 30) -> dict:
+    """Read the dedicated "Usernames" tab: login accounts and the single UPI ID.
+
+    Column A holds usernames (one per row; a cell counts as a username only if
+    it contains "@", so a header row and blank cells are skipped). Column B
+    holds the row-aligned password (may be ""). Cell C8 (rows[7][2]) holds a
+    single fixed UPI ID used for all bookings.
+
+    Returns {"accounts": [{"username", "password"}, ...], "upi_vpa": <C8 or None>}.
+    Builds the gviz by-name URL for the literal tab "Usernames" (no gid needed)
+    and reuses fetch_csv/_rows. Propagates SheetError from fetch_csv.
+    """
+    url = gviz_url(doc_id, "Usernames")
+    rows = _rows(fetch_csv(url, timeout))
+    accounts: list[dict] = []
+    for row in rows:
+        user = row[0].strip() if len(row) > 0 else ""
+        pwd = row[1].strip() if len(row) > 1 else ""
+        if "@" in user:
+            accounts.append({"username": user, "password": pwd})
+    upi = rows[7][2].strip() if len(rows) > 7 and len(rows[7]) > 2 and rows[7][2].strip() else None
+    return {"accounts": accounts, "upi_vpa": upi}
+
+
 def _check_doc(doc_id: str) -> str:
     if not isinstance(doc_id, str) or not doc_id.strip():
         raise SheetError("sheet.doc (the spreadsheet id) is missing from the config.")

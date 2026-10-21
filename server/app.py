@@ -120,7 +120,7 @@ if not os.environ.get("APP_PASSWORD"):
 
 # Routes whose auth failure should return JSON 401 instead of an HTML
 # redirect (API + SSE endpoints consumed by fetch/EventSource).
-_API_ENDPOINTS = {"api_config", "api_start", "api_username", "stream", "api_stop"}
+_API_ENDPOINTS = {"api_config", "api_start", "api_usernames", "stream", "api_stop"}
 
 
 def _check_credentials(username, password):
@@ -529,8 +529,13 @@ def _reader(process, run_id):
 
 
 def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-              continue_race_count=None, gateway=None):
-    """Start the branch's book script. Returns (ok, error_message)."""
+              continue_race_count=None, gateway=None, env=None):
+    """Start the branch's book script. Returns (ok, error_message).
+
+    `env`, when given, is a dict of overrides merged onto the server's own
+    os.environ for the child process (e.g. TTD_USERNAME/TTD_PASSWORD). It is
+    never logged; only the argv is logged, and the password is never on argv.
+    """
     argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
                       continue_race_count, gateway)
 
@@ -559,6 +564,7 @@ def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
+                env=(dict(os.environ, **env) if env else None),
             )
         except OSError as exc:
             app.logger.error("failed to start process %s: %s", argv, exc)
@@ -610,49 +616,55 @@ def api_config(branch):
         return jsonify({"error": f"could not read config: {exc}"}), 500
 
 
-@app.route("/api/username/<branch>")
-@login_required
-def api_username(branch):
-    """Return the sheet username for a tab: {"username": <value or null>}.
+def _load_usernames_for_branch(branch, timeout=15):
+    """Read the branch's "Usernames" tab via its own sheet_source module.
 
-    The username is per-tab (one credential row per tab), read-only, and never
-    includes the password or UPI. Branch and tab are validated against the
-    branch config's allowlist (400 on failure). A sheet/network hiccup returns
-    HTTP 200 with {"username": null, "error": "..."} so the UI can show
-    "unavailable" without a 500. Only the username is ever returned.
+    Returns the dict from load_usernames: {"accounts": [...], "upi_vpa": ...}.
+    Raises BranchError on an invalid branch / unreadable config; any sheet or
+    network error propagates from load_usernames (callers decide how to
+    surface it). Never logs or returns passwords by itself.
     """
-    tab = request.args.get("tab")
+    if branch not in BRANCHES:
+        raise BranchError(f"invalid branch: {branch!r}")
+    config_path = os.path.join(BRANCHES[branch], "srivani-config.json")
+    with open(config_path, "r", encoding="utf-8") as handle:
+        raw_config = json.load(handle)
+    doc_id = (raw_config.get("sheet") or {}).get("doc")
+    module = _load_sheet_source(branch)
+    return module.load_usernames(doc_id, timeout=timeout)
+
+
+@app.route("/api/usernames/<branch>")
+@login_required
+def api_usernames(branch):
+    """Return login usernames + the single UPI for a branch's Usernames tab.
+
+    Shape: {"usernames": [<user>, ...], "upi_vpa": "<C8 or null>"}. The
+    username list and UPI come from the dedicated "Usernames" tab (Column A
+    usernames, Column B passwords, cell C8 UPI). Passwords are NEVER returned.
+    Branch is validated via the branch config (400 on an invalid branch). Any
+    sheet/network error returns HTTP 200 with
+    {"usernames": [], "upi_vpa": null, "error": "<short msg>"} so the UI can
+    show "unavailable" without a 500, and nothing secret is ever leaked.
+    """
     try:
-        cfg = load_branch_config(branch)
+        load_branch_config(branch)
     except BranchError as exc:
-        app.logger.warning("username request rejected for %r: %s", branch, exc)
+        app.logger.warning("usernames request rejected for %r: %s", branch, exc)
         return jsonify({"error": str(exc)}), 400
     except (OSError, ValueError) as exc:
         app.logger.error("could not read config for %r: %s", branch, exc)
         return jsonify({"error": f"could not read config: {exc}"}), 400
 
-    if not tab or tab not in cfg["tabs"]:
-        app.logger.warning("username request rejected: invalid tab %r for %r",
-                          tab, branch)
-        return jsonify({"error": f"invalid tab: {tab!r}"}), 400
-
-    # Re-read the raw config to get the full dict (with the sheet block) that
-    # resolve_tab_url needs; load_branch_config only returns the UI subset.
     try:
-        config_path = os.path.join(BRANCHES[branch], "srivani-config.json")
-        with open(config_path, "r", encoding="utf-8") as handle:
-            raw_config = json.load(handle)
-        module = _load_sheet_source(branch)
-        url = module.resolve_tab_url(raw_config, tab)
-        data = module.load_sheet(url, timeout=15)
-        # Only surface the username; never password / upi_vpa.
-        return jsonify({"username": data.get("username")})
+        data = _load_usernames_for_branch(branch, timeout=15)
+        usernames = [a["username"] for a in data.get("accounts", [])]
+        return jsonify({"usernames": usernames, "upi_vpa": data.get("upi_vpa")})
     except Exception as exc:
-        # Do NOT log the password; log only branch, tab, and the error.
-        app.logger.warning(
-            "username lookup failed for branch=%s tab=%s: %s", branch, tab, exc
-        )
-        return jsonify({"username": None, "error": "username unavailable"}), 200
+        # Do NOT log or return passwords; log only branch and the error.
+        app.logger.warning("usernames lookup failed for branch=%s: %s", branch, exc)
+        return jsonify({"usernames": [], "upi_vpa": None,
+                        "error": "usernames unavailable"}), 200
 
 
 @app.route("/api/start", methods=["POST"])
@@ -677,10 +689,41 @@ def api_start():
         app.logger.warning("start request rejected: invalid bank: %r", gateway)
         return jsonify({"ok": False, "error": f"invalid bank: {gateway}"}), 400
 
+    # Login credentials: the UI sends the selected username; the password is
+    # looked up here from the "Usernames" tab (Column B) and passed to the
+    # child via env only (never on argv, never logged, never returned).
+    username = body.get("username")
+    if not isinstance(username, str) or not username.strip():
+        app.logger.warning("start request rejected: missing username")
+        return jsonify({"ok": False, "error": "select a username"}), 400
+    username = username.strip()
+    try:
+        accounts_data = _load_usernames_for_branch(branch, timeout=15)
+    except BranchError as exc:
+        app.logger.warning("start request rejected: %s", exc)
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        app.logger.warning("start request: could not read Usernames tab for %r: %s",
+                          branch, exc)
+        return jsonify({"ok": False,
+                        "error": "could not read the Usernames sheet"}), 400
+    account = next((a for a in accounts_data.get("accounts", [])
+                    if a.get("username") == username), None)
+    if account is None:
+        app.logger.warning("start request rejected: unknown username")
+        return jsonify({"ok": False, "error": "unknown username"}), 400
+    password = account.get("password") or ""
+    if not password:
+        app.logger.warning("start request rejected: empty password for selected username")
+        return jsonify({"ok": False,
+                        "error": "no password configured for that username "
+                                 "in the Usernames sheet"}), 400
+    run_env = {"TTD_USERNAME": username, "TTD_PASSWORD": password}
+
     try:
         ok, error = start_run(
             branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-            continue_race_count, gateway
+            continue_race_count, gateway, env=run_env
         )
     except BranchError as exc:
         app.logger.warning("start request rejected: %s", exc)

@@ -55,6 +55,37 @@ class SheetSourceTests(unittest.TestCase):
                     self.assertRaises(sheets.SheetError):
                 sheets.load_sheet("mock")
 
+    def test_load_usernames_pairs_columns_and_reads_c8_upi(self):
+        # Header row + three accounts (one with an empty Column B), a blank
+        # Column-A row (skipped), and a UPI in cell C8 (row index 7, col 2).
+        csv_text = ("Username,Password,UPI ID\n"
+                    "a@x.com,p1\n"
+                    "b@x.com,\n"
+                    ",ignored\n"
+                    "c@x.com,p3\n"
+                    "\n\n"
+                    ",,upi@bank\n")
+        with patch.object(sheets, "fetch_csv", return_value=csv_text) as fetch:
+            data = sheets.load_usernames("test-doc")
+        self.assertEqual(data["accounts"], [
+            {"username": "a@x.com", "password": "p1"},
+            {"username": "b@x.com", "password": ""},
+            {"username": "c@x.com", "password": "p3"},
+        ])
+        self.assertEqual(data["upi_vpa"], "upi@bank")
+        # Built the by-name gviz URL for the literal "Usernames" tab.
+        self.assertTrue(fetch.call_args.args[0].endswith("sheet=Usernames"))
+
+    def test_load_usernames_without_c8_and_empty_sheet(self):
+        short = "Username,Password\na@x.com,p1\n"
+        with patch.object(sheets, "fetch_csv", return_value=short):
+            data = sheets.load_usernames("test-doc")
+        self.assertEqual(data["accounts"], [{"username": "a@x.com", "password": "p1"}])
+        self.assertIsNone(data["upi_vpa"])
+        with patch.object(sheets, "fetch_csv", return_value=""):
+            empty = sheets.load_usernames("test-doc")
+        self.assertEqual(empty, {"accounts": [], "upi_vpa": None})
+
     def test_tab_selection_and_legacy_fallback(self):
         config = {"sheet": {"doc": "test-doc", "default_tab": "A1", "tabs": {"A1": 0, "A2": 12}},
                   "pilgrims_sheet_csv": "https://docs.google.com/spreadsheets/d/legacy/export?format=csv"}
@@ -127,17 +158,20 @@ class SheetBookingTests(unittest.TestCase):
         self.assertTrue(self.fetch.call_args.args[0].endswith("gid=12"))
         merged = self.prepare.call_args.args[0]
         self.assertEqual(merged["pilgrims"], [PERSON])
-        self.assertEqual(merged["password"], "sheet-secret")
-        self.assertEqual(merged["upi_vpa"], "test@bank")
-        self.assertEqual(merged["payment_gateway"], "UNION")
+        # Booking tabs now provide ONLY the pilgrim table: username/password/
+        # upi_vpa/payment_gateway are no longer injected from the sheet.
+        self.assertNotIn("sheet-secret", merged.values())
+        self.assertEqual(merged.get("payment_gateway"), "UNION")  # from JSON config
         self.login.assert_not_called()
         self.submit.assert_not_called()
         self.assertIn("Sheet preview only", self.output.getvalue())
         self.assertNotIn("sheet-secret", self.output.getvalue())
 
-    def test_sheet_credentials_reach_login(self):
+    def test_json_credentials_reach_login_when_tab_has_none(self):
+        # The booking tab no longer supplies credentials; login receives the
+        # JSON config values (env still overrides them, see below).
         self.assertEqual(self.run_main("--when"), 0)
-        self.assertEqual(self.login.call_args.args[:2], ("sheet@example.invalid", "sheet-secret"))
+        self.assertEqual(self.login.call_args.args[:2], ("json@example.invalid", "json-secret"))
 
     def test_environment_credentials_still_take_precedence(self):
         with patch.dict(os.environ, {"TTD_USERNAME": "env@example.invalid", "TTD_PASSWORD": "env-secret"}):

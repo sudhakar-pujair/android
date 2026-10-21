@@ -40,7 +40,21 @@
         <label for="tab">Sheet tab</label>
         <select id="tab"></select>
         <small class="hint">Pilgrim data source from the configured Google Sheet</small>
-        <small class="hint" id="tab-username">Username (from sheet): …</small>
+      </div>
+
+      <div class="field">
+        <label for="username">Username</label>
+        <select id="username"></select>
+        <input id="password-mask" type="password" value="••••••••" readonly disabled
+               aria-label="Password (hidden)">
+        <small class="hint">Login account from the “Usernames” sheet tab (password hidden)</small>
+      </div>
+
+      <div class="field">
+        <label for="upi">UPI ID</label>
+        <input id="upi" readonly placeholder="—">
+        <button id="copy-upi" type="button" class="btn-mini">Copy</button>
+        <small class="hint" id="upi-status">Fixed UPI ID from the “Usernames” sheet (cell C8)</small>
       </div>
 
       <div class="field">
@@ -104,7 +118,9 @@
     const branchSelect = document.getElementById('branch');
     const tabSelect = document.getElementById('tab');
     const gatewaySelect = document.getElementById('gateway');
-    const tabUsernameEl = document.getElementById('tab-username');
+    const usernameSelect = document.getElementById('username');
+    const upiInput = document.getElementById('upi');
+    const upiStatusEl = document.getElementById('upi-status');
     const injectGroup = document.getElementById('inject-group');
     const injectPosGroup = document.getElementById('inject-position-group');
     const injectBox = document.getElementById('inject');
@@ -214,33 +230,44 @@
       } catch (err) {
         setStatus('failed to load config: ' + err, true);
       }
-      // Read-only, per-tab username; a plain display that never marks dirty.
-      refreshUsername();
+      // Username dropdown + UPI come from the branch's "Usernames" tab.
+      await refreshUsernames();
     }
 
-    // Fetch and show the username for the currently selected tab. This is a
-    // display only: it is not saved, not sent to /api/start, and never marks
-    // the form dirty (no change handlers attached to the display).
-    async function refreshUsername() {
+    // Fetch the login usernames + fixed UPI from the branch's "Usernames" tab
+    // and populate the dropdown and the read-only UPI field. Username selection
+    // IS saved/sent (it is in the dirty array); the UPI field is display-only
+    // and never saved or sent. Programmatic population is wrapped in
+    // suppressDirty so it never wrongly blocks Start.
+    async function refreshUsernames() {
       const branch = currentBranch();
-      const tab = tabSelect.value;
-      if (!tab) {
-        tabUsernameEl.textContent = 'Username (from sheet): —';
-        return;
-      }
-      tabUsernameEl.textContent = 'Username (from sheet): loading…';
+      const wasSuppressed = suppressDirty;
+      suppressDirty = true;
       try {
-        const resp = await fetch('/api/username/' + branch
-          + '?tab=' + encodeURIComponent(tab));
+        usernameSelect.innerHTML = '';
+        upiInput.value = '';
+        const resp = await fetch('/api/usernames/' + branch);
         const data = await resp.json();
-        if (resp.ok && data.username) {
-          tabUsernameEl.textContent = 'Username (from sheet): ' + data.username;
-        } else {
+        const usernames = (data && Array.isArray(data.usernames)) ? data.usernames : [];
+        usernames.forEach(function (name) {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          usernameSelect.appendChild(opt);
+        });
+        upiInput.value = (data && data.upi_vpa) ? data.upi_vpa : '';
+        if (!usernames.length) {
           const extra = data && data.error ? ' (' + data.error + ')' : '';
-          tabUsernameEl.textContent = 'Username (from sheet): unavailable' + extra;
+          upiStatusEl.textContent = 'No usernames available' + extra;
+        } else {
+          upiStatusEl.textContent = 'Fixed UPI ID from the “Usernames” sheet (cell C8)';
         }
       } catch (err) {
-        tabUsernameEl.textContent = 'Username (from sheet): unavailable';
+        usernameSelect.innerHTML = '';
+        upiInput.value = '';
+        upiStatusEl.textContent = 'Usernames unavailable';
+      } finally {
+        suppressDirty = wasSuppressed;
       }
     }
 
@@ -321,6 +348,7 @@
       const body = {
         branch: branch,
         tab: tabSelect.value,
+        username: usernameSelect.value,
         gateway: gatewaySelect.value,
         no_ntp: document.getElementById('no_ntp').checked,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
@@ -375,6 +403,7 @@
       const settings = {
         branch: branchSelect.value,
         tab: tabSelect.value,
+        username: usernameSelect.value,
         gateway: gatewaySelect.value,
         no_ntp: document.getElementById('no_ntp').checked,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
@@ -419,6 +448,13 @@
           .some(function (o) { return o.value === settings.gateway; });
         if (hasGateway) gatewaySelect.value = settings.gateway;
       }
+      // Restore the saved username only if it is still one of the current
+      // options (the Usernames tab may have changed).
+      if (settings.username) {
+        const hasUsername = Array.from(usernameSelect.options)
+          .some(function (o) { return o.value === settings.username; });
+        if (hasUsername) usernameSelect.value = settings.username;
+      }
       if (typeof settings.no_ntp === 'boolean') {
         document.getElementById('no_ntp').checked = settings.no_ntp;
       }
@@ -447,10 +483,6 @@
       try {
         await loadConfig();
         applySettings(readSettings());
-        // applySettings may have restored a different saved tab after
-        // loadConfig's initial fetch, so refresh the username for the final
-        // selected tab. Still a plain read that does not mark the form dirty.
-        refreshUsername();
       } finally {
         suppressDirty = false;
       }
@@ -463,10 +495,8 @@
       // until they save).
       loadConfigAndRestore().then(markDirty);
     });
-    // Changing the tab refreshes the read-only username display. This is a
-    // plain read: it does NOT call markDirty and is NOT in the dirty id array,
-    // so it never blocks Start or marks the form dirty.
-    tabSelect.addEventListener('change', refreshUsername);
+    // Username and UPI come from the dedicated "Usernames" tab (not per booking
+    // tab), so changing the Sheet tab no longer refreshes them.
     startBtn.addEventListener('click', start);
     stopBtn.addEventListener('click', stop);
     clearBtn.addEventListener('click', function () { logEl.textContent = ''; });
@@ -497,6 +527,32 @@
       }
     });
 
+    // Copy the read-only UPI ID to the clipboard, mirroring the log Copy
+    // handler (async Clipboard API with an execCommand fallback). Display-only:
+    // it does not mark the form dirty, save, or send anything.
+    const copyUpiBtn = document.getElementById('copy-upi');
+    copyUpiBtn.addEventListener('click', async function () {
+      const text = upiInput.value;
+      if (!text) { upiStatusEl.textContent = 'No UPI ID to copy.'; return; }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        upiStatusEl.textContent = 'UPI copied';
+      } catch (err) {
+        upiStatusEl.textContent = 'Could not copy UPI ID';
+      }
+    });
+
     // Explicit Save: settings persist only when the user clicks this button.
     const saveBtn = document.getElementById('save-settings');
     saveBtn.addEventListener('click', function () {
@@ -509,7 +565,7 @@
     // Start until the user saves. Covers the tab, all flags, inject position,
     // and retry-count inputs. (Branch changes are handled in the branch
     // listener below so the dirty flag is set after loadConfigAndRestore.)
-    ['tab', 'gateway', 'no_ntp', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
+    ['tab', 'username', 'gateway', 'no_ntp', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
       .forEach(function (id) {
         const el = document.getElementById(id);
         if (el) {

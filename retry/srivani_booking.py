@@ -1685,14 +1685,12 @@ def main(argv=None) -> int:
             step("Loading booking data from the configured Google Sheet (CSV)...")
             sheet_timeout = integer(config.get("api_timeout_seconds", 30), "Sheet API timeout in seconds", 1)
             sheet = sheet_source.load_sheet(sheet_url, timeout=sheet_timeout)
+            # Booking tabs provide ONLY the pilgrim table. Username, password,
+            # UPI, and payment_gateway no longer come from these tabs: login
+            # credentials come from env (TTD_USERNAME/TTD_PASSWORD) or the JSON
+            # config, and payment_gateway comes only from --gateway or the JSON
+            # default.
             config["pilgrims"] = sheet["pilgrims"]
-            for key in ("username", "password", "upi_vpa"):
-                if sheet.get(key):
-                    config[key] = sheet[key]
-            # Gateway precedence: --gateway (set above, must not be overwritten),
-            # then the sheet's payment_gateway, then the JSON config value.
-            if args.gateway is None and sheet.get("payment_gateway"):
-                config["payment_gateway"] = sheet["payment_gateway"]
             ok(f"Loaded {len(config['pilgrims'])} pilgrim(s) from the sheet.")
         payload = prepare(config)
         print(f"{payload['darshanDate']}: {payload['noOfPersons']} pilgrims; "

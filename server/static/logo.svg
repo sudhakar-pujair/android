@@ -1,52 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 800" role="img" aria-label="BAL logo">
-  <!-- BAL monogram: bold B A L on a Jet Black panel, each letter filled with a
-       vertical Cerulean Blue -> Neon Rose gradient (all 3 brand colors). -->
-  <defs>
-    <linearGradient id="balLetter" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#00a3d9"/>   <!-- Cerulean Blue (top) -->
-      <stop offset="100%" stop-color="#ff2e88"/> <!-- Neon Rose (bottom) -->
-    </linearGradient>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 140" role="img" aria-label="BAL logo">
 
-  <!-- Panel: Jet Black -->
-  <rect x="0" y="0" width="1024" height="800" rx="96" ry="96" fill="#1c1c1c"/>
+  <!-- B — Jet Black, bold with two rounded bowls, counters knocked out -->
+  <path fill="#0a0a0a" fill-rule="evenodd" d="
+    M18 16 H72
+    a34 31 0 0 1 1 62
+    a34 32 0 0 1 -1 60
+    H18 Z
+    M44 38 H69 a15 15 0 0 1 0 30 H44 Z
+    M44 84 H70 a16 16 0 0 1 0 30 H44 Z
+  "/>
 
-  <!-- Letters: Cerulean -> Neon Rose vertical gradient -->
-  <g fill="url(#balLetter)">
-    <!-- B -->
-    <path fill-rule="evenodd" d="
-      M110 150
-      H300
-      a150 142 0 0 1 2 268
-      a150 158 0 0 1 -2 282
-      H110 Z
-      M210 238 H286 a62 62 0 0 1 0 124 H210 Z
-      M210 440 H290 a66 66 0 0 1 0 132 H210 Z
-    "/>
+  <!-- A — Cerulean Blue, bold triangle with crossbar counter knocked out -->
+  <path fill="#00a3d9" fill-rule="evenodd" d="
+    M102 138 L149 16 H183 L230 138 H196 L187 114 H145 L136 138 Z
+    M153 90 H179 L166 52 Z
+  "/>
 
-    <!-- A -->
-    <path fill-rule="evenodd" d="
-      M378 650
-      L498 150
-      H600
-      L720 650
-      H618
-      L592 540
-      H506
-      L480 650
-      Z
-      M520 452 H578 L549 330 Z
-    "/>
-
-    <!-- L -->
-    <path d="
-      M748 150
-      H858
-      V540
-      H966
-      V650
-      H748
-      Z
-    "/>
-  </g>
+  <!-- L — Neon Rose, upright with long extended foot -->
+  <path fill="#ff2e88" d="
+    M240 16 H272 V114 H332 V138 H240 Z
+  "/>
 </svg>

@@ -46,7 +46,29 @@ body {
 .topbar-actions { display: flex; align-items: center; gap: 0.8rem; }
 .logout-form { margin: 0; }
 
-/* SVG wordmark logo (the brand mark; replaces the old text chip). */
+.logo {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  /* Distinctive brand wordmark: a cursive/script face, lowercase, italic,
+     instead of the plain block capitals. System cursive stack = no web font
+     fetch (works offline). */
+  font-family: "Snell Roundhand", "Brush Script MT", "Segoe Script", cursive;
+  font-weight: 700;
+  font-style: italic;
+  font-size: 1.25rem;
+  letter-spacing: 0.3px;
+  text-transform: lowercase;
+  /* Logo-only brand palette: Jet Black text on a Cerulean Blue -> Neon Rose
+     gradient. Scoped to the logo so the rest of the app theme is unchanged. */
+  color: #0a0a0a;
+  background: linear-gradient(135deg, #00a3d9 0%, #ff2e88 100%);
+  box-shadow: 0 6px 18px rgba(255, 46, 136, 0.35);
+}
+
+/* SVG wordmark logo (replaces the old text chip). */
 .logo-img { height: 40px; width: auto; display: block; }
 .login-brand .logo-img { height: 48px; margin: 0 auto 0.2rem; }
 

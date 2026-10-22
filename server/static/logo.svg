@@ -1,23 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 140" role="img" aria-label="BAL logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 260" role="img" aria-label="BAL logo">
+  <defs>
+    <clipPath id="bounds"><rect width="580" height="260" rx="28" ry="28"/></clipPath>
+  </defs>
 
-  <!-- B — Jet Black, bold with two rounded bowls, counters knocked out -->
-  <path fill="#0a0a0a" fill-rule="evenodd" d="
-    M18 16 H72
-    a34 31 0 0 1 1 62
-    a34 32 0 0 1 -1 60
-    H18 Z
-    M44 38 H69 a15 15 0 0 1 0 30 H44 Z
-    M44 84 H70 a16 16 0 0 1 0 30 H44 Z
-  "/>
+  <!-- Dark navy background with rounded corners — logo badge style -->
+  <rect width="580" height="260" fill="#0d1b4b" rx="28" ry="28"/>
 
-  <!-- A — Cerulean Blue, bold triangle with crossbar counter knocked out -->
-  <path fill="#00a3d9" fill-rule="evenodd" d="
-    M102 138 L149 16 H183 L230 138 H196 L187 114 H145 L136 138 Z
-    M153 90 H179 L166 52 Z
-  "/>
+  <g clip-path="url(#bounds)">
+    <!-- B — White (x=4, right=191) -->
+    <text x="4" y="228"
+          font-family="'Arial Black','Franklin Gothic Heavy','Impact',sans-serif"
+          font-size="240" font-weight="900" fill="white">B</text>
 
-  <!-- L — Neon Rose, upright with long extended foot -->
-  <path fill="#ff2e88" d="
-    M240 16 H272 V114 H332 V138 H240 Z
-  "/>
+    <!-- A — Cerulean Blue (x=192, right=379) -->
+    <text x="192" y="228"
+          font-family="'Arial Black','Franklin Gothic Heavy','Impact',sans-serif"
+          font-size="240" font-weight="900" fill="#00a3d9">A</text>
+
+    <!-- L — Neon Rose (x=392, right=552) -->
+    <text x="392" y="228"
+          font-family="'Arial Black','Franklin Gothic Heavy','Impact',sans-serif"
+          font-size="240" font-weight="900" fill="#ff2e88">L</text>
+
+    <!-- Lightning slash 1 — bold kinked bolt at B/A boundary (x≈191)
+         Top leans right, kinks left at midpoint, continues right to bottom -->
+    <polygon points="196,0  234,0  198,130  236,130  174,260  136,260  172,128  134,128"
+             fill="#0d1b4b"/>
+
+    <!-- Lightning slash 2 — bold straight diagonal at A/L boundary (x≈391) -->
+    <polygon points="400,0  436,0  364,260  328,260"
+             fill="#0d1b4b"/>
+  </g>
 </svg>

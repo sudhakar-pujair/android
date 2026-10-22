@@ -1,55 +1,51 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 800" role="img" aria-label="BAL logo">
-  <!-- Inverted/knockout BAL monogram.
-       Layer 1: jet-black rounded panel.
-       Layer 2: cerulean B A L letters (bold, tall, condensed, overlapping).
-       Layer 3: neon-rose lightning slashes slicing B/A and A/L boundaries. -->
+  <!-- Inverted/knockout BAL monogram, each letter in one of the 3 brand colors.
+       Panel is light so a Jet Black letter stays visible.
+       B = Jet Black, A = Cerulean Blue, L = Neon Rose.
+       Lightning slashes = Jet Black so they read on the light panel. -->
 
   <!-- ===== Layer 1: panel ===== -->
-  <rect x="0" y="0" width="1024" height="800" rx="96" ry="96" fill="#0a0a0a"/>
+  <rect x="0" y="0" width="1024" height="800" rx="96" ry="96" fill="#eef1f6"/>
 
-  <!-- ===== Layer 2: letters (Cerulean Blue) ===== -->
-  <g fill="#00a3d9">
-    <!-- B : left ~35%. Bold stem + two rounded bowls, counters knocked out. -->
-    <path fill-rule="evenodd" d="
-      M110 150
-      H300
-      a150 142 0 0 1 2 268
-      a150 158 0 0 1 -2 282
-      H110 Z
-      M210 238 H286 a62 62 0 0 1 0 124 H210 Z
-      M210 440 H290 a66 66 0 0 1 0 132 H210 Z
-    "/>
+  <!-- ===== Layer 2: letters, one color each ===== -->
+  <!-- B : Jet Black -->
+  <path fill="#0a0a0a" fill-rule="evenodd" d="
+    M110 150
+    H300
+    a150 142 0 0 1 2 268
+    a150 158 0 0 1 -2 282
+    H110 Z
+    M210 238 H286 a62 62 0 0 1 0 124 H210 Z
+    M210 440 H290 a66 66 0 0 1 0 132 H210 Z
+  "/>
 
-    <!-- A : middle, bold triangle slightly overlapping B. Apex counter + bar knocked out. -->
-    <path fill-rule="evenodd" d="
-      M378 650
-      L498 150
-      H600
-      L720 650
-      H618
-      L592 540
-      H506
-      L480 650
-      Z
-      M520 452 H578 L549 330 Z
-    "/>
+  <!-- A : Cerulean Blue -->
+  <path fill="#00a3d9" fill-rule="evenodd" d="
+    M378 650
+    L498 150
+    H600
+    L720 650
+    H618
+    L592 540
+    H506
+    L480 650
+    Z
+    M520 452 H578 L549 330 Z
+  "/>
 
-    <!-- L : right ~30%. Thick vertical stem + thick horizontal foot. -->
-    <path d="
-      M748 150
-      H858
-      V540
-      H966
-      V650
-      H748
-      Z
-    "/>
-  </g>
+  <!-- L : Neon Rose -->
+  <path fill="#ff2e88" d="
+    M748 150
+    H858
+    V540
+    H966
+    V650
+    H748
+    Z
+  "/>
 
-  <!-- ===== Layer 3: lightning slashes (Neon Rose) ===== -->
-  <!-- Each bolt: a slim zig-zag quad, thin sharp tails top & bottom, wider in
-       the middle, leaning right, with a kink at mid-height for a lightning feel. -->
-  <g fill="#ff2e88">
+  <!-- ===== Layer 3: lightning slashes (Jet Black) ===== -->
+  <g fill="#0a0a0a">
     <!-- Slash 1: across the B / A boundary -->
     <path d="
       M372 48

@@ -119,19 +119,42 @@ if not os.environ.get("APP_PASSWORD"):
         "is insecure — set APP_PASSWORD before exposing the app beyond localhost."
     )
 
+# Additional login accounts accepted alongside APP_USERNAME/APP_PASSWORD.
+# username -> password. Keep this list small; for anything beyond a few local
+# operators, move to a real secret store.
+EXTRA_ACCOUNTS = {
+    "muneeswar_9146": "Qweasd@12345",
+}
+
 # Routes whose auth failure should return JSON 401 instead of an HTML
 # redirect (API + SSE endpoints consumed by fetch/EventSource).
 _API_ENDPOINTS = {"api_config", "api_start", "api_usernames", "api_upi", "stream", "api_stop"}
 
 
 def _check_credentials(username, password):
-    """Constant-time compare of submitted credentials against the configured
-    ones. Returns False when APP_PASSWORD is unset (nothing to match)."""
-    if not APP_PASSWORD:
+    """Constant-time compare against the configured accounts.
+
+    Checks the primary APP_USERNAME/APP_PASSWORD plus any EXTRA_ACCOUNTS.
+    Returns False when the primary password is unset AND there are no extra
+    accounts (nothing to match). Comparisons use hmac.compare_digest; the loop
+    does not early-exit on a username match so it does not leak which usernames
+    exist via timing."""
+    username = username or ""
+    password = password or ""
+
+    accounts = dict(EXTRA_ACCOUNTS)
+    if APP_PASSWORD:
+        accounts[APP_USERNAME] = APP_PASSWORD
+    if not accounts:
         return False
-    user_ok = hmac.compare_digest(username or "", APP_USERNAME)
-    pass_ok = hmac.compare_digest(password or "", APP_PASSWORD)
-    return user_ok and pass_ok
+
+    matched = False
+    for acct_user, acct_pass in accounts.items():
+        user_ok = hmac.compare_digest(username, acct_user)
+        pass_ok = hmac.compare_digest(password, acct_pass)
+        if user_ok and pass_ok:
+            matched = True
+    return matched
 
 
 def _is_safe_next(target):

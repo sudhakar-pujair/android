@@ -68,9 +68,23 @@ body {
   box-shadow: 0 6px 18px rgba(255, 46, 136, 0.35);
 }
 
-/* SVG wordmark logo (replaces the old text chip). */
-.logo-img { height: 40px; width: auto; display: block; }
-.login-brand .logo-img { height: 48px; margin: 0 auto 0.2rem; }
+/* SVG/PNG wordmark logo (replaces the old text chip). The logo art is on a
+   white background, so present it as a rounded white badge rather than a bare
+   rectangle. */
+.logo-img {
+  height: 44px;
+  width: auto;
+  display: block;
+  background: #fff;
+  border-radius: 10px;
+  padding: 4px 8px;
+}
+.login-brand .logo-img {
+  height: 64px;
+  margin: 0 auto 0.2rem;
+  border-radius: 14px;
+  padding: 6px 12px;
+}
 
 .topbar h1 { font-size: 1.15rem; margin: 0; font-weight: 700; }
 .subtitle { margin: 2px 0 0; font-size: 0.82rem; color: var(--muted); }

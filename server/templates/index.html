@@ -32,6 +32,7 @@
         <select id="branch">
           <option value="retry" selected>Retry (automation-retry)</option>
           <option value="queue">Queue (automation-queue)</option>
+          <option value="normal">Normal (automation-normal)</option>
         </select>
       </div>
 
@@ -179,7 +180,8 @@
       const isQueue = branch === 'queue';
       injectGroup.hidden = !isQueue;
       injectPosGroup.hidden = !isQueue;
-      // Retry times is retry-only; the fetch below confirms via supports_retry_count.
+      // Retry times is retry-only; the fetch below confirms via
+      // supports_retry_count.
       retryCountGroup.hidden = branch !== 'retry';
       // Queue defaults to inject on (its intended mode); still toggleable.
       // Retry has no inject support, so keep it off.
@@ -383,6 +385,7 @@
       if (branch === 'retry') {
         body.continue_race_count = parseInt(retryCount.value, 10);
       }
+
       try {
         const resp = await fetch('/api/start', {
           method: 'POST',

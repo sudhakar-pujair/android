@@ -221,10 +221,15 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRANCHES = {
     "retry": os.environ.get("RETRY_WORKTREE", os.path.join(_PROJECT_ROOT, "retry")),
     "queue": os.environ.get("QUEUE_WORKTREE", os.path.join(_PROJECT_ROOT, "queue")),
+    "normal": os.environ.get("NORMAL_WORKTREE", os.path.join(_PROJECT_ROOT, "normal")),
 }
 
 # Default inject position used when a branch config omits inject_position.
 DEFAULT_INJECT_POSITION = 2
+
+# Default continue_lead_ms (fire /dms/continue this many ms before release to
+# pre-mint the nonce) used when the queue branch config omits it.
+DEFAULT_CONTINUE_LEAD_MS = 1000
 
 # Default continue_race_count ("retry times") used when the retry branch
 # config omits it. Matches the retry branch's current srivani-config.json.
@@ -337,9 +342,16 @@ def load_branch_config(branch):
         "default_tab": sheet.get("default_tab"),
         "inject_position": config.get("inject_position", DEFAULT_INJECT_POSITION),
         "supports_inject": branch == "queue",
+        "continue_lead_ms": config.get("continue_lead_ms", DEFAULT_CONTINUE_LEAD_MS),
+        # Continue lead (pre-mint the nonce before release) applies to the
+        # normal branch only.
+        "supports_continue_lead": branch == "normal",
         "continue_race_count": config.get(
             "continue_race_count", DEFAULT_CONTINUE_RACE_COUNT
         ),
+        # Retry times (concurrent /dms/continue attempts) applies to the retry
+        # branch only. The normal branch uses the burst (continue_lead_ms +
+        # continue_burst_interval_ms); queue uses inject.
         "supports_retry_count": branch == "retry",
         "payment_gateway": payment_gateway,
         "gateways": list(ALLOWED_GATEWAYS),
@@ -481,7 +493,7 @@ def ensure_checkout_browser(branch):
 
 
 def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-               continue_race_count=None, gateway=None):
+               continue_race_count=None, gateway=None, continue_lead_ms=None):
     """Validate inputs and build the argv list for the branch's book script.
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
@@ -512,6 +524,14 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     if inject and branch == "queue":
         argv.append("--inject")
         argv.extend(["--inject-position", str(int(inject_position))])
+    if branch == "normal" and continue_lead_ms is not None:
+        try:
+            lead = int(continue_lead_ms)
+        except (TypeError, ValueError):
+            raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
+        if lead < 0 or lead > 10000:
+            raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
+        argv.extend(["--continue-lead-ms", str(lead)])
     if branch == "retry" and continue_race_count is not None:
         try:
             count = int(continue_race_count)
@@ -553,7 +573,7 @@ def _reader(process, run_id):
 
 
 def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-              continue_race_count=None, gateway=None, env=None):
+              continue_race_count=None, gateway=None, env=None, continue_lead_ms=None):
     """Start the branch's book script. Returns (ok, error_message).
 
     `env`, when given, is a dict of overrides merged onto the server's own
@@ -561,7 +581,7 @@ def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     never logged; only the argv is logged, and the password is never on argv.
     """
     argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-                      continue_race_count, gateway)
+                      continue_race_count, gateway, continue_lead_ms)
 
     # Ensure the payment checkout browser is live BEFORE we create any order.
     # If it cannot be ensured, refuse to start so we never leave an unpayable
@@ -757,6 +777,7 @@ def api_start():
     inject = bool(body.get("inject"))
     inject_position = body.get("inject_position", DEFAULT_INJECT_POSITION)
     continue_race_count = body.get("continue_race_count")
+    continue_lead_ms = body.get("continue_lead_ms")
 
     # Bank (payment gateway): default to DEFAULT_GATEWAY when omitted, else it
     # must be one of the allowed banks (server-side source of truth).
@@ -801,7 +822,8 @@ def api_start():
     try:
         ok, error = start_run(
             branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-            continue_race_count, gateway, env=run_env
+            continue_race_count, gateway, env=run_env,
+            continue_lead_ms=continue_lead_ms
         )
     except BranchError as exc:
         app.logger.warning("start request rejected: %s", exc)

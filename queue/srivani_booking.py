@@ -1620,6 +1620,9 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     refresh_before_continue(client, payload, original_day, offset, config)
     # Step A: issue one Continue and use only its fresh nonce.
     if inject:
+        # Direct inject: put the position and send. No checking of what the
+        # server does with it (no assigned-position inspection); the live queue
+        # decides, and the booking outcome below is authoritative.
         step(f"Injecting directly into /dms/continue at position {inject_position} (bypass mode)...")
         _inject_start = time.time()
         _queue = HttpQueue(base_url=BASE, auth_header=client.token, timeout=DEFAULT_API_TIMEOUT)
@@ -1631,26 +1634,6 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         )
         _inject_ms = (time.time() - _inject_start) * 1000
         ok(f"Inject sent to /dms/continue at position {inject_position} ({_inject_ms:.0f} ms).")
-        # Report the position the SERVER actually assigned (it may differ from
-        # the requested one, or be refused, since the live queue decides).
-        _assigned = None
-        if isinstance(cont_result, dict):
-            for _k in ("position", "queuePosition", "observed_position",
-                       "observedPosition", "assignedPosition", "slotPosition"):
-                _v = cont_result.get(_k)
-                if type(_v) is int and _v >= 1:  # not bool; bool is an int subclass
-                    _assigned = _v
-                    break
-        if _assigned is None:
-            ok(f"Requested position {inject_position} -> server did not report an "
-               "assigned position in its response (it may have ignored or "
-               "reassigned it; check the booking outcome below).")
-        elif _assigned == inject_position:
-            ok(f"Requested position {inject_position} -> server seated you at "
-               f"position {_assigned} (honored).")
-        else:
-            ok(f"Requested position {inject_position} -> server seated you at "
-               f"position {_assigned} (reassigned by the server).")
     else:
         cont_result = object_response(client.call("POST", "/dms/continue"), "continue")
     nonce = cont_result.get("paymentNonce")

@@ -1035,15 +1035,60 @@ def archive_failed_attempt(attempt: Path) -> Path:
         return archive_completed_attempt(attempt)
 
 
-def prepare_submission_files(attempt: Path, payment_file: Path) -> None:
-    """Archive confirmed outcomes before a new run; retain uncertain guards."""
+def archive_stale_attempt(attempt: Path) -> Path:
+    """Forcefully archive an UNCERTAIN attempt marker so a fresh booking can
+    proceed. Opt-in only (--force-clear-stale): use ONLY after confirming on
+    TTD that the previous uncertain attempt created no order. The marker is
+    MOVED to log/ (prefixed 'forced-'), never silently deleted, so there is an
+    audit trail. Refuses a symlink or a confirmed success (which must archive
+    through the normal path with its payment record)."""
+    with submission_file_lock(attempt):
+        if attempt.is_symlink():
+            raise BookingError("Attempt marker must not be a symbolic link.")
+        record = _attempt_record(attempt)
+        if record and record.get("state") == "success":
+            raise BookingError("Refusing to force-clear a successful attempt. "
+                               "Review the existing order on TTD.")
+        if not attempt.exists():
+            raise BookingError("No attempt marker to clear.")
+        stamp = f"{now_ist():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}"
+        archive_dir = attempt.parent / "log"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        archive = archive_dir / f"forced-{attempt.stem}-{stamp}{attempt.suffix}"
+        os.link(attempt, archive)
+        try:
+            attempt.unlink()
+        except OSError:
+            archive.unlink(missing_ok=True)
+            raise
+        step(f"FORCE-CLEARED uncertain attempt to {archive} "
+             "(opt-in; you confirmed no TTD order exists).")
+        return archive
+
+
+def prepare_submission_files(attempt: Path, payment_file: Path,
+                             force_clear_stale: bool = False) -> None:
+    """Archive confirmed outcomes before a new run; retain uncertain guards.
+
+    When `force_clear_stale` is True (opt-in, --force-clear-stale), an UNCERTAIN
+    attempt marker is force-archived instead of blocking, so a fresh booking can
+    proceed. Use ONLY after confirming on TTD that the uncertain attempt created
+    no order. A present payment file still blocks regardless (a stronger signal
+    an order/payment exists); a successful attempt is never force-cleared.
+    """
     if attempt.resolve() == payment_file.resolve():
         raise BookingError("Booking and payment markers must use different file paths.")
     with submission_file_lock(attempt, payment_file):
         prepare_default_attempt_file(attempt)
         record = _attempt_record(attempt)
         has_payment = payment_file.exists() or payment_file.is_symlink()
-        if attempt.is_symlink() or (attempt.exists() and (not record or record.get("state") not in {"failed", "success"})):
+        is_uncertain = (not attempt.is_symlink() and attempt.exists()
+                        and (not record or record.get("state") not in {"failed", "success"}))
+        if is_uncertain and force_clear_stale and not has_payment:
+            # Opt-in forced clear of an uncertain marker (no payment present).
+            archive_stale_attempt(attempt)
+            record = _attempt_record(attempt)  # now None; fall through to a clean run
+        elif attempt.is_symlink() or (attempt.exists() and (not record or record.get("state") not in {"failed", "success"})):
             raise BookingError("Attempt already exists. Check TTD history before another booking.")
         if record and record.get("state") == "success":
             archive_completed_attempt(attempt, payment_file if has_payment else None)
@@ -1505,10 +1550,11 @@ def save_payment_observation(payment_file: Path, pay: dict, observation: dict) -
 
 def submit_once(client: Client, config: dict, payload: dict, attempt: Path,
                 payment_file: Path, reveal_aadhaar: bool = False,
-                use_ntp: bool = True, ntp_server: str | None = None):
+                use_ntp: bool = True, ntp_server: str | None = None,
+                force_clear_stale: bool = False):
     configured_gateway(config)
     with submission_file_lock(attempt, payment_file):
-        prepare_submission_files(attempt, payment_file)
+        prepare_submission_files(attempt, payment_file, force_clear_stale=force_clear_stale)
         try:
             return _submit_once(client, config, payload, attempt, payment_file,
                                 reveal_aadhaar, use_ntp, ntp_server)
@@ -1669,6 +1715,10 @@ def main(argv=None) -> int:
                         help=f"NTP server for the clock-offset query (default: {DEFAULT_NTP_SERVER}).")
     parser.add_argument("--continue-race-count", type=int, default=None,
                         help="Override continue_race_count from config (number of concurrent /dms/continue attempts; retry branch 'retry times').")
+    parser.add_argument("--force-clear-stale", action="store_true",
+                        help="Clear a leftover UNCERTAIN attempt marker and book fresh. Use ONLY after "
+                             "confirming on TTD that the previous uncertain attempt created no order. "
+                             "A present payment file still blocks; a successful attempt is never cleared.")
     args = parser.parse_args(argv)
     capture_stack = ExitStack()
     try:
@@ -1751,7 +1801,8 @@ def main(argv=None) -> int:
             submit_once(client, config, payload, args.attempt_file,
                         args.payment_file, reveal_aadhaar=args.show_aadhaar,
                         use_ntp=not args.no_ntp,
-                        ntp_server=args.ntp_server or config.get("ntp_server"))
+                        ntp_server=args.ntp_server or config.get("ntp_server"),
+                        force_clear_stale=args.force_clear_stale)
         return 0
     except UncertainResult as exc:
         print(f"UNKNOWN RESULT: {exc}", file=sys.stderr)

@@ -113,7 +113,10 @@ class RecoveryTests(unittest.TestCase):
                         "--attempt-file", str(attempt), "--payment-file", str(payment), "--no-capture"]
                 self.assertEqual(booking.main(args), 0)
                 login.assert_called_once_with("fixture", "fixture", 75)
-                client_type.assert_called_once_with("fixture", 75)
+                # reuse_connections carries the connection-pool default; the
+                # point of this assertion is the resolved token and timeout.
+                client_type.assert_called_once_with("fixture", 75,
+                                                    reuse_connections=True)
                 self.assertEqual([c.args[1] for c in client.call.call_args_list],
                     ["/user/getUserContext", "/eDonation/srivaniAdvanceDarshanHistory/123"])
                 prepare.assert_not_called()

@@ -7,6 +7,11 @@
   "indian_citizenship_declared": true,
   "corpus_split_accepted": true,
   "terms_accepted": true,
+  "clock_probe_enabled": true,
+  "clock_probe_samples": 30,
+  "clock_probe_seconds": 3,
+  "warm_lead_ms": 3000,
+  "warm_count": 2,
   "payment_remote_debugging_port": 9333,
   "booking_parameters": {
     "slot_id": 31,

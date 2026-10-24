@@ -36,7 +36,9 @@ class BookingHTTPTests(unittest.TestCase):
         transport = Mock()
         transport.open.side_effect = responses
         with patch.object(booking.urllib.request, "build_opener", return_value=transport):
-            client = booking.Client("fixture-token")
+            # reuse_connections=False keeps this on the patched urllib transport;
+            # the pooled transport bypasses build_opener and would hit the network.
+            client = booking.Client("fixture-token", reuse_connections=False)
         return client, transport
 
     @contextlib.contextmanager

@@ -66,6 +66,10 @@ class ContinueBurstTests(unittest.TestCase):
         transport = Transport(responses, default=default)
         client = Mock()
         client.token = "tok"
+        # pool=None selects the per-thread-opener path, which is what the
+        # patched build_opener below injects into. A Mock would otherwise
+        # auto-create a truthy .pool and the burst would use client.opener.
+        client.pool = None
         import time as _time
         with patch.object(booking.urllib.request, "build_opener",
                           return_value=transport):

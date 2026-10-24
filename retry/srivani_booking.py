@@ -17,6 +17,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import os
 import socket
 import ssl
@@ -51,6 +52,11 @@ LEGACY_ATTEMPT_FILE = Path("log/srivani-attempt.json")
 PAYMENT_PATH = "/wlpgpayment/iciciPaymentDetails"
 # Default NTP server for read-only clock-offset measurement (no system change).
 DEFAULT_NTP_SERVER = "time.google.com"
+# Tiny read-only endpoint used to probe TTD's wall clock (4 scalar fields, no
+# side effects). POST, so no cache or CDN can serve a stale Date header.
+CLOCK_PROBE_PATH = "/common/activeEnv"
+DEFAULT_CLOCK_PROBE_SAMPLES = 30
+DEFAULT_CLOCK_PROBE_SECONDS = 3.0
 ID_PROOF_LABELS = {1013: "Passport", "1013": "Passport", 1015: "Aadhaar", "1015": "Aadhaar"}
 # NTP epoch (1900) is 2208988800 seconds before the Unix epoch (1970).
 _NTP_UNIX_DELTA = 2208988800
@@ -67,6 +73,121 @@ class UncertainResult(BookingError):
 
 def now_ist() -> datetime:
     return datetime.now(IST)
+
+
+def measure_server_clock_offset(samples: int = DEFAULT_CLOCK_PROBE_SAMPLES,
+                                max_seconds: float = DEFAULT_CLOCK_PROBE_SECONDS,
+                                token: str | None = None,
+                                timeout: float = 5.0) -> tuple[float, float, int]:
+    """Measure (TTD server clock - local clock) in seconds, to sub-RTT precision.
+
+    Why this exists: the quota release instant is on TTD's wall clock, so that
+    is the clock the countdown must track. The two cheaper sources are both
+    inadequate for a race decided in tens of milliseconds:
+
+      * NTP measures TRUE time, not TTD's time. If TTD's clock sits 400 ms
+        away from true time, an NTP-perfect countdown fires 400 ms away from
+        TTD's actual release.
+      * A single Date response header is truncated to whole seconds, so it
+        pins the offset only to within +/-500 ms.
+
+    Method (interval intersection). A response whose Date header reads second
+    D proves the server's clock was somewhere in [D, D+1) at the instant it
+    generated that response, and that instant lies between the local send time
+    t0 and receive time t1. So, with offset = server - local:
+
+        D <= t_gen + offset < D + 1   and   t0 <= t_gen <= t1
+        =>  D - t1 <= offset < D + 1 - t0
+
+    Each probe therefore yields a bound on the offset. Intersecting bounds from
+    probes that straddle a server second-boundary collapses the feasible range
+    from ~1 s to roughly one round trip; the midpoint is the estimate and half
+    the remaining width is the uncertainty.
+
+    Probes are PACED across `max_seconds` rather than fired back to back. The
+    bound only tightens when probes land on both sides of a server second
+    boundary, and on a fast link all of them would otherwise complete inside a
+    few tens of milliseconds and could miss every boundary -- leaving the
+    estimate no better than the +/-500 ms a single Date header gives. The
+    window is held to at least 1.1 s so at least one boundary is crossed.
+
+    Probes deliberately bypass the API capture layer: they are measurement, not
+    booking traffic, and 30 extra entries would swamp a report that normally
+    holds about a dozen.
+
+    Returns (offset_seconds, uncertainty_seconds, samples_used).
+    Raises BookingError if no usable sample was collected.
+    """
+    low = -math.inf   # offset cannot be below this
+    high = math.inf   # offset must be below this
+    used = 0
+    opener = urllib.request.build_opener(NoRedirect())
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        "Origin": BASE, "Referer": BASE + "/",
+        "Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache",
+    }
+    if token:
+        headers["ttd-auth-token"] = token
+
+    def probe_once() -> tuple[float, float, float] | None:
+        """One probe. Returns (server_second, local_t0, local_t1) or None."""
+        request = urllib.request.Request(BASE + CLOCK_PROBE_PATH, data=b"",
+                                         headers=headers, method="POST")
+        try:
+            t0 = time.time()
+            with opener.open(request, timeout=timeout) as response:
+                t1 = time.time()
+                response.read(100_000)
+                date_hdr = response.headers.get("Date")
+        except (urllib.error.URLError, http.client.HTTPException,
+                OSError, ValueError):
+            return None
+        if not date_hdr:
+            return None
+        try:
+            parsed = email.utils.parsedate_to_datetime(date_hdr)
+        except (TypeError, ValueError):
+            return None
+        if parsed is None:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp(), t0, t1   # Date is truncated to a whole second
+
+    samples = max(1, int(samples))
+    # At least 1.1 s of span guarantees a server second boundary is crossed.
+    window = max(1.1, max_seconds)
+    spacing = window / samples
+    # Safety bound so a slow link cannot stretch this indefinitely.
+    hard_deadline = time.monotonic() + window * 2.0 + timeout
+    for index in range(samples):
+        if used and time.monotonic() >= hard_deadline:
+            break
+        slot_started = time.monotonic()
+        sample = probe_once()
+        if sample is not None:
+            second, t0, t1 = sample
+            new_low = max(low, second - t1)
+            new_high = min(high, second + 1.0 - t0)
+            if new_low > new_high:
+                # The bounds no longer intersect: a clock step on either side,
+                # or a proxied/stale Date. Restart from this sample rather than
+                # return an estimate built on contradictory evidence.
+                low, high, used = second - t1, second + 1.0 - t0, 1
+            else:
+                low, high, used = new_low, new_high, used + 1
+        # Pace the next probe so the samples span the whole window, even when
+        # the request itself returns in a millisecond.
+        if index + 1 < samples:
+            rest = spacing - (time.monotonic() - slot_started)
+            if rest > 0:
+                time.sleep(rest)
+
+    if not used or low == -math.inf or high == math.inf:
+        raise BookingError("Could not measure the TTD server clock from Date headers.")
+    return (low + high) / 2.0, max(0.0, (high - low) / 2.0), used
 
 
 def ntp_offset(server: str = DEFAULT_NTP_SERVER, timeout: float = 5.0) -> float:
@@ -1601,11 +1722,13 @@ def prep_before_release(client: Client, config: dict, payload: dict,
     # not a drifting local clock. Prefer a read-only NTP query (ms precision),
     # fall back to the TTD Date-header offset (~1s), then 0 (local).
     offset = 0.0
+    ntp_measured: float | None = None
     if use_ntp:
         server = ntp_server or DEFAULT_NTP_SERVER
         step(f"Measuring clock offset via NTP ({server})...")
         try:
-            offset = ntp_offset(server)
+            ntp_measured = ntp_offset(server)
+            offset = ntp_measured
             ok(f"NTP clock offset {offset*1000:+.0f} ms (read-only; system clock unchanged).")
         except (OSError, socket.timeout) as exc:
             ok(f"NTP query failed ({exc}); falling back to the TTD Date-header offset.")
@@ -1614,6 +1737,40 @@ def prep_before_release(client: Client, config: dict, payload: dict,
     else:
         offset = client.clock_offset if client.clock_offset is not None else 0.0
         ok(f"NTP disabled; using TTD Date-header offset {offset*1000:+.0f} ms.")
+
+    # The release instant is on TTD's wall clock, so track TTD's clock rather
+    # than true time. NTP above is precise but measures the wrong clock; a
+    # single passive Date header only pins it to +/-500 ms because Date is
+    # truncated to whole seconds. This probe intersects Date-header bounds over
+    # many samples and narrows it to roughly one round trip.
+    #
+    # Opt-in by config. Defaulting this ON would make every caller that runs
+    # prep with an ad-hoc config (the test suite included) issue live probe
+    # requests to TTD. srivani-config.json enables it for real runs.
+    if config.get("clock_probe_enabled", False) is True:
+        probe_samples = integer(config.get("clock_probe_samples",
+                                           DEFAULT_CLOCK_PROBE_SAMPLES),
+                                "clock_probe_samples", 1)
+        probe_seconds = float(config.get("clock_probe_seconds",
+                                         DEFAULT_CLOCK_PROBE_SECONDS) or
+                              DEFAULT_CLOCK_PROBE_SECONDS)
+        step(f"Pinning TTD's own clock ({probe_samples} Date probes over "
+             f"{probe_seconds:g}s, read-only)...")
+        try:
+            server_offset, uncertainty, used = measure_server_clock_offset(
+                samples=probe_samples, max_seconds=probe_seconds,
+                token=client.token)
+        except (BookingError, OSError) as exc:
+            ok(f"Server clock probe failed ({exc}); keeping offset "
+               f"{offset*1000:+.0f} ms.")
+        else:
+            ok(f"TTD clock offset {server_offset*1000:+.0f} ms "
+               f"+/-{uncertainty*1000:.0f} ms from {used} probe(s).")
+            if ntp_measured is not None:
+                drift = server_offset - ntp_measured
+                ok(f"TTD's clock differs from true time by {drift*1000:+.0f} ms "
+                   "(countdown follows TTD, which is what the release time is on).")
+            offset = server_offset
 
     step("Preparation complete. Only /dms/continue and booking remain after the timer.")
     return release.strip(), offset, bank, payment_fields

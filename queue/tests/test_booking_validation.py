@@ -134,7 +134,7 @@ class ValidationTests(unittest.TestCase):
             transport.open.side_effect = [err, response]
             with patch.object(booking.urllib.request, "build_opener", return_value=transport), \
                  patch.object(booking.time, "sleep") as sleep:
-                client = booking.Client("fixture")
+                client = booking.Client("fixture", reuse_connections=False)
                 self.assertEqual(client.timeout, 120)
                 if expected is None:
                     with self.assertRaises(booking.BookingError):
@@ -155,7 +155,7 @@ class ValidationTests(unittest.TestCase):
             with patch.object(booking.urllib.request, "build_opener", return_value=transport), \
                  patch.object(booking.time, "sleep") as sleep:
                 with self.assertRaises(booking.BookingError):
-                    booking.Client("fixture").call("POST", path)
+                    booking.Client("fixture", reuse_connections=False).call("POST", path)
                 transport.open.assert_called_once()
                 sleep.assert_not_called()
             err.close()

@@ -14,16 +14,20 @@ import email.utils
 import errno
 import getpass
 import hashlib
+import http.client
+import io
 import json
+import math
 import os
 import socket
 import queue
+import ssl
 import stat
 import struct
 import sys
 import tempfile
 import time
-from threading import get_ident, Event, Thread
+from threading import get_ident, Event, Lock, Thread
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -48,6 +52,11 @@ MAX_CONTINUE_BURST_ATTEMPTS = 20
 # Attempts used for a simultaneous burst (continue_burst_interval_ms == 0),
 # where the count cannot be derived by dividing the lead window by an interval.
 DEFAULT_SIMULTANEOUS_BURST = 5
+# Tiny read-only endpoint used to probe TTD's wall clock (4 scalar fields, no
+# side effects). POST, so no cache or CDN can serve a stale Date header.
+CLOCK_PROBE_PATH = "/common/activeEnv"
+DEFAULT_CLOCK_PROBE_SAMPLES = 30
+DEFAULT_CLOCK_PROBE_SECONDS = 3.0
 DEFAULT_ATTEMPT_FILE = Path("srivani-attempt.json")
 LEGACY_ATTEMPT_FILE = Path("log/srivani-attempt.json")
 # Payment-initiation endpoint that fires right after booking (from the
@@ -71,6 +80,121 @@ class UncertainResult(BookingError):
 
 def now_ist() -> datetime:
     return datetime.now(IST)
+
+
+def measure_server_clock_offset(samples: int = DEFAULT_CLOCK_PROBE_SAMPLES,
+                                max_seconds: float = DEFAULT_CLOCK_PROBE_SECONDS,
+                                token: str | None = None,
+                                timeout: float = 5.0) -> tuple[float, float, int]:
+    """Measure (TTD server clock - local clock) in seconds, to sub-RTT precision.
+
+    Why this exists: the quota release instant is on TTD's wall clock, so that
+    is the clock the countdown must track. The two cheaper sources are both
+    inadequate for a race decided in tens of milliseconds:
+
+      * NTP measures TRUE time, not TTD's time. If TTD's clock sits 400 ms
+        away from true time, an NTP-perfect countdown fires 400 ms away from
+        TTD's actual release.
+      * A single Date response header is truncated to whole seconds, so it
+        pins the offset only to within +/-500 ms.
+
+    Method (interval intersection). A response whose Date header reads second
+    D proves the server's clock was somewhere in [D, D+1) at the instant it
+    generated that response, and that instant lies between the local send time
+    t0 and receive time t1. So, with offset = server - local:
+
+        D <= t_gen + offset < D + 1   and   t0 <= t_gen <= t1
+        =>  D - t1 <= offset < D + 1 - t0
+
+    Each probe therefore yields a bound on the offset. Intersecting bounds from
+    probes that straddle a server second-boundary collapses the feasible range
+    from ~1 s to roughly one round trip; the midpoint is the estimate and half
+    the remaining width is the uncertainty.
+
+    Probes are PACED across `max_seconds` rather than fired back to back. The
+    bound only tightens when probes land on both sides of a server second
+    boundary, and on a fast link all of them would otherwise complete inside a
+    few tens of milliseconds and could miss every boundary -- leaving the
+    estimate no better than the +/-500 ms a single Date header gives. The
+    window is held to at least 1.1 s so at least one boundary is crossed.
+
+    Probes deliberately bypass the API capture layer: they are measurement, not
+    booking traffic, and 30 extra entries would swamp a report that normally
+    holds about a dozen.
+
+    Returns (offset_seconds, uncertainty_seconds, samples_used).
+    Raises BookingError if no usable sample was collected.
+    """
+    low = -math.inf   # offset cannot be below this
+    high = math.inf   # offset must be below this
+    used = 0
+    opener = urllib.request.build_opener(NoRedirect())
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        "Origin": BASE, "Referer": BASE + "/",
+        "Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache",
+    }
+    if token:
+        headers["ttd-auth-token"] = token
+
+    def probe_once() -> tuple[float, float, float] | None:
+        """One probe. Returns (server_second, local_t0, local_t1) or None."""
+        request = urllib.request.Request(BASE + CLOCK_PROBE_PATH, data=b"",
+                                         headers=headers, method="POST")
+        try:
+            t0 = time.time()
+            with opener.open(request, timeout=timeout) as response:
+                t1 = time.time()
+                response.read(100_000)
+                date_hdr = response.headers.get("Date")
+        except (urllib.error.URLError, http.client.HTTPException,
+                OSError, ValueError):
+            return None
+        if not date_hdr:
+            return None
+        try:
+            parsed = email.utils.parsedate_to_datetime(date_hdr)
+        except (TypeError, ValueError):
+            return None
+        if parsed is None:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp(), t0, t1   # Date is truncated to a whole second
+
+    samples = max(1, int(samples))
+    # At least 1.1 s of span guarantees a server second boundary is crossed.
+    window = max(1.1, max_seconds)
+    spacing = window / samples
+    # Safety bound so a slow link cannot stretch this indefinitely.
+    hard_deadline = time.monotonic() + window * 2.0 + timeout
+    for index in range(samples):
+        if used and time.monotonic() >= hard_deadline:
+            break
+        slot_started = time.monotonic()
+        sample = probe_once()
+        if sample is not None:
+            second, t0, t1 = sample
+            new_low = max(low, second - t1)
+            new_high = min(high, second + 1.0 - t0)
+            if new_low > new_high:
+                # The bounds no longer intersect: a clock step on either side,
+                # or a proxied/stale Date. Restart from this sample rather than
+                # return an estimate built on contradictory evidence.
+                low, high, used = second - t1, second + 1.0 - t0, 1
+            else:
+                low, high, used = new_low, new_high, used + 1
+        # Pace the next probe so the samples span the whole window, even when
+        # the request itself returns in a millisecond.
+        if index + 1 < samples:
+            rest = spacing - (time.monotonic() - slot_started)
+            if rest > 0:
+                time.sleep(rest)
+
+    if not used or low == -math.inf or high == math.inf:
+        raise BookingError("Could not measure the TTD server clock from Date headers.")
+    return (low + high) / 2.0, max(0.0, (high - low) / 2.0), used
 
 
 def ntp_offset(server: str = DEFAULT_NTP_SERVER, timeout: float = 5.0) -> float:
@@ -496,13 +620,292 @@ def login(username: str, password: str, timeout: int = 30) -> tuple[str, str]:
     return token, str(user_id).strip()
 
 
+# The default headers urllib would add on its own (notably User-Agent).
+# Captured once so the pooled transport sends an identical request fingerprint.
+_URLLIB_DEFAULT_HEADERS = tuple(urllib.request.OpenerDirector().addheaders)
+
+
+class ConnectionPool:
+    """Reusable pool of TLS connections to one host (HTTP/1.1 keep-alive).
+
+    Why this exists: urllib opens a brand-new TCP+TLS connection for every
+    call and sends `Connection: close`, so each request pays a handshake
+    before its first byte leaves. Measured against TTD (TLS 1.2, no 1.3) that
+    is 1 RTT for TCP plus 2 RTT for TLS; at the ~67 ms RTT seen in the packet
+    capture it costs roughly 200 ms, which matched the gap between the ~400 ms
+    the run logs recorded per call and the ~140 ms of actual network+server
+    time. Reusing an established connection removes that cost entirely.
+
+    Connections idle longer than `max_idle_seconds` are dropped instead of
+    reused: TTD may reap an idle keep-alive connection, and discovering that by
+    failing a request is exactly what must not happen at the release instant.
+    """
+
+    def __init__(self, host: str, port: int = 443, max_idle_seconds: float = 15.0):
+        self.host = host
+        self.port = port
+        self.max_idle_seconds = max_idle_seconds
+        self._idle: list[tuple[http.client.HTTPSConnection, float]] = []
+        self._lock = Lock()
+        self._context = ssl.create_default_context()
+        self.created = 0
+        self.reused = 0
+        self.discarded = 0
+
+    @staticmethod
+    def _shut(conn) -> None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 - closing must never raise
+            pass
+
+    def _new(self, timeout: float) -> http.client.HTTPSConnection:
+        conn = http.client.HTTPSConnection(self.host, self.port, timeout=timeout,
+                                           context=self._context)
+        # Connect eagerly so warm() really does the handshake up front rather
+        # than deferring it to the first request.
+        conn.connect()
+        with self._lock:
+            self.created += 1
+        return conn
+
+    def acquire(self, timeout: float) -> tuple[http.client.HTTPSConnection, bool]:
+        """Return (connection, was_reused). Caller owns it until release/discard."""
+        now = time.monotonic()
+        while True:
+            with self._lock:
+                if not self._idle:
+                    break
+                conn, released_at = self._idle.pop()
+            if now - released_at > self.max_idle_seconds or conn.sock is None:
+                self._shut(conn)
+                continue
+            try:
+                conn.sock.settimeout(timeout)
+            except OSError:
+                self._shut(conn)
+                continue
+            conn.timeout = timeout
+            with self._lock:
+                self.reused += 1
+            return conn, True
+        return self._new(timeout), False
+
+    def release(self, conn) -> None:
+        with self._lock:
+            self._idle.append((conn, time.monotonic()))
+
+    def discard(self, conn) -> None:
+        with self._lock:
+            self.discarded += 1
+        self._shut(conn)
+
+    def idle_count(self) -> int:
+        with self._lock:
+            return len(self._idle)
+
+    def warm(self, count: int, timeout: float = 10.0) -> int:
+        """Pre-establish up to `count` idle connections, handshaking in parallel.
+
+        Returns the number of connections newly established. Called shortly
+        before the release so the release-time calls and the /dms/continue race
+        all start on connections that are already through TCP and TLS.
+        """
+        missing = max(0, int(count) - self.idle_count())
+        if not missing:
+            return 0
+        established: list = []
+        errors: list[str] = []
+        guard = Lock()
+
+        def build() -> None:
+            try:
+                conn = self._new(timeout)
+            except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+                with guard:
+                    errors.append(type(exc).__name__)
+                return
+            with guard:
+                established.append(conn)
+
+        threads = [Thread(target=build, daemon=True) for _ in range(missing)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout + 1.0)
+        for conn in established:
+            self.release(conn)
+        if errors:
+            ok(f"{len(errors)} of {missing} connection warm-ups failed ({', '.join(sorted(set(errors)))}); "
+               "the remaining requests will connect on demand.")
+        return len(established)
+
+    def close_all(self) -> None:
+        with self._lock:
+            idle, self._idle = self._idle, []
+        for conn, _ in idle:
+            self._shut(conn)
+
+
+class PooledResponse:
+    """urllib-like response that returns its connection to the pool when closed."""
+
+    def __init__(self, response, pool: ConnectionPool, conn, reusable: bool):
+        self._response = response
+        self._pool = pool
+        self._conn = conn
+        self._reusable = reusable
+        self._released = False
+
+    @property
+    def status(self):
+        return self._response.status
+
+    @property
+    def headers(self):
+        return self._response.headers
+
+    def read(self, amt=None):
+        return self._response.read(amt)
+
+    def __getattr__(self, name):
+        # Delegate anything else (reason, getheader, ...) to the real response.
+        # Guarded so an attribute lookup during __init__ cannot recurse.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.__dict__["_response"], name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._finish(failed=exc_type is not None)
+        return False
+
+    def close(self):
+        self._finish(failed=False)
+
+    def _finish(self, failed: bool) -> None:
+        if self._released:
+            return
+        self._released = True
+        if failed or not self._reusable:
+            self._pool.discard(self._conn)
+            return
+        try:
+            # A connection can only be reused when the socket sits exactly at a
+            # message boundary, so drain whatever the caller left unread.
+            if not self._response.isclosed():
+                self._response.read()
+            self._pool.release(self._conn)
+        except Exception:  # noqa: BLE001 - an undrainable socket is not reusable
+            self._pool.discard(self._conn)
+
+
+class PooledOpener:
+    """Drop-in replacement for a urllib opener that reuses connections.
+
+    Deliberately keeps urllib's `open(Request) -> response` contract, including
+    raising urllib.error.HTTPError for any non-2xx status, so the existing
+    capture layer (CapturedOpener) and every error path in Client keep working
+    unchanged.
+    """
+
+    def __init__(self, pool: ConnectionPool, no_retry_paths: tuple[str, ...] = ()):
+        self.pool = pool
+        # Paths that must never be replayed on a second connection, even when
+        # the failure looks like a reaped idle keep-alive: a booking POST may
+        # already have been processed, so a retry could duplicate an order.
+        self.no_retry_paths = no_retry_paths
+
+    def open(self, request, timeout: float | None = None):
+        url = urllib.parse.urlsplit(request.full_url)
+        if (url.scheme != "https" or url.hostname != self.pool.host
+                or (url.port or 443) != self.pool.port):
+            # Never send the session token anywhere but the expected host:port.
+            raise BookingError("Refusing to send a request to an unexpected host.")
+        target = url.path or "/"
+        if url.query:
+            target += "?" + url.query
+        method = request.get_method()
+        body = request.data
+        headers = {key: value for key, value in request.header_items()}
+        headers.setdefault("Connection", "keep-alive")
+        # urllib adds a default User-Agent via OpenerDirector.addheaders; keep
+        # sending the same one so the request fingerprint does not change.
+        for name, value in _URLLIB_DEFAULT_HEADERS:
+            headers.setdefault(name, value)
+        replayable = not any(url.path == path for path in self.no_retry_paths)
+
+        attempt = 0
+        while True:
+            conn, was_reused = self.pool.acquire(timeout if timeout else 30.0)
+            try:
+                conn.request(method, target, body=body, headers=headers)
+                response = conn.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                self.pool.discard(conn)
+                # A reaped idle keep-alive connection fails before the server
+                # ever sees the request, so one replay on a fresh connection is
+                # safe -- except for the booking POST, which is never replayed.
+                stale = isinstance(exc, (http.client.RemoteDisconnected,
+                                         ConnectionResetError, BrokenPipeError,
+                                         http.client.BadStatusLine))
+                if stale and was_reused and replayable and attempt == 0:
+                    attempt += 1
+                    continue
+                # Mirror urllib, which wraps transport failures in URLError, so
+                # every existing error path in Client keeps matching. URLError
+                # subclasses OSError, so the booking still maps to
+                # UncertainResult rather than a silent retry.
+                if isinstance(exc, http.client.HTTPException):
+                    raise urllib.error.URLError(exc) from exc
+                raise
+            except BaseException:
+                self.pool.discard(conn)
+                raise
+
+            closing = "close" in (response.headers.get("Connection") or "").lower()
+            reusable = not closing and response.version >= 11
+            if not (200 <= response.status < 300):
+                # Match urllib: any non-2xx is an HTTPError. Read the body here
+                # so the connection reaches a message boundary and can be kept.
+                try:
+                    payload = response.read()
+                except Exception:  # noqa: BLE001
+                    payload = b""
+                    reusable = False
+                if reusable:
+                    self.pool.release(conn)
+                else:
+                    self.pool.discard(conn)
+                raise urllib.error.HTTPError(request.full_url, response.status,
+                                             response.reason, response.headers,
+                                             io.BytesIO(payload))
+            return PooledResponse(response, self.pool, conn, reusable)
+
+
 class Client:
-    def __init__(self, token: str, timeout: int = 30):
+    def __init__(self, token: str, timeout: int = 30,
+                 reuse_connections: bool = True):
         self.token = required_text(token, "TTD session token")
         if "\r" in token or "\n" in token:
             raise BookingError("Invalid token format.")
         self.timeout = timeout
-        self.opener = capture_opener(urllib.request.build_opener(NoRedirect()))
+        # Connection reuse: keep TLS connections alive between calls so a
+        # request does not pay a TCP+TLS handshake (~200 ms at the observed
+        # RTT) before its first byte leaves. The pool is shared by the
+        # /dms/continue burst threads, which each used to open their own
+        # connection. Set reuse_connections=False to fall back to urllib's
+        # connect-per-call (the tests rely on that seam).
+        self.pool: ConnectionPool | None = None
+        if reuse_connections:
+            _base = urllib.parse.urlsplit(BASE)
+            self.pool = ConnectionPool(_base.hostname, _base.port or 443)
+            self.opener = capture_opener(PooledOpener(self.pool,
+                                                      no_retry_paths=(BOOKING_PATH,)))
+        else:
+            self.opener = capture_opener(urllib.request.build_opener(NoRedirect()))
         # Clock offset (server - local, seconds), learned passively from the
         # Date header of normal API responses. No dedicated polling.
         self.clock_offset: float | None = None
@@ -525,6 +928,25 @@ class Client:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         self.clock_offset = parsed.timestamp() - local_mid
+
+    def warm_connections(self, count: int) -> int:
+        """Pre-establish `count` pooled connections; returns how many were added.
+
+        No-op when connection reuse is disabled. Called a few seconds before
+        the release so every /dms/continue burst attempt and the booking POST
+        start on an already-handshaked socket.
+        """
+        if self.pool is None or count <= 0:
+            return 0
+        added = self.pool.warm(count, timeout=min(float(self.timeout), 10.0))
+        ok(f"Connection pool warm: {self.pool.idle_count()} ready "
+           f"({added} newly established, {self.pool.reused} reuses so far).")
+        return added
+
+    def close(self) -> None:
+        """Close any pooled connections. Safe to call more than once."""
+        if self.pool is not None:
+            self.pool.close_all()
 
     def call(self, method: str, path: str, body: Any = None, nonce: str | None = None):
         """Dispatch a single API call; non-booking 502/503/504 are retried automatically."""
@@ -696,7 +1118,10 @@ class Client:
                 time.sleep(_delay)
                 return self._call_attempt(method, path, body, nonce, _attempt + 1)
             raise BookingError(f"API returned HTTP {exc.code} after {_attempt+1} attempt(s); stopped.") from exc
-        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError,
+                http.client.HTTPException, ValueError) as exc:
+            # http.client.HTTPException covers IncompleteRead and friends, which
+            # a keep-alive response body can raise and which are not OSErrors.
             report_timing(f"request/response failed ({type(exc).__name__})")
             if booking:
                 raise UncertainResult("Booking result is unknown. Check TTD transaction history before retrying.") from exc
@@ -1226,15 +1651,25 @@ def prep_before_release(client: Client, config: dict, payload: dict,
         payment_fields = icici_payment.payment_fields(profile, trusts, payload, config, bank)
         ok(f"{bank['paymentGatewayName']} payment profile, trust and total checked before booking.")
 
-    # Clock offset (true_time - local_time) so the countdown tracks real time,
-    # not a drifting local clock. Prefer a read-only NTP query (ms precision),
-    # fall back to the TTD Date-header offset (~1s), then 0 (local).
+    # Clock offset used by the countdown. The release instant is on TTD's wall
+    # clock, so TTD's clock is the one to track -- not true time, and not the
+    # local clock.
+    #
+    # Sources, best first:
+    #   1. measure_server_clock_offset(): intersects Date-header bounds over
+    #      many probes, which pins TTD's clock to roughly one round trip.
+    #   2. NTP: precise, but it measures TRUE time. Kept as a cross-check, and
+    #      as the fallback when the probe fails.
+    #   3. A single passive Date header: only +/-500 ms, because Date is
+    #      truncated to whole seconds.
     offset = 0.0
+    ntp_measured: float | None = None
     if use_ntp:
         server = ntp_server or DEFAULT_NTP_SERVER
         step(f"Measuring clock offset via NTP ({server})...")
         try:
-            offset = ntp_offset(server)
+            ntp_measured = ntp_offset(server)
+            offset = ntp_measured
             ok(f"NTP clock offset {offset*1000:+.0f} ms (read-only; system clock unchanged).")
         except (OSError, socket.timeout) as exc:
             ok(f"NTP query failed ({exc}); falling back to the TTD Date-header offset.")
@@ -1244,13 +1679,42 @@ def prep_before_release(client: Client, config: dict, payload: dict,
         offset = client.clock_offset if client.clock_offset is not None else 0.0
         ok(f"NTP disabled; using TTD Date-header offset {offset*1000:+.0f} ms.")
 
+    # Opt-in by config. Defaulting this ON would make every caller that runs
+    # prep with an ad-hoc config (the test suite included) issue live probe
+    # requests to TTD. srivani-config.json enables it for real runs.
+    if config.get("clock_probe_enabled", False) is True:
+        probe_samples = integer(config.get("clock_probe_samples",
+                                           DEFAULT_CLOCK_PROBE_SAMPLES),
+                                "clock_probe_samples", 1)
+        probe_seconds = float(config.get("clock_probe_seconds",
+                                         DEFAULT_CLOCK_PROBE_SECONDS) or
+                              DEFAULT_CLOCK_PROBE_SECONDS)
+        step(f"Pinning TTD's own clock ({probe_samples} Date probes over "
+             f"{probe_seconds:g}s, read-only)...")
+        try:
+            server_offset, uncertainty, used = measure_server_clock_offset(
+                samples=probe_samples, max_seconds=probe_seconds,
+                token=client.token)
+        except (BookingError, OSError) as exc:
+            ok(f"Server clock probe failed ({exc}); keeping offset "
+               f"{offset*1000:+.0f} ms.")
+        else:
+            ok(f"TTD clock offset {server_offset*1000:+.0f} ms "
+               f"+/-{uncertainty*1000:.0f} ms from {used} probe(s).")
+            if ntp_measured is not None:
+                drift = server_offset - ntp_measured
+                ok(f"TTD's clock differs from true time by {drift*1000:+.0f} ms "
+                   "(countdown follows TTD, which is what the release time is on).")
+            offset = server_offset
+
     step("Preparation complete. Only /dms/continue and booking remain after the timer.")
     return release.strip(), offset, bank, payment_fields
 
 
 def wait_for_release(client: Client, original_day: date,
                      release: str | None = None, offset: float | None = None,
-                     fire_after_ms: float = 0.0, payload: dict | None = None) -> None:
+                     fire_after_ms: float = 0.0, payload: dict | None = None,
+                     warm_lead_ms: float = 0.0, warm_count: int = 0) -> None:
     """Count down to the server's quotaReleaseTime; return at releaseTime + fire_after_ms.
 
     If `release` (HH:MM:SS) and `offset` (server-local clock delta, seconds) are
@@ -1321,6 +1785,7 @@ def wait_for_release(client: Client, original_day: date,
     interactive = sys.stdout.isatty()
     last_shown = None  # last whole-second value we printed, to avoid flooding
     slot_fetched = False  # fetch slottime once at 30 s remaining
+    pool_warmed = False  # pre-establish connections once at warm_lead_ms
     while True:
         ts = server_time()
         if now_ist().date() != original_day:
@@ -1333,6 +1798,17 @@ def wait_for_release(client: Client, original_day: date,
 
         # At 30 seconds remaining, fetch a fresh summary to get the live
         # Reporting Time (slottime), print the snapshot, and populate slotName.
+        # Shortly before the target, open the pooled connections the burst and
+        # the booking POST will use, so none of them pays a handshake.
+        if (not pool_warmed and warm_lead_ms > 0 and warm_count > 0
+                and rem_s <= warm_lead_ms / 1000.0 and rem_s > 0.05
+                and getattr(client, "pool", None) is not None):
+            pool_warmed = True
+            try:
+                client.warm_connections(warm_count)
+            except (BookingError, OSError) as exc:
+                ok(f"Connection warm-up failed ({exc}); requests will connect on demand.")
+
         if (not slot_fetched and rem_s <= 30.0):
             slot_fetched = True
             try:
@@ -1622,7 +2098,12 @@ def continue_burst(client: Client, payload: dict, deadline: float,
         if won_event.is_set():
             results.put((False, "skipped: winner already found"))
             return
-        opener = capture_opener(urllib.request.build_opener(NoRedirect()))
+        # With pooling, every attempt takes its own warm connection from the
+        # shared pool (acquire hands out exclusive connections), so none of
+        # them pays a handshake and no connection object is shared across
+        # threads. Without pooling, fall back to a fresh opener per thread.
+        opener = client.opener if getattr(client, "pool", None) is not None else \
+            capture_opener(urllib.request.build_opener(NoRedirect()))
         headers = {
             "Accept": "application/json, text/plain, */*",
             "Content-Type": "application/json", "Origin": BASE, "Referer": BASE + "/",
@@ -1727,8 +2208,29 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # release time to pre-mint the payment nonce, so the booking POST can fire
     # at release+0 instead of release + continue-latency. 0 disables (legacy:
     # continue fires at release, after the fresh quota snapshot). The booking
-    # POST still waits for release+0 regardless. Tune against TTD's nonce TTL:
-    # too large a lead can let the nonce expire before the booking lands.
+    # POST still waits for release+0 regardless.
+    #
+    # Why the lead is seconds, not milliseconds: /dms/continue is the call that
+    # collapses under release-time load. It was measured at 21.5 s in a browser
+    # HAR and 10.7 s in a packet capture, both when fired AT the release
+    # instant. A lead shorter than that leaves the booking waiting on a stalled
+    # nonce. Minting a few seconds early steps out of that congestion window.
+    #
+    # Two separate limits bound how early this can be:
+    #   * TTD's nonce TTL. Evidence from a successful booking in the HAR: the
+    #     nonce was accepted 8.99 s after it was issued, so a TTL of at least
+    #     ~9 s holds. This is NOT the binding constraint at these values.
+    #   * Whether TTD will issue a nonce at all before the release opens. This
+    #     is the binding one, and it is only demonstrated at ~1 s, which is
+    #     what earlier runs used successfully. Hence the 1000 ms default:
+    #     the largest lead known to work rather than the largest that fits
+    #     inside the TTL. Raise it one step at a time and watch for the burst
+    #     returning no usable nonce.
+    #
+    # With a 1 s lead the cushion absorbs a continue that takes up to ~1 s.
+    # Beyond that the booking is delayed by (actual - lead), which is what the
+    # simultaneous burst is for: only the fastest of the attempts has to land
+    # quickly.
     continue_lead_ms = float(config.get("continue_lead_ms", 0) or 0)
     # Spacing between the /dms/continue attempts in the lead window.
     #   0  = fire them all simultaneously at release - continue_lead_ms
@@ -1767,9 +2269,17 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # values (no extra calls during the wait). With an early-continue lead, the
     # first countdown targets release - continue_lead_ms so the burst begins
     # ahead of the open; otherwise it targets release+0.
+    # Warm one connection per burst attempt plus one for the booking POST (and
+    # the release-time snapshot on the legacy path). Default lead is 3 s:
+    # enough for the parallel handshakes, short enough that the connections are
+    # still well inside the pool's 15 s idle limit when the burst fires.
+    warm_lead_ms = float(config.get("warm_lead_ms", 3000) or 0)
+    warm_count = integer(config.get("warm_count", continue_burst_count + 1),
+                         "warm_count", 0)
     wait_for_release(client, original_day, release=release, offset=offset,
                      fire_after_ms=(-continue_lead_ms if early_continue else 0.0),
-                     payload=payload)
+                     payload=payload,
+                     warm_lead_ms=warm_lead_ms, warm_count=warm_count)
 
     # PHASE 3 — timer reached the continue target.
     #
@@ -2016,7 +2526,11 @@ def main(argv=None) -> int:
             )
         payload["userId"] = login_user_id
 
-        client = Client(token)
+        # connection_reuse: keep TLS connections alive across calls (default).
+        # Set false in the config to go back to urllib's connect-per-request.
+        reuse_connections = config.get("connection_reuse", True) is not False
+        client = Client(token, reuse_connections=reuse_connections)
+        capture_stack.callback(client.close)
         if args.when:
             report_release(client, payload)
         elif args.check:

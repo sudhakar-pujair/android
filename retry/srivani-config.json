@@ -7,6 +7,9 @@
   "terms_accepted": true,
   "continue_race_count": 5,
   "continue_timeout_seconds": 20,
+  "clock_probe_enabled": true,
+  "clock_probe_samples": 30,
+  "clock_probe_seconds": 3,
   "payment_remote_debugging_port": 9333,
   "booking_parameters": {
     "slot_id": 31,

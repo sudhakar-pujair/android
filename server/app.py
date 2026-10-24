@@ -229,7 +229,7 @@ DEFAULT_INJECT_POSITION = 2
 
 # Default continue_lead_ms (fire /dms/continue this many ms before release to
 # pre-mint the nonce) used when the queue branch config omits it.
-DEFAULT_CONTINUE_LEAD_MS = 50
+DEFAULT_CONTINUE_LEAD_MS = 1000
 
 # Default continue_race_count ("retry times") used when the retry branch
 # config omits it. Matches the retry branch's current srivani-config.json.

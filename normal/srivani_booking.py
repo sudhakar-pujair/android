@@ -1714,7 +1714,10 @@ def prep_before_release(client: Client, config: dict, payload: dict,
 def wait_for_release(client: Client, original_day: date,
                      release: str | None = None, offset: float | None = None,
                      fire_after_ms: float = 0.0, payload: dict | None = None,
-                     warm_lead_ms: float = 0.0, warm_count: int = 0) -> None:
+                     warm_lead_ms: float = 0.0, warm_count: int = 0,
+                     resync_lead_ms: float = 0.0,
+                     resync_samples: int = DEFAULT_CLOCK_PROBE_SAMPLES,
+                     resync_seconds: float = DEFAULT_CLOCK_PROBE_SECONDS) -> None:
     """Count down to the server's quotaReleaseTime; return at releaseTime + fire_after_ms.
 
     If `release` (HH:MM:SS) and `offset` (server-local clock delta, seconds) are
@@ -1769,12 +1772,19 @@ def wait_for_release(client: Client, original_day: date,
     def server_now() -> datetime:
         return now_ist() + timedelta(seconds=offset)
 
-    release_dt = server_now().replace(
-        hour=release_time.hour, minute=release_time.minute,
-        second=release_time.second, microsecond=0,
-    )
-    # Absolute deadline: releaseTime + fire_after_ms on the server clock.
-    fire_at: float = release_dt.timestamp() + fire_after_ms / 1000.0
+    def compute_fire_at() -> float:
+        """Absolute deadline: releaseTime + fire_after_ms on the server clock.
+
+        Recomputed whenever `offset` changes, because the deadline is derived
+        from the server-side wall clock and a corrected offset moves it.
+        """
+        release_dt = server_now().replace(
+            hour=release_time.hour, minute=release_time.minute,
+            second=release_time.second, microsecond=0,
+        )
+        return release_dt.timestamp() + fire_after_ms / 1000.0
+
+    fire_at: float = compute_fire_at()
     ok(f"Release time {release} IST (server clock). "
        f"/dms/continue target: release {fire_after_ms:+.0f} ms.")
 
@@ -1786,6 +1796,7 @@ def wait_for_release(client: Client, original_day: date,
     last_shown = None  # last whole-second value we printed, to avoid flooding
     slot_fetched = False  # fetch slottime once at 30 s remaining
     pool_warmed = False  # pre-establish connections once at warm_lead_ms
+    clock_resynced = False  # re-measure TTD's clock once at resync_lead_ms
     while True:
         ts = server_time()
         if now_ist().date() != original_day:
@@ -1795,6 +1806,35 @@ def wait_for_release(client: Client, original_day: date,
         if rem_s <= 0:
             break
         total = int(rem_s)
+
+        # Re-measure TTD's clock close to the target. The prep-time offset can
+        # be many minutes old by now, and over that gap it degrades two ways:
+        # the local crystal drifts (10-50 ppm, so tens of ms over ~12 min), and
+        # the host's own time daemon may step time.time() mid-wait, which
+        # silently shifts the deadline. Re-probing here re-anchors both, and
+        # fire_at is recomputed from the corrected offset.
+        if (not clock_resynced and resync_lead_ms > 0
+                and rem_s <= resync_lead_ms / 1000.0
+                # Leave room for the probe window plus a safety margin so the
+                # measurement can never run into the deadline itself.
+                and rem_s > (resync_seconds + 1.0)):
+            clock_resynced = True
+            try:
+                new_offset, uncertainty, used = measure_server_clock_offset(
+                    samples=resync_samples, max_seconds=resync_seconds,
+                    token=client.token)
+            except (BookingError, OSError) as exc:
+                ok(f"Clock re-sync failed ({exc}); keeping the prep-time offset.")
+            else:
+                correction = (new_offset - offset) * 1000.0
+                offset = new_offset
+                previous_fire_at = fire_at
+                fire_at = compute_fire_at()
+                ok(f"Clock re-synced {rem_s:.0f}s out: TTD offset "
+                   f"{new_offset*1000:+.0f} ms +/-{uncertainty*1000:.0f} ms from "
+                   f"{used} probe(s); correction {correction:+.0f} ms, target moved "
+                   f"{(fire_at - previous_fire_at)*1000:+.0f} ms.")
+                continue  # re-evaluate the remaining time against the new target
 
         # At 30 seconds remaining, fetch a fresh summary to get the live
         # Reporting Time (slottime), print the snapshot, and populate slotName.
@@ -2276,10 +2316,31 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     warm_lead_ms = float(config.get("warm_lead_ms", 3000) or 0)
     warm_count = integer(config.get("warm_count", continue_burst_count + 1),
                          "warm_count", 0)
+    # clock_resync_lead_ms: re-measure TTD's clock this many ms before the
+    # countdown target, so a prep-time offset that is minutes old is corrected
+    # before it matters. 0 disables. Only meaningful when the probe is enabled.
+    #
+    # Default 60 s (00:01:00 remaining). Residual drift over the final minute
+    # is negligible -- a 50 ppm crystal moves ~3 ms in 60 s -- and measuring
+    # here keeps the probe's 3 s of requests well away from the release, where
+    # TTD's backend is already saturated.
+    resync_lead_ms = float(config.get("clock_resync_lead_ms", 60000) or 0)
+    if config.get("clock_probe_enabled", False) is not True:
+        resync_lead_ms = 0.0
+    resync_samples = integer(config.get("clock_probe_samples",
+                                        DEFAULT_CLOCK_PROBE_SAMPLES),
+                             "clock_probe_samples", 1)
+    resync_seconds = float(config.get("clock_probe_seconds",
+                                      DEFAULT_CLOCK_PROBE_SECONDS) or
+                           DEFAULT_CLOCK_PROBE_SECONDS)
     wait_for_release(client, original_day, release=release, offset=offset,
                      fire_after_ms=(-continue_lead_ms if early_continue else 0.0),
                      payload=payload,
-                     warm_lead_ms=warm_lead_ms, warm_count=warm_count)
+                     warm_lead_ms=warm_lead_ms, warm_count=warm_count,
+                     resync_lead_ms=resync_lead_ms,
+                     resync_samples=resync_samples,
+                     resync_seconds=resync_seconds,
+                     )
 
     # PHASE 3 — timer reached the continue target.
     #

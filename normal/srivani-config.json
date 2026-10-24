@@ -11,6 +11,7 @@
   "clock_probe_enabled": true,
   "clock_probe_samples": 30,
   "clock_probe_seconds": 3,
+  "clock_resync_lead_ms": 60000,
   "payment_remote_debugging_port": 9333,
   "booking_parameters": {
     "slot_id": 31,

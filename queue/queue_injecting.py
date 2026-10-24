@@ -345,6 +345,13 @@ class HttpQueue:
         Bypass normal flow: POST directly to /dms/continue with an explicit position.
         Position 1 = front of the queue (processed next).
         Skips deduplication and capacity checks on the server side.
+
+        Process note: this method is used by this module's own CLI (--inject).
+        The booking flow in srivani_booking.py does NOT come through here -- it
+        calls `_request("POST", "/dms/continue", ...)` directly with the booking
+        payload plus a "position" field, so none of the validation or Request
+        bookkeeping below (status, observed_position, original_position) runs on
+        that path. Keep both in step when changing the inject contract.
         """
         if req.enqueued_at is None:
             req.enqueued_at = time.time()

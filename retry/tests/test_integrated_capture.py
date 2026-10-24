@@ -44,7 +44,10 @@ class IntegratedCaptureTests(unittest.TestCase):
         with capture.capture_run(self.path), patch.object(urllib.request, "build_opener", return_value=transport):
             token, user = booking.login("SECRET_EMAIL", "SECRET_PASSWORD")
             self.assertEqual((token, user), ("SECRET_AUTH", "42"))
-            client = booking.Client(token)
+            # reuse_connections=False keeps this test on the urllib transport
+            # that `build_opener` is patched to inject; the pooled transport
+            # bypasses build_opener and would attempt a real request.
+            client = booking.Client(token, reuse_connections=False)
             self.assertEqual(client.call("POST", "/dms/srivaniCurrentDayDarshanBooking", {"pilgrim": "SECRET_NAME"}),
                              {"orderId": "SECRET_ORDER"})
             self.assertEqual(payment.initiate(client.opener, token, "SECRET_NONCE", {"orderId": "SECRET_ORDER"}), redirect)

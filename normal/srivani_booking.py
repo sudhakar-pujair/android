@@ -41,6 +41,13 @@ AUTH_PATH = "/v1/authenticate"
 IST = timezone(timedelta(hours=5, minutes=30))
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 BOOKING_PATH = "/dms/srivaniCurrentDayDarshanBooking"
+# Upper bound on concurrent /dms/continue attempts in one burst. Each attempt
+# is a thread and a live request, so this caps what a misconfigured lead or a
+# bad clock offset can fire at TTD.
+MAX_CONTINUE_BURST_ATTEMPTS = 20
+# Attempts used for a simultaneous burst (continue_burst_interval_ms == 0),
+# where the count cannot be derived by dividing the lead window by an interval.
+DEFAULT_SIMULTANEOUS_BURST = 5
 DEFAULT_ATTEMPT_FILE = Path("srivani-attempt.json")
 LEGACY_ATTEMPT_FILE = Path("log/srivani-attempt.json")
 # Payment-initiation endpoint that fires right after booking (from the
@@ -1565,58 +1572,123 @@ def release_timestamp(release: str | None, offset: float) -> float | None:
 
 def continue_burst(client: Client, payload: dict, deadline: float,
                    interval_ms: float, offset: float,
-                   original_day: date) -> dict:
-    """Fire /dms/continue repeatedly, one request every `interval_ms`, until the
-    first one returns message == "SUCCESS" with a usable paymentNonce or the
-    `deadline` (server-clock unix timestamp, normally the release time) passes.
+                   original_day: date, count: int = 0,
+                   per_request_timeout: float = 10.0) -> dict:
+    """Launch `count` /dms/continue attempts and return the first that returns
+    message == "SUCCESS" with a usable nonce.
 
-    STOP-ON-FIRST-SUCCESS: as soon as a usable nonce is returned, the remaining
-    scheduled attempts are dropped and that nonce is returned. Each attempt is a
-    plain single POST (no "position"); /dms/continue books nothing, so this
-    carries no duplicate-order risk. Attempts are sequential (one at a time,
-    spaced by interval_ms), not concurrent.
+    `interval_ms` controls the spacing: 0 fires all of them simultaneously,
+    a positive value staggers them that many ms apart.
+
+    Attempts are CONCURRENT: each is launched in its own thread and the next
+    launch does NOT wait for the previous response. This is what makes "N
+    attempts inside a short window" possible. A sequential burst cannot: a
+    single /dms/continue against TTD takes 145-427 ms (median ~228 ms measured
+    from this project's own capture logs), so a window shorter than one round
+    trip fits exactly one sequential attempt no matter how small the interval.
+
+    `deadline` (server-clock unix timestamp, normally the release time) bounds
+    only the LAUNCH window. Replies are still collected after it: with a lead
+    shorter than one round trip every reply necessarily lands after release,
+    and the nonce is just as usable then. The booking POST is gated separately
+    on release+0 by the caller, so collecting late never books early.
+
+    STOP-ON-FIRST-SUCCESS: once a usable nonce arrives, attempts not yet
+    launched are skipped and in-flight ones are abandoned (their nonces are
+    never used). /dms/continue only mints a nonce and books nothing, so firing
+    several carries no duplicate-order risk; the booking POST still fires once.
 
     Returns the winning /dms/continue JSON object (dict with paymentNonce).
-    Raises BookingError if no attempt produced a usable nonce before the
-    deadline.
+    Raises BookingError if no attempt produced a usable nonce.
     """
     interval = max(0.0, interval_ms / 1000.0)
-    attempt_no = 0
-    last_error = "no attempts made"
-    while True:
+    if count <= 0:
+        # Derive from the remaining launch window when the caller didn't say.
+        remaining = deadline - (time.time() + offset)
+        count = max(1, int(round(remaining / interval))) if interval > 0 else 1
+    # Hard cap. Each attempt is a thread, so an over-large lead, a wrong clock
+    # offset or a far-future deadline must not be able to spawn an unbounded
+    # number of requests at TTD (or threads here).
+    count = max(1, min(int(count), MAX_CONTINUE_BURST_ATTEMPTS))
+
+    results: "queue.Queue[tuple[bool, Any]]" = queue.Queue()
+    # Set as soon as one attempt wins, so attempts not yet launched are skipped.
+    won_event = Event()
+
+    def attempt(idx: int) -> None:
+        # A fresh opener per thread avoids sharing one connection object across
+        # threads; the capture layer stays thread-safe per request. Mirrors
+        # Client.continue_nonce_race.
+        if won_event.is_set():
+            results.put((False, "skipped: winner already found"))
+            return
+        opener = capture_opener(urllib.request.build_opener(NoRedirect()))
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "Content-Type": "application/json", "Origin": BASE, "Referer": BASE + "/",
+            "ttd-auth-token": client.token,
+            "Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache",
+        }
+        request = urllib.request.Request(BASE + "/dms/continue", data=None,
+                                         headers=headers, method="POST")
+        if won_event.is_set():
+            results.put((False, "skipped: winner already found"))
+            return
+        started = time.monotonic()
+        try:
+            with opener.open(request, timeout=per_request_timeout) as response:
+                raw = response.read(2_000_001)
+                elapsed = (time.monotonic() - started) * 1000
+                data = json.loads(raw) if raw.strip() else None
+                nonce = data.get("paymentNonce") if isinstance(data, dict) else None
+                if isinstance(data, dict) and data.get("message") == "SUCCESS" \
+                        and isinstance(nonce, str) and nonce:
+                    if won_event.is_set():
+                        results.put((False, "late: winner already found"))
+                        return
+                    won_event.set()
+                    step(f"/dms/continue burst attempt {idx} WON in {elapsed:.0f} ms; "
+                         "dropping the rest.")
+                    results.put((True, data))
+                else:
+                    results.put((False, "no usable nonce"))
+        except Exception as exc:  # noqa: BLE001 - a losing attempt must not crash the run
+            results.put((False, f"{type(exc).__name__}"))
+
+    launched = 0
+    for i in range(count):
+        if won_event.is_set():
+            break
         if now_ist().date() != original_day:
             raise BookingError("Date changed during Continue burst; no booking submitted.")
-        now_server = time.time() + offset
-        if now_server >= deadline and attempt_no > 0:
-            # Lead window elapsed and nothing succeeded; stop bursting. The
-            # caller may still fall back to a final attempt at release.
+        # Stop launching once the lead window has elapsed, so a delayed launch
+        # cannot spill past the release. The first attempt always goes out.
+        if i > 0 and (time.time() + offset) >= deadline:
             break
-        attempt_no += 1
-        slot_started = time.time()
+        Thread(target=attempt, args=(i + 1,), daemon=True).start()
+        launched += 1
+        # Stagger the launches; do not wait for replies. Skip the trailing
+        # sleep after the last launch so the window is not overshot.
+        if i + 1 < count and interval > 0:
+            time.sleep(interval)
+
+    # Collect until the first success, or until every launched attempt reports.
+    failures = 0
+    wait_until = time.monotonic() + per_request_timeout + 1.0
+    while failures < launched:
+        remaining = wait_until - time.monotonic()
+        if remaining <= 0:
+            break
         try:
-            data = object_response(client.call("POST", "/dms/continue"), "continue")
-            nonce = data.get("paymentNonce") if isinstance(data, dict) else None
-            if isinstance(data, dict) and data.get("message") == "SUCCESS" \
-                    and isinstance(nonce, str) and nonce:
-                ok(f"/dms/continue burst attempt {attempt_no} succeeded; "
-                   "dropping remaining attempts.")
-                return data
-            last_error = "no usable nonce"
-        except (BookingError, UncertainResult) as exc:
-            last_error = f"{type(exc).__name__}"
-        # Sleep to the next 50 ms slot (minus the time this attempt already
-        # took), but never past the deadline.
-        now_server = time.time() + offset
-        if now_server >= deadline:
+            won, data = results.get(timeout=remaining)
+        except queue.Empty:
             break
-        spent = time.time() - slot_started
-        remaining_to_deadline = deadline - (time.time() + offset)
-        delay = min(max(0.0, interval - spent), max(0.0, remaining_to_deadline))
-        if delay > 0:
-            time.sleep(delay)
+        if won:
+            return data
+        failures += 1
     raise BookingError(
-        f"All /dms/continue burst attempts ({attempt_no}) failed to return a "
-        f"usable paymentNonce before release ({last_error}); no booking sent."
+        f"All {launched} /dms/continue burst attempts failed to return a "
+        f"usable paymentNonce; no booking sent."
     )
 
 
@@ -1658,8 +1730,28 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # POST still waits for release+0 regardless. Tune against TTD's nonce TTL:
     # too large a lead can let the nonce expire before the booking lands.
     continue_lead_ms = float(config.get("continue_lead_ms", 0) or 0)
-    # Spacing between the staggered /dms/continue attempts in the lead window.
-    continue_burst_interval_ms = float(config.get("continue_burst_interval_ms", 50) or 50)
+    # Spacing between the /dms/continue attempts in the lead window.
+    #   0  = fire them all simultaneously at release - continue_lead_ms
+    #   >0 = stagger them this many ms apart across the lead window
+    # Read without `or`, so an explicit 0 stays 0 instead of falling back to
+    # the 50 ms default that applies only when the key is absent.
+    _raw_interval = config.get("continue_burst_interval_ms", 50)
+    continue_burst_interval_ms = float(50 if _raw_interval is None else _raw_interval)
+    # How many attempts to launch, settable directly with continue_burst_count.
+    # When unset it is derived: staggered bursts fill the lead window
+    # (lead / interval), and a simultaneous burst (interval 0) cannot be
+    # divided that way so it defaults to DEFAULT_SIMULTANEOUS_BURST.
+    # The attempts are launched concurrently either way, so this is a real
+    # request count, not a best-effort rate: a sequential burst could only fit
+    # one request into a 50 ms window, because one /dms/continue takes
+    # 145-427 ms.
+    continue_burst_count = integer(config.get("continue_burst_count", 0),
+                                   "continue_burst_count", 0)
+    if continue_burst_count <= 0:
+        continue_burst_count = (
+            max(1, int(round(continue_lead_ms / continue_burst_interval_ms)))
+            if continue_burst_interval_ms > 0 else DEFAULT_SIMULTANEOUS_BURST
+        )
     early_continue = continue_lead_ms > 0
     # Resolve the offset the burst/countdown will use (same rule wait_for_release
     # applies) so the burst deadline lines up with the release instant.
@@ -1696,9 +1788,14 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     else:
         if now_ist().date() != original_day:
             raise BookingError("Date changed before Continue; no booking submitted.")
-        ok(f"Bursting /dms/continue every {continue_burst_interval_ms:.0f} ms during the "
-           f"last ~{continue_lead_ms:.0f} ms before release (stop on first nonce); "
-           "booking POST still waits for release+0.")
+        if continue_burst_interval_ms > 0:
+            ok(f"Launching {continue_burst_count} concurrent /dms/continue attempts, one every "
+               f"{continue_burst_interval_ms:.0f} ms across the last {continue_lead_ms:.0f} ms "
+               "before release (stop on first nonce); booking POST still waits for release+0.")
+        else:
+            ok(f"Launching {continue_burst_count} simultaneous /dms/continue attempts at "
+               f"release -{continue_lead_ms:.0f} ms (stop on first nonce); "
+               "booking POST still waits for release+0.")
 
     # Step A: mint a fresh /dms/continue nonce.
     #  - Early path: burst one request every continue_burst_interval_ms during
@@ -1710,7 +1807,9 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         cont_result = continue_burst(
             client, payload, deadline=release_ts,
             interval_ms=continue_burst_interval_ms,
-            offset=burst_offset, original_day=original_day)
+            offset=burst_offset, original_day=original_day,
+            count=continue_burst_count,
+            per_request_timeout=float(config.get("continue_timeout_seconds", 10.0) or 10.0))
     else:
         race_count = integer(config.get("continue_race_count", 3), "continue_race_count", 1)
         race_timeout = float(config.get("continue_timeout_seconds", 4.0) or 4.0)

@@ -229,7 +229,7 @@ DEFAULT_INJECT_POSITION = 2
 
 # Default continue_lead_ms (fire /dms/continue this many ms before release to
 # pre-mint the nonce) used when the queue branch config omits it.
-DEFAULT_CONTINUE_LEAD_MS = 1000
+DEFAULT_CONTINUE_LEAD_MS = 50
 
 # Default continue_race_count ("retry times") used when the retry branch
 # config omits it. Matches the retry branch's current srivani-config.json.
@@ -340,8 +340,6 @@ def load_branch_config(branch):
     return {
         "tabs": sorted(tabs.keys()),
         "default_tab": sheet.get("default_tab"),
-        "inject_position": config.get("inject_position", DEFAULT_INJECT_POSITION),
-        "supports_inject": branch == "queue",
         "continue_lead_ms": config.get("continue_lead_ms", DEFAULT_CONTINUE_LEAD_MS),
         # Continue lead (pre-mint the nonce before release) applies to the
         # normal branch only.
@@ -351,7 +349,7 @@ def load_branch_config(branch):
         ),
         # Retry times (concurrent /dms/continue attempts) applies to the retry
         # branch only. The normal branch uses the burst (continue_lead_ms +
-        # continue_burst_interval_ms); queue uses inject.
+        # continue_burst_interval_ms).
         "supports_retry_count": branch == "retry",
         "payment_gateway": payment_gateway,
         "gateways": list(ALLOWED_GATEWAYS),
@@ -497,7 +495,7 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     """Validate inputs and build the argv list for the branch's book script.
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
-    branch's sheet.tabs allowlist), inject requested for the retry branch, or
+    branch's sheet.tabs allowlist), or
     an out-of-range retry count on the retry branch. A continue_race_count
     passed for a non-retry branch is ignored (not an error). When a gateway
     (bank) is given it is validated against ALLOWED_GATEWAYS and appended as
@@ -513,17 +511,15 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     if tab not in config["tabs"]:
         raise BranchError(f"invalid tab: {tab!r}")
 
-    if inject and branch != "queue":
-        raise BranchError("inject is not supported for the retry branch")
-
     argv = [os.path.join(BRANCHES[branch], "book"), "--tab", tab]
     if no_ntp:
         argv.append("--no-ntp")
     if show_aadhaar:
         argv.append("--show-aadhaar")
-    if inject and branch == "queue":
-        argv.append("--inject")
-        argv.extend(["--inject-position", str(int(inject_position))])
+    # Queue injection has been removed. The `inject` and `inject_position`
+    # parameters are still accepted so older callers (and a stale cached page,
+    # or settings saved in localStorage before the control was removed) do not
+    # break, but they are ignored: --inject is never passed to the book script.
     if branch == "normal" and continue_lead_ms is not None:
         try:
             lead = int(continue_lead_ms)

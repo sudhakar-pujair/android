@@ -273,7 +273,7 @@ code {
 }
 .inline input[type="number"] { width: 90px; }
 
-/* Center the value inside number boxes (Inject position, Retry times). */
+/* Center the value inside number boxes (Retry times). */
 input[type="number"] { text-align: center; }
 
 /* Hide the up/down spinner arrows on number inputs (type the value instead). */
@@ -283,13 +283,6 @@ input[type="number"]::-webkit-inner-spin-button {
   margin: 0;
 }
 input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
-
-.inject-group {
-  border: 1px dashed color-mix(in srgb, var(--accent-2) 45%, var(--border));
-  border-radius: 12px;
-  padding: 0.8rem 0.9rem;
-  background: rgba(106, 92, 255, 0.06);
-}
 
 /* ---------- Buttons ---------- */
 .actions { display: flex; gap: 0.7rem; margin-top: 0.4rem; }
@@ -687,31 +680,6 @@ body.theme-dark:not(.login-body) .check code,
 body.theme-light:not(.login-body) .check code,
 body.theme-dark:not(.login-body) code,
 body.theme-light:not(.login-body) code { color: var(--neu-muted); }
-
-/* Grouped controls: soft inset grouping (no dashed border). */
-body.theme-dark:not(.login-body) .inject-group,
-body.theme-light:not(.login-body) .inject-group {
-  background: var(--neu-surface);
-  border: none;
-  border-radius: 16px;
-  box-shadow:
-    inset -4px -4px 8px var(--neu-shadow-light),
-    inset  4px  4px 8px var(--neu-shadow-dark);
-}
-/* Inside an inset group, nested fields read better flat/raised than inset. */
-body.theme-dark:not(.login-body) .inject-group input[type="number"],
-body.theme-light:not(.login-body) .inject-group input[type="number"] {
-  box-shadow:
-    -3px -3px 6px var(--neu-shadow-light),
-     3px  3px 6px var(--neu-shadow-dark);
-}
-body.theme-dark:not(.login-body) .inject-group input[type="number"]:focus,
-body.theme-light:not(.login-body) .inject-group input[type="number"]:focus {
-  box-shadow:
-    -3px -3px 6px var(--neu-shadow-light),
-     3px  3px 6px var(--neu-shadow-dark),
-    0 0 0 2px color-mix(in srgb, var(--neu-accent) 55%, transparent);
-}
 
 /* Raised neumorphic buttons that depress on :active. */
 body.theme-dark:not(.login-body) .btn,

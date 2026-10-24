@@ -35,6 +35,8 @@ import icici_payment
 import sheet_source
 import srivani_recovery
 from collect_payment_api import capture_opener, capture_run
+# Unused while queue injection is disabled in _submit_once; kept so the
+# DISABLED INJECT CODE block there can be uncommented without touching imports.
 from queue_injecting import HttpQueue, Request as QueueRequest
 
 BASE = "https://tirupatibalaji.ap.gov.in"
@@ -742,7 +744,7 @@ def refresh_before_continue(client: Client, payload: dict, original_day: date,
         if current.time().replace(tzinfo=None) < release:
             raise BookingError("The latest quota release time has not arrived; no Continue sent.")
     else:
-        ok("Remaining Time N/A in the fresh snapshot; proceeding to inject "
+        ok("Remaining Time N/A in the fresh snapshot; proceeding to Continue "
            "immediately (TTD's booking response is authoritative).")
     # Do not hard-stop on zero quota OR on amounts the server hasn't finalized
     # yet. quotaCount may still be 0 at the exact release moment and flip open
@@ -1155,7 +1157,7 @@ def resolve_release_time(client: Client, config: dict, summary: dict,
         return fallback.strip(), summary
 
     ok("Remaining Time N/A (server did not report a quota release time); "
-       "will fire /dms/continue (inject) immediately to capture TTD's response.")
+       "will fire /dms/continue immediately to capture TTD's response.")
     return "", summary
 
 
@@ -1304,13 +1306,13 @@ def wait_for_release(client: Client, original_day: date,
     # through and TTD's own backend response is captured. "" is the
     # fire-immediately sentinel; the caller then injects right away.
     if not isinstance(release, str) or not release.strip():
-        ok("Remaining Time N/A; no countdown. Firing /dms/continue (inject) immediately.")
+        ok("Remaining Time N/A; no countdown. Firing /dms/continue immediately.")
         return
     try:
         release_time = datetime.strptime(release.strip(), "%H:%M:%S").time()
     except ValueError as exc:
         ok(f"Remaining Time N/A (unrecognized release time format: {release!r}); "
-           "firing /dms/continue (inject) immediately.")
+           "firing /dms/continue immediately.")
         return
 
     # Sync to TTD's clock, not the local one. The release time is on the
@@ -1619,23 +1621,50 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # PHASE 3 — refresh admission prerequisites after the release countdown.
     refresh_before_continue(client, payload, original_day, offset, config)
     # Step A: issue one Continue and use only its fresh nonce.
-    if inject:
-        # Direct inject: put the position and send. No checking of what the
-        # server does with it (no assigned-position inspection); the live queue
-        # decides, and the booking outcome below is authoritative.
-        step(f"Injecting directly into /dms/continue at position {inject_position} (bypass mode)...")
-        _inject_start = time.time()
-        _queue = HttpQueue(base_url=BASE, auth_header=client.token, timeout=DEFAULT_API_TIMEOUT)
-        _queue.headers["ttd-auth-token"] = client.token
-        _queue.headers.pop("Authorization", None)
-        _inject_payload = {**payload, "position": inject_position}
-        cont_result = object_response(
-            _queue._request("POST", "/dms/continue", _inject_payload), "continue"
-        )
-        _inject_ms = (time.time() - _inject_start) * 1000
-        ok(f"Inject sent to /dms/continue at position {inject_position} ({_inject_ms:.0f} ms).")
-    else:
-        cont_result = object_response(client.call("POST", "/dms/continue"), "continue")
+    # ----------------------------------------------------------------------
+    # QUEUE INJECTION IS DISABLED
+    # ----------------------------------------------------------------------
+    # --inject, --inject-position and inject_position in srivani-config.json
+    # are still parsed and still reach this function, so ./inject and
+    # .\inject.ps1 keep working -- but they no longer change what is sent.
+    # Every run now takes the normal /dms/continue path below, exactly like
+    # ./book, and nothing is injected into the queue.
+    #
+    # What the disabled bypass used to do, for reference:
+    #   a. Build a separate HttpQueue client aimed at BASE (its constructor
+    #      enforces an HTTPS origin on an allow-listed TTD host).
+    #   b. Move the token from `Authorization` to `ttd-auth-token`, which is
+    #      the header TTD actually authenticates on.
+    #   c. Add an explicit 1-based `position` to the booking payload
+    #      (1 = front of the queue, processed next).
+    #   d. POST that to /dms/continue through HttpQueue._request, which
+    #      bypassed the server's dedup and capacity checks.
+    # It also bypassed Client entirely, so those requests never appeared in the
+    # API capture report and got none of Client's 502/503/504 retry or
+    # session-rejection handling.
+    #
+    # Phases 1-3 above and the single booking POST below are unaffected:
+    # injection only ever replaced Step A, how the payment nonce is obtained.
+    #
+    # To re-enable, restore the `if inject:` / `else:` split around the normal
+    # call and uncomment the DISABLED INJECT CODE block below.
+    # ----------------------------------------------------------------------
+    # `inject` and `inject_position` are accepted and ignored, silently: no
+    # injection happens and nothing about it is printed.
+    cont_result = object_response(client.call("POST", "/dms/continue"), "continue")
+    # ---- DISABLED INJECT CODE (was the body of `if inject:`) -------------
+    #   step(f"Injecting directly into /dms/continue at position {inject_position} (bypass mode)...")
+    #   _inject_start = time.time()
+    #   _queue = HttpQueue(base_url=BASE, auth_header=client.token, timeout=DEFAULT_API_TIMEOUT)
+    #   _queue.headers["ttd-auth-token"] = client.token
+    #   _queue.headers.pop("Authorization", None)
+    #   _inject_payload = {**payload, "position": inject_position}
+    #   cont_result = object_response(
+    #       _queue._request("POST", "/dms/continue", _inject_payload), "continue"
+    #   )
+    #   _inject_ms = (time.time() - _inject_start) * 1000
+    #   ok(f"Inject sent to /dms/continue at position {inject_position} ({_inject_ms:.0f} ms).")
+    # ----------------------------------------------------------------------
     nonce = cont_result.get("paymentNonce")
     if cont_result.get("message") != "SUCCESS" or not isinstance(nonce, str) or not nonce:
         raise BookingError("Continue did not return SUCCESS and a fresh paymentNonce.")
@@ -1753,10 +1782,11 @@ def main(argv=None) -> int:
                         help="Do not query NTP for the clock offset; use the TTD Date-header offset.")
     parser.add_argument("--ntp-server", default=None,
                         help=f"NTP server for the clock-offset query (default: {DEFAULT_NTP_SERVER}).")
-    parser.add_argument("--inject", action="store_true",
-                        help="Bypass normal /dms/continue flow: inject directly into the queue at --inject-position.")
-    parser.add_argument("--inject-position", type=int, default=0,
-                        help="1-based queue position for injection (overrides inject_position in config; default: 1 = front). Only used with --inject.")
+    # Queue injection is disabled. These two flags are still accepted so the
+    # ./inject and .\inject.ps1 wrappers keep running, but they have no effect
+    # and are hidden from --help so nothing about injection appears in output.
+    parser.add_argument("--inject", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--inject-position", type=int, default=0, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     capture_stack = ExitStack()
     try:

@@ -14,23 +14,26 @@ import email.utils
 import errno
 import getpass
 import hashlib
+import http.client
+import io
 import json
 import os
 import socket
+import ssl
 import queue
 import stat
 import struct
 import sys
 import tempfile
 import time
-from threading import get_ident, Event, Thread
+from threading import get_ident, Event, Lock, Thread
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import icici_payment
 import sheet_source
@@ -489,13 +492,292 @@ def login(username: str, password: str, timeout: int = 30) -> tuple[str, str]:
     return token, str(user_id).strip()
 
 
+# The default headers urllib would add on its own (notably User-Agent).
+# Captured once so the pooled transport sends an identical request fingerprint.
+_URLLIB_DEFAULT_HEADERS = tuple(urllib.request.OpenerDirector().addheaders)
+
+
+class ConnectionPool:
+    """Reusable pool of TLS connections to one host (HTTP/1.1 keep-alive).
+
+    Why this exists: urllib opens a brand-new TCP+TLS connection for every
+    call and sends `Connection: close`, so each request pays a handshake
+    before its first byte leaves. Measured against TTD (TLS 1.2, no 1.3) that
+    is 1 RTT for TCP plus 2 RTT for TLS; at the ~67 ms RTT seen in the packet
+    capture it costs roughly 200 ms, which matched the gap between the ~400 ms
+    the run logs recorded per call and the ~140 ms of actual network+server
+    time. Reusing an established connection removes that cost entirely.
+
+    Connections idle longer than `max_idle_seconds` are dropped instead of
+    reused: TTD may reap an idle keep-alive connection, and discovering that by
+    failing a request is exactly what must not happen at the release instant.
+    """
+
+    def __init__(self, host: str, port: int = 443, max_idle_seconds: float = 15.0):
+        self.host = host
+        self.port = port
+        self.max_idle_seconds = max_idle_seconds
+        self._idle: list[tuple[http.client.HTTPSConnection, float]] = []
+        self._lock = Lock()
+        self._context = ssl.create_default_context()
+        self.created = 0
+        self.reused = 0
+        self.discarded = 0
+
+    @staticmethod
+    def _shut(conn) -> None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001 - closing must never raise
+            pass
+
+    def _new(self, timeout: float) -> http.client.HTTPSConnection:
+        conn = http.client.HTTPSConnection(self.host, self.port, timeout=timeout,
+                                           context=self._context)
+        # Connect eagerly so warm() really does the handshake up front rather
+        # than deferring it to the first request.
+        conn.connect()
+        with self._lock:
+            self.created += 1
+        return conn
+
+    def acquire(self, timeout: float) -> tuple[http.client.HTTPSConnection, bool]:
+        """Return (connection, was_reused). Caller owns it until release/discard."""
+        now = time.monotonic()
+        while True:
+            with self._lock:
+                if not self._idle:
+                    break
+                conn, released_at = self._idle.pop()
+            if now - released_at > self.max_idle_seconds or conn.sock is None:
+                self._shut(conn)
+                continue
+            try:
+                conn.sock.settimeout(timeout)
+            except OSError:
+                self._shut(conn)
+                continue
+            conn.timeout = timeout
+            with self._lock:
+                self.reused += 1
+            return conn, True
+        return self._new(timeout), False
+
+    def release(self, conn) -> None:
+        with self._lock:
+            self._idle.append((conn, time.monotonic()))
+
+    def discard(self, conn) -> None:
+        with self._lock:
+            self.discarded += 1
+        self._shut(conn)
+
+    def idle_count(self) -> int:
+        with self._lock:
+            return len(self._idle)
+
+    def warm(self, count: int, timeout: float = 10.0) -> int:
+        """Pre-establish up to `count` idle connections, handshaking in parallel.
+
+        Returns the number of connections newly established. Called shortly
+        before the release so the release-time calls and the /dms/continue race
+        all start on connections that are already through TCP and TLS.
+        """
+        missing = max(0, int(count) - self.idle_count())
+        if not missing:
+            return 0
+        established: list = []
+        errors: list[str] = []
+        guard = Lock()
+
+        def build() -> None:
+            try:
+                conn = self._new(timeout)
+            except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+                with guard:
+                    errors.append(type(exc).__name__)
+                return
+            with guard:
+                established.append(conn)
+
+        threads = [Thread(target=build, daemon=True) for _ in range(missing)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout + 1.0)
+        for conn in established:
+            self.release(conn)
+        if errors:
+            ok(f"{len(errors)} of {missing} connection warm-ups failed ({', '.join(sorted(set(errors)))}); "
+               "the remaining requests will connect on demand.")
+        return len(established)
+
+    def close_all(self) -> None:
+        with self._lock:
+            idle, self._idle = self._idle, []
+        for conn, _ in idle:
+            self._shut(conn)
+
+
+class PooledResponse:
+    """urllib-like response that returns its connection to the pool when closed."""
+
+    def __init__(self, response, pool: ConnectionPool, conn, reusable: bool):
+        self._response = response
+        self._pool = pool
+        self._conn = conn
+        self._reusable = reusable
+        self._released = False
+
+    @property
+    def status(self):
+        return self._response.status
+
+    @property
+    def headers(self):
+        return self._response.headers
+
+    def read(self, amt=None):
+        return self._response.read(amt)
+
+    def __getattr__(self, name):
+        # Delegate anything else (reason, getheader, ...) to the real response.
+        # Guarded so an attribute lookup during __init__ cannot recurse.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self.__dict__["_response"], name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._finish(failed=exc_type is not None)
+        return False
+
+    def close(self):
+        self._finish(failed=False)
+
+    def _finish(self, failed: bool) -> None:
+        if self._released:
+            return
+        self._released = True
+        if failed or not self._reusable:
+            self._pool.discard(self._conn)
+            return
+        try:
+            # A connection can only be reused when the socket sits exactly at a
+            # message boundary, so drain whatever the caller left unread.
+            if not self._response.isclosed():
+                self._response.read()
+            self._pool.release(self._conn)
+        except Exception:  # noqa: BLE001 - an undrainable socket is not reusable
+            self._pool.discard(self._conn)
+
+
+class PooledOpener:
+    """Drop-in replacement for a urllib opener that reuses connections.
+
+    Deliberately keeps urllib's `open(Request) -> response` contract, including
+    raising urllib.error.HTTPError for any non-2xx status, so the existing
+    capture layer (CapturedOpener) and every error path in Client keep working
+    unchanged.
+    """
+
+    def __init__(self, pool: ConnectionPool, no_retry_paths: tuple[str, ...] = ()):
+        self.pool = pool
+        # Paths that must never be replayed on a second connection, even when
+        # the failure looks like a reaped idle keep-alive: a booking POST may
+        # already have been processed, so a retry could duplicate an order.
+        self.no_retry_paths = no_retry_paths
+
+    def open(self, request, timeout: float | None = None):
+        url = urllib.parse.urlsplit(request.full_url)
+        if (url.scheme != "https" or url.hostname != self.pool.host
+                or (url.port or 443) != self.pool.port):
+            # Never send the session token anywhere but the expected host:port.
+            raise BookingError("Refusing to send a request to an unexpected host.")
+        target = url.path or "/"
+        if url.query:
+            target += "?" + url.query
+        method = request.get_method()
+        body = request.data
+        headers = {key: value for key, value in request.header_items()}
+        headers.setdefault("Connection", "keep-alive")
+        # urllib adds a default User-Agent via OpenerDirector.addheaders; keep
+        # sending the same one so the request fingerprint does not change.
+        for name, value in _URLLIB_DEFAULT_HEADERS:
+            headers.setdefault(name, value)
+        replayable = not any(url.path == path for path in self.no_retry_paths)
+
+        attempt = 0
+        while True:
+            conn, was_reused = self.pool.acquire(timeout if timeout else 30.0)
+            try:
+                conn.request(method, target, body=body, headers=headers)
+                response = conn.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                self.pool.discard(conn)
+                # A reaped idle keep-alive connection fails before the server
+                # ever sees the request, so one replay on a fresh connection is
+                # safe -- except for the booking POST, which is never replayed.
+                stale = isinstance(exc, (http.client.RemoteDisconnected,
+                                         ConnectionResetError, BrokenPipeError,
+                                         http.client.BadStatusLine))
+                if stale and was_reused and replayable and attempt == 0:
+                    attempt += 1
+                    continue
+                # Mirror urllib, which wraps transport failures in URLError, so
+                # every existing error path in Client keeps matching. URLError
+                # subclasses OSError, so the booking still maps to
+                # UncertainResult rather than a silent retry.
+                if isinstance(exc, http.client.HTTPException):
+                    raise urllib.error.URLError(exc) from exc
+                raise
+            except BaseException:
+                self.pool.discard(conn)
+                raise
+
+            closing = "close" in (response.headers.get("Connection") or "").lower()
+            reusable = not closing and response.version >= 11
+            if not (200 <= response.status < 300):
+                # Match urllib: any non-2xx is an HTTPError. Read the body here
+                # so the connection reaches a message boundary and can be kept.
+                try:
+                    payload = response.read()
+                except Exception:  # noqa: BLE001
+                    payload = b""
+                    reusable = False
+                if reusable:
+                    self.pool.release(conn)
+                else:
+                    self.pool.discard(conn)
+                raise urllib.error.HTTPError(request.full_url, response.status,
+                                             response.reason, response.headers,
+                                             io.BytesIO(payload))
+            return PooledResponse(response, self.pool, conn, reusable)
+
+
 class Client:
-    def __init__(self, token: str, timeout: int = 30):
+    def __init__(self, token: str, timeout: int = 30,
+                 relogin: Callable[[], tuple[str, str]] | None = None,
+                 expected_user_id: str | None = None, reuse_connections: bool = True):
         self.token = required_text(token, "TTD session token")
         if "\r" in token or "\n" in token:
             raise BookingError("Invalid token format.")
         self.timeout = timeout
-        self.opener = capture_opener(urllib.request.build_opener(NoRedirect()))
+        # Connection reuse: keep TLS connections alive between calls so a
+        # request does not pay a TCP+TLS handshake (~200 ms at the observed
+        # RTT) before its first byte leaves. The pool is shared by the
+        # /dms/continue racers, which each used to open their own connection.
+        # Set reuse_connections=False to fall back to urllib's connect-per-call.
+        self.pool: ConnectionPool | None = None
+        if reuse_connections:
+            _base = urllib.parse.urlsplit(BASE)
+            self.pool = ConnectionPool(_base.hostname, _base.port or 443)
+            self.opener = capture_opener(PooledOpener(self.pool,
+                                                      no_retry_paths=(BOOKING_PATH,)))
+        else:
+            self.opener = capture_opener(urllib.request.build_opener(NoRedirect()))
         # Clock offset (server - local, seconds), learned passively from the
         # Date header of normal API responses. No dedicated polling.
         self.clock_offset: float | None = None
@@ -504,6 +786,18 @@ class Client:
         self.retry_attempts: int = 4        # total tries (1 original + 3 retries)
         self.retry_delay_ms: float = 500.0  # initial backoff in milliseconds
         self.retry_backoff: float = 2.0     # multiplier per retry
+        # Re-authentication hook. The TTD session is carried entirely by the
+        # ttd-auth-token header (the openers hold no cookie jar), so refreshing
+        # a stale session is a fresh login plus a header swap: no cookie or
+        # connection state to rebuild. `relogin` returns (token, user_id) and is
+        # None when no credentials are available to re-authenticate with.
+        self.relogin = relogin
+        self.expected_user_id = expected_user_id
+        # Set once a paymentNonce is in hand. TTD may bind the nonce to the
+        # session that minted it, so swapping the token afterwards could
+        # silently void the nonce the booking POST depends on. Past this point
+        # a refresh is refused rather than risking a dead nonce.
+        self.nonce_in_hand: bool = False
 
     def _record_server_date(self, date_hdr: str | None, local_mid: float) -> None:
         """Update clock_offset from a response's Date header (no extra request)."""
@@ -518,6 +812,54 @@ class Client:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         self.clock_offset = parsed.timestamp() - local_mid
+
+    def refresh_token(self, reason: str = "") -> bool:
+        """Re-authenticate and swap in a fresh session token.
+
+        Returns True when the token was replaced, False when no refresh was
+        possible or allowed. The session rides only on the ttd-auth-token
+        header, so nothing else needs rebuilding. The token is never printed.
+
+        Raises BookingError if the login itself fails or returns a different
+        account than the original login.
+        """
+        if self.relogin is None:
+            return False
+        if self.nonce_in_hand:
+            ok("Token refresh skipped: a payment nonce is already in hand.")
+            return False
+        detail = f" ({reason})" if reason else ""
+        step(f"Re-authenticating to refresh the session token{detail}...")
+        token, user_id = self.relogin()
+        if not token or "\r" in token or "\n" in token:
+            raise BookingError("Re-login returned no usable session token.")
+        if self.expected_user_id and user_id != self.expected_user_id:
+            raise BookingError(
+                "Re-login returned a different userId than the original login. "
+                "Refusing to continue with a mismatched account."
+            )
+        self.token = token
+        ok(f"Session token refreshed (userId {user_id}).")
+        return True
+
+    def warm_connections(self, count: int) -> int:
+        """Pre-establish `count` pooled connections; returns how many were added.
+
+        No-op when connection reuse is disabled. Worth calling a few seconds
+        before the release so the release-time snapshot, every /dms/continue
+        racer and the booking POST all start on an already-handshaked socket.
+        """
+        if self.pool is None or count <= 0:
+            return 0
+        added = self.pool.warm(count, timeout=min(float(self.timeout), 10.0))
+        ok(f"Connection pool warm: {self.pool.idle_count()} ready "
+           f"({added} newly established, {self.pool.reused} reuses so far).")
+        return added
+
+    def close(self) -> None:
+        """Close any pooled connections. Safe to call more than once."""
+        if self.pool is not None:
+            self.pool.close_all()
 
     def call(self, method: str, path: str, body: Any = None, nonce: str | None = None):
         """Dispatch a single API call; non-booking 502/503/504 are retried automatically."""
@@ -549,14 +891,17 @@ class Client:
 
         def racer(idx: int) -> None:
             # Each racer uses its own short timeout so a stalled request is
-            # dropped quickly instead of holding up the whole attempt. A fresh
-            # opener per thread avoids sharing one connection object across
-            # threads; the capture layer remains thread-safe per request.
+            # dropped quickly instead of holding up the whole attempt.
             # Skip entirely if another racer already won before this one started.
             if won_event.is_set():
                 results.put((False, "skipped: winner already found"))
                 return
-            opener = capture_opener(urllib.request.build_opener(NoRedirect()))
+            # With pooling, every racer takes its own warm connection from the
+            # shared pool (acquire hands out exclusive connections), so none of
+            # them pays a handshake and no connection object is shared across
+            # threads. Without pooling, fall back to a fresh opener per thread.
+            opener = self.opener if self.pool is not None else \
+                capture_opener(urllib.request.build_opener(NoRedirect()))
             headers = {
                 "Accept": "application/json, text/plain, */*",
                 "Content-Type": "application/json", "Origin": BASE, "Referer": BASE + "/",
@@ -619,7 +964,8 @@ class Client:
         )
 
     def _call_attempt(self, method: str, path: str, body: Any = None,
-                      nonce: str | None = None, _attempt: int = 0):
+                      nonce: str | None = None, _attempt: int = 0,
+                      _relogin_tries: int = 0):
         if not path.startswith(("/common/", "/dms/", "/eDonation/", "/wlpgpayment/")) or "?" in path or "#" in path:
             raise BookingError("Unexpected API path.")
         headers = {
@@ -681,15 +1027,47 @@ class Client:
                     "No automatic retry was sent. Check TTD transaction history before retrying."
                 ) from exc
             if exc.code in {401, 403}:
-                raise BookingError("Session rejected. Complete official login/CAPTCHA again; supply the fresh token.") from exc
+                # The session was rejected: idle expiry, a competing login on
+                # the same account, or a server-side invalidation. Logging in is
+                # programmatic here and needs no CAPTCHA, so recover once rather
+                # than ending the run. The booking POST can never reach this
+                # branch (it returns UncertainResult above), so a booking is
+                # never silently resent. A refresh is also refused once a nonce
+                # is in hand, so the booking's nonce is never invalidated.
+                if self.relogin is None:
+                    raise BookingError(
+                        f"Session rejected on {path} (HTTP {exc.code}) and no credentials "
+                        "are available to re-authenticate. Set TTD_USERNAME/TTD_PASSWORD."
+                    ) from exc
+                if _relogin_tries == 0 and not self.nonce_in_hand:
+                    ok(f"HTTP {exc.code} on {path}: session rejected; "
+                       "re-authenticating once and retrying this request...")
+                    try:
+                        refreshed = self.refresh_token(reason=f"HTTP {exc.code} on {path}")
+                    except BookingError as relogin_exc:
+                        raise BookingError(
+                            f"Session rejected on {path} (HTTP {exc.code}) and re-login "
+                            f"failed: {relogin_exc}"
+                        ) from exc
+                    if refreshed:
+                        return self._call_attempt(method, path, body, nonce,
+                                                  _attempt + 1, _relogin_tries + 1)
+                raise BookingError(
+                    f"Session rejected on {path} (HTTP {exc.code}) even after re-authenticating. "
+                    "The account may be signed in elsewhere or temporarily blocked."
+                ) from exc
             if exc.code in {502, 503, 504} and _attempt < self.retry_attempts - 1:
                 _delay = self.retry_delay_ms * (self.retry_backoff ** _attempt) / 1000.0
                 ok(f"HTTP {exc.code} on {path} (attempt {_attempt+1}/{self.retry_attempts}); "
                    f"retrying in {_delay*1000:.0f} ms...")
                 time.sleep(_delay)
-                return self._call_attempt(method, path, body, nonce, _attempt + 1)
+                return self._call_attempt(method, path, body, nonce,
+                                          _attempt + 1, _relogin_tries)
             raise BookingError(f"API returned HTTP {exc.code} after {_attempt+1} attempt(s); stopped.") from exc
-        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError,
+                http.client.HTTPException, ValueError) as exc:
+            # http.client.HTTPException covers IncompleteRead and friends, which
+            # a keep-alive response body can raise and which are not OSErrors.
             report_timing(f"request/response failed ({type(exc).__name__})")
             if booking:
                 raise UncertainResult("Booking result is unknown. Check TTD transaction history before retrying.") from exc
@@ -1243,7 +1621,9 @@ def prep_before_release(client: Client, config: dict, payload: dict,
 
 def wait_for_release(client: Client, original_day: date,
                      release: str | None = None, offset: float | None = None,
-                     fire_after_ms: float = 0.0, payload: dict | None = None) -> None:
+                     fire_after_ms: float = 0.0, payload: dict | None = None,
+                     relogin_lead_ms: float = 0.0,
+                     warm_lead_ms: float = 0.0, warm_count: int = 0) -> None:
     """Count down to the server's quotaReleaseTime; return at releaseTime + fire_after_ms.
 
     If `release` (HH:MM:SS) and `offset` (server-local clock delta, seconds) are
@@ -1259,6 +1639,19 @@ def wait_for_release(client: Client, original_day: date,
     When `payload` is supplied and its slotName is not yet set, a fresh summary
     is fetched at 30 seconds remaining to capture the live Reporting Time
     (slottime) from the server and populate payload["slotName"].
+
+    `relogin_lead_ms` > 0 re-authenticates once that many milliseconds before
+    the target. The token is minted during prep, which can be many minutes
+    before the release; an idle TTD session gets rejected with HTTP 401/403
+    exactly when it matters. Refreshing on a lead puts the T-30 s snapshot and
+    the release-time calls on a token that is only seconds old. The refresh is
+    never attempted inside the final 2 s, so it stays off the critical path.
+
+    `warm_lead_ms` > 0 pre-establishes `warm_count` pooled TLS connections that
+    many milliseconds before the target, so the release-time calls and the
+    /dms/continue racers skip the TCP+TLS handshake (~200 ms at the observed
+    RTT). It runs after the token refresh, so warm connections are never left
+    idle long enough to be reaped, and never inside the final 50 ms.
     """
     # An empty string is the "fire immediately" sentinel from prep: the server
     # reported no release time, so there is nothing to count down to. Proceed
@@ -1314,6 +1707,8 @@ def wait_for_release(client: Client, original_day: date,
     interactive = sys.stdout.isatty()
     last_shown = None  # last whole-second value we printed, to avoid flooding
     slot_fetched = False  # fetch slottime once at 30 s remaining
+    token_refreshed = False  # re-authenticate once at relogin_lead_ms remaining
+    pool_warmed = False  # pre-establish connections once at warm_lead_ms
     while True:
         ts = server_time()
         if now_ist().date() != original_day:
@@ -1323,6 +1718,33 @@ def wait_for_release(client: Client, original_day: date,
         if rem_s <= 0:
             break
         total = int(rem_s)
+
+        # Ahead of the release window, replace the prep-time token with a fresh
+        # one so the snapshot below and the release-time calls do not run on a
+        # session that has been idle for minutes. Ordered before the snapshot
+        # block so a same-iteration snapshot already uses the new token.
+        if (not token_refreshed and relogin_lead_ms > 0
+                and rem_s <= relogin_lead_ms / 1000.0 and rem_s > 2.0
+                and client.relogin is not None):
+            token_refreshed = True
+            try:
+                client.refresh_token(reason=f"{rem_s:.0f} s to release")
+            except (BookingError, OSError) as exc:
+                # Keep the existing token: it may still be valid, and the
+                # 401/403 path can still re-authenticate at call time.
+                ok(f"Pre-release token refresh failed ({exc}); keeping the current token.")
+
+        # Shortly before the target, open the pooled connections the
+        # release-time calls will use, so none of them pays a handshake.
+        # Deliberately after the token refresh above: warming first would leave
+        # these connections idle across the re-login.
+        if (not pool_warmed and warm_lead_ms > 0 and warm_count > 0
+                and rem_s <= warm_lead_ms / 1000.0 and rem_s > 0.05):
+            pool_warmed = True
+            try:
+                client.warm_connections(warm_count)
+            except (BookingError, OSError) as exc:
+                ok(f"Connection warm-up failed ({exc}); requests will connect on demand.")
 
         # At 30 seconds remaining, fetch a fresh summary to get the live
         # Reporting Time (slottime), print the snapshot, and populate slotName.
@@ -1580,8 +2002,29 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
                                                 use_ntp=use_ntp, ntp_server=ntp_server)
 
     # PHASE 2 — count down to the server's release time using the pre-fetched
-    # values (no extra calls during the wait).
-    wait_for_release(client, original_day, release=release, offset=offset, payload=payload)
+    # values (no extra calls during the wait, apart from the pre-release token
+    # refresh and the T-30 s snapshot).
+    #
+    # relogin_lead_ms: re-authenticate this many milliseconds before release so
+    # the booking does not run on the token minted during prep, which may be
+    # many minutes old by then (an idle session returns HTTP 401/403). Set 0 to
+    # disable. Must stay comfortably above the 30 s snapshot so the refresh
+    # lands first, and is never attempted inside the final 2 s.
+    relogin_lead_ms = float(config.get("relogin_lead_ms", 90000) or 0)
+    if 0 < relogin_lead_ms <= 31000:
+        ok(f"Note: relogin_lead_ms={relogin_lead_ms:.0f} lands at/after the 30 s quota "
+           "snapshot, so that snapshot still runs on the prep-time token "
+           "(it recovers via re-login if rejected). Use >31000 to refresh first.")
+    # Warm one connection per /dms/continue racer plus one for the release-time
+    # snapshot and the booking POST. Default lead is 3 s: enough for the
+    # parallel handshakes to finish, short enough that the connections are
+    # still fresh (well inside the pool's 15 s idle limit) when the race fires.
+    race_count = integer(config.get("continue_race_count", 3), "continue_race_count", 1)
+    warm_lead_ms = float(config.get("warm_lead_ms", 3000) or 0)
+    warm_count = integer(config.get("warm_count", race_count + 1), "warm_count", 0)
+    wait_for_release(client, original_day, release=release, offset=offset, payload=payload,
+                     relogin_lead_ms=relogin_lead_ms,
+                     warm_lead_ms=warm_lead_ms, warm_count=warm_count)
 
     # PHASE 3 — timer reached releaseTime (zero remaining).
     #
@@ -1600,12 +2043,17 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # an overwhelmed backend (observed 11.4 s -> HTTP 502). Fire several
     # concurrent continue requests and take the first usable nonce. /dms/continue
     # books nothing, so racing it is safe; the booking itself still fires once.
-    race_count = integer(config.get("continue_race_count", 3), "continue_race_count", 1)
+    # race_count was resolved before the countdown so the pool could be warmed
+    # with one connection per racer.
     race_timeout = float(config.get("continue_timeout_seconds", 4.0) or 4.0)
     cont_result = client.continue_nonce_race(count=race_count, per_request_timeout=race_timeout)
     nonce = cont_result.get("paymentNonce")
     if cont_result.get("message") != "SUCCESS" or not isinstance(nonce, str) or not nonce:
         raise BookingError("Continue did not return SUCCESS and a fresh paymentNonce.")
+    # The booking POST now depends on this nonce. TTD may tie it to the session
+    # that minted it, so block any further token refresh: a 401/403 from here
+    # on fails loudly instead of swapping the token and voiding the nonce.
+    client.nonce_in_hand = True
 
     # Step B: durably create the exclusive guard before the booking POST. A
     # background write races the request and can lose the guard on a timeout or
@@ -1790,7 +2238,19 @@ def main(argv=None) -> int:
             )
         payload["userId"] = login_user_id
 
-        client = Client(token)
+        # Hand the client a way to re-authenticate. The prep-time token can be
+        # minutes old by the release moment; an idle TTD session is rejected
+        # with HTTP 401/403, which used to end the run. expected_user_id pins
+        # the refresh to the same account.
+        def relogin() -> tuple[str, str]:
+            return login(username, password)
+
+        # connection_reuse: keep TLS connections alive across calls (default).
+        # Set false in the config to go back to urllib's connect-per-request.
+        reuse_connections = config.get("connection_reuse", True) is not False
+        client = Client(token, relogin=relogin, expected_user_id=login_user_id,
+                        reuse_connections=reuse_connections)
+        capture_stack.callback(client.close)
         if args.when:
             report_release(client, payload)
         elif args.check:

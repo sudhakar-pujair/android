@@ -25,3 +25,9 @@ server/bal.env
 # Node dependencies (not source)
 node_modules/
 dashboard/
+# Network captures. These record full request headers and form bodies, so they
+# contain live session tokens, login passwords and pilgrim ID numbers. They are
+# also huge (tens to hundreds of MB). Keep them local, never commit them.
+*.har
+*.pcap
+*.pcapng

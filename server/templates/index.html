@@ -61,16 +61,9 @@
         <small class="hint" id="upi-status"></small>
       </div>
 
-      <div class="field" id="inject-position-group" hidden>
-        <label class="inline">Inject position
-          <input type="number" id="inject_position" min="0" step="1" value="2">
-        </label>
-      </div>
-
       <div class="field">
         <span class="group-label">Flags</span>
         <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof</span></label>
-        <label class="check check-bare" id="inject-group" hidden><input type="checkbox" id="inject"> <span>Inject</span></label>
       </div>
 
       <div class="field" id="retry-count-group" hidden>
@@ -115,10 +108,6 @@
     const usernameSelect = document.getElementById('username');
     const upiEl = document.getElementById('upi');
     const upiStatusEl = document.getElementById('upi-status');
-    const injectGroup = document.getElementById('inject-group');
-    const injectPosGroup = document.getElementById('inject-position-group');
-    const injectBox = document.getElementById('inject');
-    const injectPos = document.getElementById('inject_position');
     const retryCountGroup = document.getElementById('retry-count-group');
     const retryCount = document.getElementById('retry-count');
     const startBtn = document.getElementById('start');
@@ -177,15 +166,9 @@
 
     async function loadConfig() {
       const branch = currentBranch();
-      const isQueue = branch === 'queue';
-      injectGroup.hidden = !isQueue;
-      injectPosGroup.hidden = !isQueue;
       // Retry times is retry-only; the fetch below confirms via
       // supports_retry_count.
       retryCountGroup.hidden = branch !== 'retry';
-      // Queue defaults to inject on (its intended mode); still toggleable.
-      // Retry has no inject support, so keep it off.
-      injectBox.checked = isQueue;
       try {
         const resp = await fetch('/api/config/' + branch);
         const data = await resp.json();
@@ -201,9 +184,6 @@
           if (name === data.default_tab) opt.selected = true;
           tabSelect.appendChild(opt);
         });
-        if (typeof data.inject_position === 'number') {
-          injectPos.value = data.inject_position;
-        }
         // Retry times is a retry-only control; show it and prefill from config.
         retryCountGroup.hidden = !data.supports_retry_count;
         if (data.supports_retry_count && typeof data.continue_race_count === 'number') {
@@ -377,9 +357,7 @@
         tab: tabSelect.value,
         username: usernameSelect.value,
         gateway: gatewaySelect.value,
-        show_aadhaar: document.getElementById('show_aadhaar').checked,
-        inject: branch === 'queue' && injectBox.checked,
-        inject_position: parseInt(injectPos.value, 10) || 0
+        show_aadhaar: document.getElementById('show_aadhaar').checked
       };
       // Retry times only applies to the retry branch; omit it otherwise.
       if (branch === 'retry') {
@@ -441,15 +419,8 @@
         username: usernameSelect.value,
         gateway: gatewaySelect.value,
         show_aadhaar: document.getElementById('show_aadhaar').checked,
-        inject_position: injectPos.value,
         retry_count: retryCount.value
       };
-      // Only persist the Inject choice when it is meaningful (queue branch).
-      // Saving it from the retry branch (where inject is forced off) would
-      // store `false` and wrongly override queue's checked-by-default later.
-      if (currentBranch() === 'queue') {
-        settings.inject = injectBox.checked;
-      }
       try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
       } catch (err) {
@@ -492,11 +463,6 @@
       if (typeof settings.show_aadhaar === 'boolean') {
         document.getElementById('show_aadhaar').checked = settings.show_aadhaar;
       }
-      // Inject only matters for the queue branch (the group is hidden otherwise).
-      if (!injectGroup.hidden && typeof settings.inject === 'boolean') {
-        injectBox.checked = settings.inject;
-      }
-      if (settings.inject_position) injectPos.value = settings.inject_position;
       // Retry times only matters for the retry branch (group hidden otherwise).
       if (!retryCountGroup.hidden && settings.retry_count) {
         retryCount.value = settings.retry_count;
@@ -600,10 +566,10 @@
     });
 
     // Any change to a configuration control marks the form dirty, which blocks
-    // Start until the user saves. Covers the tab, all flags, inject position,
-    // and retry-count inputs. (Branch changes are handled in the branch
+    // Start until the user saves. Covers the tab, all flags, and the
+    // retry-count input. (Branch changes are handled in the branch
     // listener below so the dirty flag is set after loadConfigAndRestore.)
-    ['tab', 'username', 'gateway', 'show_aadhaar', 'inject', 'inject_position', 'retry-count']
+    ['tab', 'username', 'gateway', 'show_aadhaar', 'retry-count']
       .forEach(function (id) {
         const el = document.getElementById(id);
         if (el) {

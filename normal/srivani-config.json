@@ -5,7 +5,7 @@
   "indian_citizenship_declared": true,
   "corpus_split_accepted": true,
   "terms_accepted": true,
-  "continue_lead_ms": 1000,
+  "continue_lead_ms": 500,
   "continue_burst_interval_ms": 0,
   "continue_burst_count": 5,
   "clock_probe_enabled": true,

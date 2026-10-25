@@ -2248,12 +2248,13 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # values (no extra calls during the wait, apart from the pre-release token
     # refresh and the T-30 s snapshot).
     #
-    # relogin_lead_ms: re-authenticate this many milliseconds before release so
-    # the booking does not run on the token minted during prep, which may be
-    # many minutes old by then (an idle session returns HTTP 401/403). Set 0 to
-    # disable. Must stay comfortably above the 30 s snapshot so the refresh
-    # lands first, and is never attempted inside the final 2 s.
-    relogin_lead_ms = float(config.get("relogin_lead_ms", 90000) or 0)
+    # relogin_lead_ms: proactively re-authenticate this many ms before release.
+    # DEFAULT 0 (disabled): keep the session minted during prep and do NOT
+    # re-login ahead of the release. Re-login still happens REACTIVELY if a
+    # call returns HTTP 401/403 (see Client._call_attempt); only the scheduled
+    # pre-release refresh is off. Set a positive value to re-enable it; a value
+    # in (0, 31000] lands at/after the 30 s snapshot, which the note warns about.
+    relogin_lead_ms = float(config.get("relogin_lead_ms", 0) or 0)
     if 0 < relogin_lead_ms <= 31000:
         ok(f"Note: relogin_lead_ms={relogin_lead_ms:.0f} lands at/after the 30 s quota "
            "snapshot, so that snapshot still runs on the prep-time token "

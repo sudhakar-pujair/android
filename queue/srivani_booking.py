@@ -1501,23 +1501,80 @@ def archive_failed_attempt(attempt: Path) -> Path:
         return archive_completed_attempt(attempt)
 
 
+def clear_markers_for_new_run(attempt: Path, payment_file: Path | None = None) -> list[Path]:
+    """Move ANY existing markers to log/ so a new run can always start.
+
+    UNCONDITIONAL BY DESIGN. This clears a marker whatever its state: a
+    confirmed failure, a confirmed success with its payment record, and -- the
+    dangerous case -- an UNRESOLVED marker left by a booking POST whose
+    response never arrived.
+
+    That last case is why this used to block. If the previous POST did reach
+    TTD, an order may exist and be holding a slot as `pending`; proceeding can
+    create a SECOND order and a second payment. The caller warns loudly when it
+    happens. Verify against TTD history when you see that warning.
+
+    Markers are MOVED to log/ with a `cleared-` prefix, never deleted, so the
+    audit trail survives for reconciliation.
+
+    Symlinks are still refused. That check guards against a swapped-path
+    attack, not against double booking, so the new policy does not relax it.
+
+    Returns the archive paths created (empty when there was nothing to clear).
+    """
+    moved: list[Path] = []
+    stamp = f"{now_ist():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}"
+    archive_dir = attempt.parent / "log"
+    for source in (attempt, payment_file):
+        if source is None:
+            continue
+        if source.is_symlink():
+            raise BookingError(f"{source} is a symbolic link; refusing to touch it.")
+        if not source.exists():
+            continue
+        record = _attempt_record(source)
+        state = (record or {}).get("state")
+        if state not in {"failed", "success"}:
+            ok(f"WARNING: clearing an UNRESOLVED marker ({source.name}, state "
+               f"{state!r}). The previous booking POST may have reached TTD; if "
+               "it did, this run can create a SECOND order and a second "
+               "payment. Check TTD history.")
+        elif state == "success":
+            ok(f"WARNING: clearing a SUCCESSFUL previous attempt ({source.name}). "
+               "A new booking will be submitted on top of it.")
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        archive = archive_dir / f"cleared-{source.stem}-{stamp}{source.suffix}"
+        os.link(source, archive)
+        try:
+            source.unlink()
+        except OSError:
+            archive.unlink(missing_ok=True)
+            raise
+        ok(f"Previous marker archived to {archive}.")
+        moved.append(archive)
+    return moved
+
+
 def prepare_submission_files(attempt: Path, payment_file: Path) -> None:
-    """Archive confirmed outcomes before a new run; retain uncertain guards."""
+    """Clear any previous markers so a new run always starts.
+
+    POLICY: a new run is never blocked by a previous attempt. Confirmed
+    failures, confirmed successes and UNRESOLVED markers are all archived to
+    log/ and the run proceeds.
+
+    This deliberately removes the only guard against submitting a second
+    booking for an order that may already exist. See
+    clear_markers_for_new_run() for what that risks and what is still refused.
+    """
     if attempt.resolve() == payment_file.resolve():
         raise BookingError("Booking and payment markers must use different file paths.")
     with submission_file_lock(attempt, payment_file):
+        # Clear whatever is active first, so the legacy-path migration below
+        # cannot trip over an existing marker, then clear anything that
+        # migration brings in. Both calls are no-ops when nothing exists.
+        clear_markers_for_new_run(attempt, payment_file)
         prepare_default_attempt_file(attempt)
-        record = _attempt_record(attempt)
-        has_payment = payment_file.exists() or payment_file.is_symlink()
-        if attempt.is_symlink() or (attempt.exists() and (not record or record.get("state") not in {"failed", "success"})):
-            raise BookingError("Attempt already exists. Check TTD history before another booking.")
-        if record and record.get("state") == "success":
-            archive_completed_attempt(attempt, payment_file if has_payment else None)
-        elif has_payment:
-            raise BookingError("Payment file already exists. Review the existing order; do not repeat payment/booking.")
-        elif attempt.exists():
-            archive_completed_attempt(attempt)
-
+        clear_markers_for_new_run(attempt, payment_file)
 
 def archive_terminal_outcome(attempt: Path, payment_file: Path) -> None:
     """Move the attempt (and payment) markers to log/ after a confirmed outcome.

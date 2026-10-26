@@ -225,6 +225,10 @@ BRANCHES = {
 # Default inject position used when a branch config omits inject_position.
 DEFAULT_INJECT_POSITION = 2
 
+# Default continue_lead_ms (fire the /dms/continue nonce race this many ms
+# before release to pre-mint the nonce) used when the branch config omits it.
+DEFAULT_CONTINUE_LEAD_MS = 0
+
 # Default continue_race_count ("retry times") used when the retry branch
 # config omits it. Matches the retry branch's current srivani-config.json.
 DEFAULT_CONTINUE_RACE_COUNT = 5
@@ -340,6 +344,10 @@ def load_branch_config(branch):
         # Retry times (concurrent /dms/continue attempts) applies to the retry
         # branch.
         "supports_retry_count": branch == "retry",
+        # Continue lead (ms): fire /dms/continue this many ms before release to
+        # pre-mint the nonce. Supported on the retry branch.
+        "continue_lead_ms": config.get("continue_lead_ms", DEFAULT_CONTINUE_LEAD_MS),
+        "supports_continue_lead": branch == "retry",
         "payment_gateway": payment_gateway,
         "gateways": list(ALLOWED_GATEWAYS),
     }
@@ -480,15 +488,16 @@ def ensure_checkout_browser(branch):
 
 
 def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-               continue_race_count=None, gateway=None):
+               continue_race_count=None, gateway=None, continue_lead_ms=None):
     """Validate inputs and build the argv list for the branch's book script.
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
-    branch's sheet.tabs allowlist), or an out-of-range retry count on the retry
-    branch. When a gateway (bank) is given it is validated against
-    ALLOWED_GATEWAYS and appended as ["--gateway", <BANK>], which the book
-    script accepts and which overrides the sheet's payment_gateway column. A
-    None gateway leaves the bank to the sheet (no --gateway flag).
+    branch's sheet.tabs allowlist), an out-of-range retry count, or an
+    out-of-range continue lead on the retry branch. When a gateway (bank) is
+    given it is validated against ALLOWED_GATEWAYS and appended as
+    ["--gateway", <BANK>], which the book script accepts and which overrides
+    the sheet's payment_gateway column. A None gateway leaves the bank to the
+    sheet (no --gateway flag).
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
@@ -515,6 +524,14 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
         if count < 1 or count > 100:
             raise BranchError("retry times must be an integer between 1 and 100")
         argv.extend(["--continue-race-count", str(count)])
+    if branch == "retry" and continue_lead_ms is not None:
+        try:
+            lead = int(continue_lead_ms)
+        except (TypeError, ValueError):
+            raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
+        if lead < 0 or lead > 10000:
+            raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
+        argv.extend(["--continue-lead-ms", str(lead)])
     if gateway is not None:
         if gateway not in ALLOWED_GATEWAYS:
             raise BranchError(f"invalid bank: {gateway!r}")
@@ -548,7 +565,7 @@ def _reader(process, run_id):
 
 
 def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-              continue_race_count=None, gateway=None, env=None):
+              continue_race_count=None, gateway=None, env=None, continue_lead_ms=None):
     """Start the branch's book script. Returns (ok, error_message).
 
     `env`, when given, is a dict of overrides merged onto the server's own
@@ -556,7 +573,7 @@ def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     never logged; only the argv is logged, and the password is never on argv.
     """
     argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-                      continue_race_count, gateway)
+                      continue_race_count, gateway, continue_lead_ms)
 
     # Ensure the payment checkout browser is live BEFORE we create any order.
     # If it cannot be ensured, refuse to start so we never leave an unpayable
@@ -808,6 +825,7 @@ def api_start():
     inject = bool(body.get("inject"))
     inject_position = body.get("inject_position", DEFAULT_INJECT_POSITION)
     continue_race_count = body.get("continue_race_count")
+    continue_lead_ms = body.get("continue_lead_ms")
 
     # Bank (payment gateway): default to DEFAULT_GATEWAY when omitted, else it
     # must be one of the allowed banks (server-side source of truth).
@@ -852,7 +870,8 @@ def api_start():
     try:
         ok, error = start_run(
             branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-            continue_race_count, gateway, env=run_env
+            continue_race_count, gateway, env=run_env,
+            continue_lead_ms=continue_lead_ms
         )
     except BranchError as exc:
         app.logger.warning("start request rejected: %s", exc)

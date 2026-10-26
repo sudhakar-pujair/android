@@ -93,6 +93,11 @@
             <input type="number" id="retry-count" min="1" max="100" step="1" value="5">
           </div>
 
+          <div class="field" id="continue-lead-group" hidden>
+            <label for="continue-lead">Continue lead (ms)</label>
+            <input type="number" id="continue-lead" min="0" max="10000" step="50" value="0">
+          </div>
+
           <div class="field theme-field">
             <label for="theme-select">Theme</label>
             <select id="theme-select" aria-label="Theme">
@@ -133,6 +138,8 @@
     const pilgrimsEmptyEl = document.getElementById('pilgrims-empty');
     const retryCountGroup = document.getElementById('retry-count-group');
     const retryCount = document.getElementById('retry-count');
+    const continueLeadGroup = document.getElementById('continue-lead-group');
+    const continueLead = document.getElementById('continue-lead');
     const startBtn = document.getElementById('start');
     const stopBtn = document.getElementById('stop');
     const statusEl = document.getElementById('status');
@@ -189,9 +196,10 @@
 
     async function loadConfig() {
       const branch = currentBranch();
-      // Retry times is retry-only; the fetch below confirms via
-      // supports_retry_count.
+      // Retry times and Continue lead are retry-only; the fetch below confirms
+      // via supports_retry_count / supports_continue_lead.
       retryCountGroup.hidden = branch !== 'retry';
+      continueLeadGroup.hidden = branch !== 'retry';
       try {
         const resp = await fetch('/api/config/' + branch);
         const data = await resp.json();
@@ -218,6 +226,11 @@
         retryCountGroup.hidden = !data.supports_retry_count;
         if (data.supports_retry_count && typeof data.continue_race_count === 'number') {
           retryCount.value = data.continue_race_count;
+        }
+        // Continue lead (ms) is a retry-only control; show it and prefill.
+        continueLeadGroup.hidden = !data.supports_continue_lead;
+        if (data.supports_continue_lead && typeof data.continue_lead_ms === 'number') {
+          continueLead.value = data.continue_lead_ms;
         }
         // Bank options come from the server (fall back to the three names);
         // default-select the branch config's current payment_gateway.
@@ -492,9 +505,11 @@
         gateway: gatewaySelect.value,
         show_aadhaar: document.getElementById('show_aadhaar').checked
       };
-      // Retry times only applies to the retry branch; omit it otherwise.
+      // Retry times and Continue lead apply to the retry branch only; omit
+      // them otherwise.
       if (branch === 'retry') {
         body.continue_race_count = parseInt(retryCount.value, 10);
+        body.continue_lead_ms = parseInt(continueLead.value, 10);
       }
 
       try {
@@ -575,7 +590,8 @@
     function saveAppSettings() {
       return mergeSettings({
         show_aadhaar: document.getElementById('show_aadhaar').checked,
-        retry_count: retryCount.value
+        retry_count: retryCount.value,
+        continue_lead_ms: continueLead.value
       });
     }
 
@@ -615,6 +631,11 @@
       // Retry times only matters for the retry branch (group hidden otherwise).
       if (!retryCountGroup.hidden && settings.retry_count) {
         retryCount.value = settings.retry_count;
+      }
+      // Continue lead only matters for the retry branch (group hidden otherwise).
+      if (!continueLeadGroup.hidden && settings.continue_lead_ms != null
+          && settings.continue_lead_ms !== '') {
+        continueLead.value = settings.continue_lead_ms;
       }
     }
 
@@ -754,7 +775,7 @@
     // Start until the user saves. Covers the tab, all flags, and the
     // retry-count input. (Branch changes are handled in the branch
     // listener below so the dirty flag is set after loadConfigAndRestore.)
-    ['tab', 'username', 'gateway', 'show_aadhaar', 'retry-count']
+    ['tab', 'username', 'gateway', 'show_aadhaar', 'retry-count', 'continue-lead']
       .forEach(function (id) {
         const el = document.getElementById(id);
         if (el) {

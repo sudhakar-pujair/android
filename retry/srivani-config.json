@@ -6,6 +6,7 @@
   "corpus_split_accepted": true,
   "terms_accepted": true,
   "continue_race_count": 5,
+  "continue_lead_ms": 0,
   "continue_timeout_seconds": 50,
   "clock_probe_enabled": true,
   "clock_probe_samples": 30,

@@ -1826,7 +1826,8 @@ def wait_for_release(client: Client, original_day: date,
                      release: str | None = None, offset: float | None = None,
                      fire_after_ms: float = 0.0, payload: dict | None = None,
                      relogin_lead_ms: float = 0.0,
-                     warm_lead_ms: float = 0.0, warm_count: int = 0) -> None:
+                     warm_lead_ms: float = 0.0, warm_count: int = 0,
+                     fetch_slot: bool = True) -> None:
     """Count down to the server's quotaReleaseTime; return at releaseTime + fire_after_ms.
 
     If `release` (HH:MM:SS) and `offset` (server-local clock delta, seconds) are
@@ -1958,7 +1959,10 @@ def wait_for_release(client: Client, original_day: date,
 
         # At 30 seconds remaining, fetch a fresh summary to get the live
         # Reporting Time (slottime), print the snapshot, and populate slotName.
-        if (not slot_fetched and rem_s <= 30.0):
+        # Skipped when fetch_slot is False (e.g. the short final wait after an
+        # early /dms/continue, where the slot was already fetched earlier and a
+        # redundant snapshot would sit on the critical path to the booking POST).
+        if (fetch_slot and not slot_fetched and rem_s <= 30.0):
             slot_fetched = True
             try:
                 ok("30 s to release: fetching live quota snapshot from server...")
@@ -2233,15 +2237,31 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     race_count = integer(config.get("continue_race_count", 3), "continue_race_count", 1)
     warm_lead_ms = float(config.get("warm_lead_ms", 3000) or 0)
     warm_count = integer(config.get("warm_count", race_count + 1), "warm_count", 0)
+    # continue_lead_ms: fire the /dms/continue nonce race this many ms BEFORE
+    # the release instant to pre-mint the payment nonce, so the booking POST at
+    # release+0 does not have to wait on /dms/continue's latency into an
+    # overwhelmed backend. 0 (default) keeps the legacy behaviour: race at
+    # release+0. /dms/continue books nothing, so minting the nonce early is
+    # safe; the booking POST still waits for release+0 below.
+    continue_lead_ms = float(config.get("continue_lead_ms", 0) or 0)
+    if continue_lead_ms < 0:
+        continue_lead_ms = 0.0
+
+    # PHASE 2 (wait) — count down to release minus the continue lead. With a
+    # 0 lead this returns at release+0 exactly as before.
     wait_for_release(client, original_day, release=release, offset=offset, payload=payload,
+                     fire_after_ms=-continue_lead_ms,
                      relogin_lead_ms=relogin_lead_ms,
                      warm_lead_ms=warm_lead_ms, warm_count=warm_count,
                      )
 
-    # PHASE 3 — timer reached releaseTime (zero remaining).
+    # PHASE 3 — at (release - continue_lead_ms).
     #
-    # Fetch a fresh quota snapshot at release and print it before firing.
-    step("Fetching fresh quota snapshot at release time...")
+    # Fetch a fresh quota snapshot and print it before firing.
+    if continue_lead_ms > 0:
+        step(f"Fetching fresh quota snapshot at release -{continue_lead_ms:.0f} ms...")
+    else:
+        step("Fetching fresh quota snapshot at release time...")
     _snap = object_response(client.call("POST", "/dms/darshansummarySrivaniCurrentDay"), "quota")
     print_quota_snapshot(_snap)
     if not payload.get("slotName"):
@@ -2250,13 +2270,17 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
             payload["slotName"] = live_slot.strip()
             ok(f"Reporting Time (slotName) set to: {payload['slotName']}")
 
-    # Step A: /dms/continue fires after the timer. Under release-time load a
-    # single continue can stall for seconds and push the booking POST late into
-    # an overwhelmed backend (observed 11.4 s -> HTTP 502). Fire several
-    # concurrent continue requests and take the first usable nonce. /dms/continue
-    # books nothing, so racing it is safe; the booking itself still fires once.
-    # race_count was resolved before the countdown so the pool could be warmed
-    # with one connection per racer.
+    # Step A: /dms/continue fires here (at release - continue_lead_ms when a
+    # lead is set, otherwise at release+0). Under release-time load a single
+    # continue can stall for seconds and push the booking POST late into an
+    # overwhelmed backend (observed 11.4 s -> HTTP 502). Fire several concurrent
+    # continue requests and take the first usable nonce. /dms/continue books
+    # nothing, so racing/pre-minting it is safe; the booking itself still fires
+    # once, at release+0. race_count was resolved before the countdown so the
+    # pool could be warmed with one connection per racer.
+    if continue_lead_ms > 0:
+        ok(f"Pre-minting the payment nonce at release -{continue_lead_ms:.0f} ms "
+           "(continue_lead_ms); the booking POST still waits for release+0.")
     race_timeout = float(config.get("continue_timeout_seconds", 4.0) or 4.0)
     cont_result = client.continue_nonce_race(count=race_count, per_request_timeout=race_timeout)
     nonce = cont_result.get("paymentNonce")
@@ -2266,6 +2290,15 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     # that minted it, so block any further token refresh: a 401/403 from here
     # on fails loudly instead of swapping the token and voiding the nonce.
     client.nonce_in_hand = True
+
+    # With an early-continue lead the nonce is now in hand but quota may not be
+    # open yet. Wait out the remaining lead so the booking POST fires at
+    # release+0, not before (a pre-release booking would be rejected).
+    if continue_lead_ms > 0:
+        wait_for_release(client, original_day, release=release, offset=offset,
+                         fire_after_ms=0.0, payload=payload, fetch_slot=False)
+        if now_ist().date() != original_day:
+            raise BookingError("Date changed while awaiting release; no booking submitted.")
 
     # Step B: durably create the exclusive guard before the booking POST. A
     # background write races the request and can lose the guard on a timeout or
@@ -2375,6 +2408,9 @@ def main(argv=None) -> int:
                         help=f"NTP server for the clock-offset query (default: {DEFAULT_NTP_SERVER}).")
     parser.add_argument("--continue-race-count", type=int, default=None,
                         help="Override continue_race_count from config (number of concurrent /dms/continue attempts; retry branch 'retry times').")
+    parser.add_argument("--continue-lead-ms", type=int, default=None,
+                        help="Override continue_lead_ms from config: fire the /dms/continue nonce race this "
+                             "many ms BEFORE release to pre-mint the nonce (booking POST still fires at release+0). 0 disables.")
     parser.add_argument("--force-clear-stale", action="store_true",
                         help="Clear a leftover UNCERTAIN attempt marker and book fresh. Use ONLY after "
                              "confirming on TTD that the previous uncertain attempt created no order. "
@@ -2389,6 +2425,8 @@ def main(argv=None) -> int:
             config["payment_gateway"] = args.gateway
         if args.continue_race_count is not None and isinstance(config, dict):
             config["continue_race_count"] = args.continue_race_count
+        if args.continue_lead_ms is not None and isinstance(config, dict):
+            config["continue_lead_ms"] = args.continue_lead_ms
         # Load once before validation/login so the existing booking checks still apply.
         sheet_url = sheet_source.resolve_tab_url(config, args.tab)
         if sheet_url:

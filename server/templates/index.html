@@ -25,68 +25,89 @@
 
   <main class="layout">
     <section class="controls card">
-      <h2 class="card-title">Configuration</h2>
-
-      <div class="field">
-        <label for="branch">Branch</label>
-        <select id="branch">
-          <option value="retry" selected>Retry (automation-retry)</option>
-          <option value="queue">Queue (automation-queue)</option>
-          <option value="normal">Normal (automation-normal)</option>
-        </select>
+      <div class="tabs" role="tablist" aria-label="Panels">
+        <button type="button" class="tab active" id="tabbtn-configuration"
+                role="tab" aria-selected="true" aria-controls="tab-configuration"
+                data-panel="configuration">Configuration</button>
+        <button type="button" class="tab" id="tabbtn-settings"
+                role="tab" aria-selected="false" aria-controls="tab-settings"
+                data-panel="settings">Settings</button>
       </div>
 
-      <div class="field-row">
+      <div class="tab-panel active" id="tab-configuration" role="tabpanel"
+           aria-labelledby="tabbtn-configuration">
         <div class="field">
-          <label for="tab">Sheet tab</label>
-          <select id="tab"></select>
+          <label for="branch">Branch</label>
+          <select id="branch">
+            <option value="retry" selected>Retry (automation-retry)</option>
+          </select>
         </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="tab">Sheet tab</label>
+            <select id="tab"></select>
+          </div>
+          <div class="field">
+            <label for="gateway">Bank</label>
+            <select id="gateway"></select>
+          </div>
+        </div>
+
         <div class="field">
-          <label for="gateway">Bank</label>
-          <select id="gateway"></select>
+          <label for="username">Username</label>
+          <select id="username"></select>
+        </div>
+
+        <div class="field">
+          <label>UPI ID</label>
+          <div class="upi-row">
+            <span id="upi" class="upi-value">-----</span>
+            <button id="copy-upi" type="button" class="btn-mini">Copy</button>
+          </div>
+          <small class="hint" id="upi-status"></small>
+        </div>
+
+        <div class="actions">
+          <button id="save-settings" type="button" class="btn btn-ghost">💾 Save</button>
+          <button id="stop" type="button" class="btn btn-ghost" disabled>■ Stop</button>
+          <button id="start" type="button" class="btn btn-primary">▶ Start</button>
+        </div>
+
+        <div class="pilgrims" id="pilgrims">
+          <p class="pilgrims-empty" id="pilgrims-empty">Select a sheet tab to see its pilgrims.</p>
+          <ul class="pilgrim-list" id="pilgrim-list"></ul>
         </div>
       </div>
 
-      <div class="field">
-        <label for="username">Username</label>
-        <select id="username"></select>
-      </div>
-
-      <div class="field">
-        <label>UPI ID</label>
-        <div class="upi-row">
-          <span id="upi" class="upi-value">-----</span>
-          <button id="copy-upi" type="button" class="btn-mini">Copy</button>
+      <div class="tab-panel" id="tab-settings" role="tabpanel"
+           aria-labelledby="tabbtn-settings" hidden>
+        <div class="field">
+          <span class="group-label">Flags</span>
+          <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof</span></label>
         </div>
-        <small class="hint" id="upi-status"></small>
-      </div>
 
-      <div class="field">
-        <span class="group-label">Flags</span>
-        <label class="check check-bare"><input type="checkbox" id="show_aadhaar" checked> <span>Show Aadhaar / ID proof</span></label>
-      </div>
+        <div class="field-row">
+          <div class="field" id="retry-count-group" hidden>
+            <label for="retry-count">Retry times</label>
+            <input type="number" id="retry-count" min="1" max="100" step="1" value="5">
+          </div>
 
-      <div class="field" id="retry-count-group" hidden>
-        <label class="inline" for="retry-count">Retry times
-          <input type="number" id="retry-count" min="1" max="100" step="1" value="5">
-        </label>
-      </div>
+          <div class="field theme-field">
+            <label for="theme-select">Theme</label>
+            <select id="theme-select" aria-label="Theme">
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+            </select>
+          </div>
+        </div>
 
-      <div class="actions">
-        <button id="save-settings" type="button" class="btn btn-ghost">💾 Save</button>
-        <button id="start" type="button" class="btn btn-primary">▶ Start</button>
-        <button id="stop" type="button" class="btn btn-ghost" disabled>■ Stop</button>
+        <div class="actions">
+          <button id="save-app-settings" type="button" class="btn btn-ghost">💾 Save</button>
+        </div>
       </div>
 
       <p id="status" class="status"></p>
-
-      <div class="field theme-field">
-        <label for="theme-select">Theme</label>
-        <select id="theme-select" aria-label="Theme">
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
-        </select>
-      </div>
     </section>
 
     <section class="output card">
@@ -108,6 +129,8 @@
     const usernameSelect = document.getElementById('username');
     const upiEl = document.getElementById('upi');
     const upiStatusEl = document.getElementById('upi-status');
+    const pilgrimListEl = document.getElementById('pilgrim-list');
+    const pilgrimsEmptyEl = document.getElementById('pilgrims-empty');
     const retryCountGroup = document.getElementById('retry-count-group');
     const retryCount = document.getElementById('retry-count');
     const startBtn = document.getElementById('start');
@@ -177,11 +200,18 @@
           return;
         }
         tabSelect.innerHTML = '';
+        // Placeholder shown first and selected by default so the user must
+        // actively choose a sheet tab (no silent default like A1).
+        const tabPlaceholder = document.createElement('option');
+        tabPlaceholder.value = '';
+        tabPlaceholder.textContent = 'Select sheet';
+        tabPlaceholder.disabled = true;
+        tabPlaceholder.selected = true;
+        tabSelect.appendChild(tabPlaceholder);
         data.tabs.forEach(function (name) {
           const opt = document.createElement('option');
           opt.value = name;
           opt.textContent = name;
-          if (name === data.default_tab) opt.selected = true;
           tabSelect.appendChild(opt);
         });
         // Retry times is a retry-only control; show it and prefill from config.
@@ -209,6 +239,7 @@
       // comes from the SELECTED booking tab (fetched separately below).
       await refreshUsernames();
       await refreshUpi();
+      await refreshPilgrims();
     }
 
     // Fetch the login usernames from the branch's "Usernames" tab and populate
@@ -222,6 +253,14 @@
       suppressDirty = true;
       try {
         usernameSelect.innerHTML = '';
+        // Placeholder shown first and selected by default so the user must
+        // actively choose a username (no silent default).
+        const userPlaceholder = document.createElement('option');
+        userPlaceholder.value = '';
+        userPlaceholder.textContent = 'Select username';
+        userPlaceholder.disabled = true;
+        userPlaceholder.selected = true;
+        usernameSelect.appendChild(userPlaceholder);
         const resp = await fetch('/api/usernames/' + branch);
         const data = await resp.json();
         const usernames = (data && Array.isArray(data.usernames)) ? data.usernames : [];
@@ -275,6 +314,90 @@
         upiStatusEl.textContent = 'UPI unavailable';
       } finally {
         suppressDirty = wasSuppressed;
+      }
+    }
+
+    // Render one pilgrim card. `index` is used by the delete (×) button, which
+    // removes the row from the displayed list only (it does not edit the
+    // sheet). Masks the ID number unless "Show Aadhaar / ID proof" is checked.
+    function pilgrimCard(p, index) {
+      const li = document.createElement('li');
+      li.className = 'pilgrim';
+
+      const name = document.createElement('span');
+      name.className = 'pilgrim-name';
+      name.textContent = p.name || '';
+
+      const gender = document.createElement('span');
+      gender.className = 'pilgrim-gender';
+      gender.textContent = p.gender === 'M' ? 'Male' : (p.gender === 'F' ? 'Female' : (p.gender || ''));
+
+      const age = document.createElement('span');
+      age.className = 'pilgrim-age';
+      age.textContent = (p.age != null) ? p.age : '';
+
+      const id = document.createElement('span');
+      id.className = 'pilgrim-id';
+      // Shown as plain text, like the UPI ID.
+      id.textContent = p.id_proof_number || '';
+
+      li.appendChild(name);
+      li.appendChild(gender);
+      li.appendChild(age);
+      li.appendChild(id);
+      return li;
+    }
+
+    // The pilgrims currently shown (a local working copy; deletes affect only
+    // this list, never the sheet).
+    let pilgrims = [];
+
+    function renderPilgrims() {
+      pilgrimListEl.innerHTML = '';
+      if (!pilgrims.length) {
+        pilgrimsEmptyEl.hidden = false;
+        return;
+      }
+      pilgrimsEmptyEl.hidden = true;
+      pilgrims.forEach(function (p, i) {
+        pilgrimListEl.appendChild(pilgrimCard(p, i));
+      });
+    }
+
+    // Monotonic token so only the latest pilgrims fetch paints (mirrors the
+    // UPI load-order guard).
+    let pilgrimRequestSeq = 0;
+    async function refreshPilgrims() {
+      const branch = currentBranch();
+      const tab = tabSelect.value;
+      const mySeq = ++pilgrimRequestSeq;
+      if (!tab) {
+        pilgrims = [];
+        pilgrimsEmptyEl.textContent = 'Select a sheet tab to see its pilgrims.';
+        renderPilgrims();
+        return;
+      }
+      pilgrimsEmptyEl.textContent = 'Loading pilgrims…';
+      pilgrimsEmptyEl.hidden = false;
+      pilgrimListEl.innerHTML = '';
+      try {
+        const resp = await fetch('/api/pilgrims/' + branch + '?tab=' + encodeURIComponent(tab));
+        const data = await resp.json();
+        if (mySeq !== pilgrimRequestSeq) return;
+        if (data && Array.isArray(data.pilgrims) && data.pilgrims.length) {
+          pilgrims = data.pilgrims.slice();
+          renderPilgrims();
+        } else {
+          pilgrims = [];
+          pilgrimsEmptyEl.textContent = (data && data.error)
+            ? 'Pilgrims unavailable (' + data.error + ')' : 'No pilgrims found for this tab.';
+          renderPilgrims();
+        }
+      } catch (err) {
+        if (mySeq !== pilgrimRequestSeq) return;
+        pilgrims = [];
+        pilgrimsEmptyEl.textContent = 'Pilgrims unavailable.';
+        renderPilgrims();
       }
     }
 
@@ -352,6 +475,16 @@
         return;
       }
       const branch = currentBranch();
+      // Require an explicit sheet tab and username; the placeholder options
+      // have an empty value, so guard against launching with nothing chosen.
+      if (!tabSelect.value) {
+        setStatus('Please select a sheet tab before starting.', true);
+        return;
+      }
+      if (!usernameSelect.value) {
+        setStatus('Please select a username before starting.', true);
+        return;
+      }
       const body = {
         branch: branch,
         tab: tabSelect.value,
@@ -412,20 +545,45 @@
     // has populated the branch-specific defaults and tab list.
     const SETTINGS_KEY = 'bookingLauncherSettings';
 
-    function saveSettings() {
-      const settings = {
+    // Merge the given fields into the stored settings blob (so saving one tab
+    // never drops the other tab's values) and write it back. Returns true on a
+    // successful write, false when storage is unavailable.
+    function mergeSettings(partial) {
+      try {
+        const current = readSettings() || {};
+        const merged = Object.assign({}, current, partial);
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+        return true;
+      } catch (err) {
+        /* storage unavailable (private mode / disabled) — skip persisting */
+        return false;
+      }
+    }
+
+    // Save only the Configuration-tab fields. Sheet tab and username are
+    // deliberately NOT persisted so they always reset to their placeholder.
+    function saveConfigSettings() {
+      return mergeSettings({
         branch: branchSelect.value,
-        tab: tabSelect.value,
-        username: usernameSelect.value,
-        gateway: gatewaySelect.value,
+        gateway: gatewaySelect.value
+      });
+    }
+
+    // Save only the Settings-tab fields (Flags, Retry times). Theme persists
+    // independently via its own handler (localStorage 'loginTheme'), so it is
+    // already saved on change and does not need to be duplicated here.
+    function saveAppSettings() {
+      return mergeSettings({
         show_aadhaar: document.getElementById('show_aadhaar').checked,
         retry_count: retryCount.value
-      };
-      try {
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-      } catch (err) {
-        /* storage unavailable (private mode / disabled) — just skip persisting */
-      }
+      });
+    }
+
+    // Full save (both tabs). Kept for any caller that wants to persist all
+    // fields at once.
+    function saveSettings() {
+      saveConfigSettings();
+      saveAppSettings();
     }
 
     function readSettings() {
@@ -441,24 +599,15 @@
     // server default. Checkboxes/numbers are applied as-is.
     function applySettings(settings) {
       if (!settings) return;
-      if (settings.tab) {
-        const hasTab = Array.from(tabSelect.options)
-          .some(function (o) { return o.value === settings.tab; });
-        if (hasTab) tabSelect.value = settings.tab;
-      }
+      // Sheet tab and username are intentionally NOT restored: both must
+      // always start on their "Select ..." placeholder so the user actively
+      // chooses them on every visit.
       // Restore the saved bank only if it is still one of the current options
       // (guards against a stale value no longer offered).
       if (settings.gateway) {
         const hasGateway = Array.from(gatewaySelect.options)
           .some(function (o) { return o.value === settings.gateway; });
         if (hasGateway) gatewaySelect.value = settings.gateway;
-      }
-      // Restore the saved username only if it is still one of the current
-      // options (the Usernames tab may have changed).
-      if (settings.username) {
-        const hasUsername = Array.from(usernameSelect.options)
-          .some(function (o) { return o.value === settings.username; });
-        if (hasUsername) usernameSelect.value = settings.username;
       }
       if (typeof settings.show_aadhaar === 'boolean') {
         document.getElementById('show_aadhaar').checked = settings.show_aadhaar;
@@ -485,6 +634,7 @@
         // not re-run. Re-fetch the UPI for the FINAL selected tab so it matches
         // the dropdown (otherwise the earlier default-tab UPI stays shown).
         await refreshUpi();
+        await refreshPilgrims();
       } finally {
         suppressDirty = false;
       }
@@ -500,7 +650,12 @@
     // The username list comes from the dedicated "Usernames" tab (not per
     // booking tab), so changing the Sheet tab does not refresh it. The UPI,
     // however, is per booking tab, so a tab change refreshes the UPI field.
-    tabSelect.addEventListener('change', refreshUpi);
+    tabSelect.addEventListener('change', function () {
+      refreshUpi();
+      refreshPilgrims();
+    });
+
+
     startBtn.addEventListener('click', start);
     stopBtn.addEventListener('click', stop);
     clearBtn.addEventListener('click', function () { logEl.textContent = ''; });
@@ -557,12 +712,42 @@
       }
     });
 
+    // ---- Configuration / Settings tab switching ----
+    // Toggle the active tab button and show the matching panel. Panels use the
+    // [hidden] attribute so screen readers skip the inactive one.
+    const tabButtons = Array.from(document.querySelectorAll('.tabs .tab'));
+    const tabPanels = Array.from(document.querySelectorAll('.tab-panel'));
+    function selectPanel(name) {
+      tabButtons.forEach(function (btn) {
+        const on = btn.dataset.panel === name;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      tabPanels.forEach(function (panel) {
+        const on = panel.id === 'tab-' + name;
+        panel.classList.toggle('active', on);
+        panel.hidden = !on;
+      });
+    }
+    tabButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () { selectPanel(btn.dataset.panel); });
+    });
+
     // Explicit Save: settings persist only when the user clicks this button.
+    // Configuration-tab Save: persists the Configuration fields (branch, bank).
     const saveBtn = document.getElementById('save-settings');
     saveBtn.addEventListener('click', function () {
-      saveSettings();
+      const ok = saveConfigSettings();
       markClean();
-      setStatus('Settings saved.');
+      setStatus(ok ? 'Configuration saved.' : 'Could not save (storage unavailable).', !ok);
+    });
+
+    // Settings-tab Save: persists the Settings fields (flags, retry times, theme).
+    const saveAppBtn = document.getElementById('save-app-settings');
+    saveAppBtn.addEventListener('click', function () {
+      const ok = saveAppSettings();
+      markClean();
+      setStatus(ok ? 'Settings saved.' : 'Could not save (storage unavailable).', !ok);
     });
 
     // Any change to a configuration control marks the form dirty, which blocks

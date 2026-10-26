@@ -1,10 +1,10 @@
-"""Flask web UI to launch booking automation branches (retry / queue).
+"""Flask web UI to launch the retry booking automation branch.
 
-Lets a user pick a branch, select a sheet tab and flags, launch that branch's
-`book` script, and stream combined stdout+stderr to the browser over SSE.
+Lets a user select a sheet tab and flags, launch the retry branch's `book`
+script, and stream combined stdout+stderr to the browser over SSE.
 
-This app does NOT modify any file inside the retry/queue worktrees; it only
-reads their config and runs their executable `book` launcher.
+This app does NOT modify any file inside the retry worktree; it only reads its
+config and runs its executable `book` launcher.
 """
 
 import hmac
@@ -213,23 +213,17 @@ def logout():
     return redirect(url_for("login"))
 
 
-# Branch -> worktree directory map. The worktrees are siblings of this
-# server directory (i.e. <project_root>/retry and <project_root>/queue), so we
-# resolve them relative to this file rather than hard-coding an absolute path.
-# Override with env vars RETRY_WORKTREE / QUEUE_WORKTREE if your layout differs.
+# Branch -> worktree directory map. The retry worktree is a sibling of this
+# server directory (i.e. <project_root>/retry), so we resolve it relative to
+# this file rather than hard-coding an absolute path.
+# Override with the env var RETRY_WORKTREE if your layout differs.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRANCHES = {
     "retry": os.environ.get("RETRY_WORKTREE", os.path.join(_PROJECT_ROOT, "retry")),
-    "queue": os.environ.get("QUEUE_WORKTREE", os.path.join(_PROJECT_ROOT, "queue")),
-    "normal": os.environ.get("NORMAL_WORKTREE", os.path.join(_PROJECT_ROOT, "normal")),
 }
 
 # Default inject position used when a branch config omits inject_position.
 DEFAULT_INJECT_POSITION = 2
-
-# Default continue_lead_ms (fire /dms/continue this many ms before release to
-# pre-mint the nonce) used when the queue branch config omits it.
-DEFAULT_CONTINUE_LEAD_MS = 1000
 
 # Default continue_race_count ("retry times") used when the retry branch
 # config omits it. Matches the retry branch's current srivani-config.json.
@@ -256,8 +250,8 @@ _sheet_source_cache = {}
 def _load_sheet_source(branch):
     """Load and cache the given branch's own sheet_source module by path.
 
-    Each branch worktree ships its own sheet_source.py; loading by path keeps
-    the queue/retry split honest. stdlib-only (csv/io/urllib) so no new deps.
+    The branch worktree ships its own sheet_source.py; loading by path keeps
+    each branch self-contained. stdlib-only (csv/io/urllib) so no new deps.
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
@@ -340,16 +334,11 @@ def load_branch_config(branch):
     return {
         "tabs": sorted(tabs.keys()),
         "default_tab": sheet.get("default_tab"),
-        "continue_lead_ms": config.get("continue_lead_ms", DEFAULT_CONTINUE_LEAD_MS),
-        # Continue lead (pre-mint the nonce before release) applies to the
-        # normal branch only.
-        "supports_continue_lead": branch == "normal",
         "continue_race_count": config.get(
             "continue_race_count", DEFAULT_CONTINUE_RACE_COUNT
         ),
         # Retry times (concurrent /dms/continue attempts) applies to the retry
-        # branch only. The normal branch uses the burst (continue_lead_ms +
-        # continue_burst_interval_ms).
+        # branch.
         "supports_retry_count": branch == "retry",
         "payment_gateway": payment_gateway,
         "gateways": list(ALLOWED_GATEWAYS),
@@ -491,17 +480,15 @@ def ensure_checkout_browser(branch):
 
 
 def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-               continue_race_count=None, gateway=None, continue_lead_ms=None):
+               continue_race_count=None, gateway=None):
     """Validate inputs and build the argv list for the branch's book script.
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
-    branch's sheet.tabs allowlist), or
-    an out-of-range retry count on the retry branch. A continue_race_count
-    passed for a non-retry branch is ignored (not an error). When a gateway
-    (bank) is given it is validated against ALLOWED_GATEWAYS and appended as
-    ["--gateway", <BANK>], which both branches' book scripts accept and which
-    overrides the sheet's payment_gateway column. A None gateway leaves the
-    bank to the sheet (no --gateway flag).
+    branch's sheet.tabs allowlist), or an out-of-range retry count on the retry
+    branch. When a gateway (bank) is given it is validated against
+    ALLOWED_GATEWAYS and appended as ["--gateway", <BANK>], which the book
+    script accepts and which overrides the sheet's payment_gateway column. A
+    None gateway leaves the bank to the sheet (no --gateway flag).
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
@@ -520,14 +507,6 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     # parameters are still accepted so older callers (and a stale cached page,
     # or settings saved in localStorage before the control was removed) do not
     # break, but they are ignored: --inject is never passed to the book script.
-    if branch == "normal" and continue_lead_ms is not None:
-        try:
-            lead = int(continue_lead_ms)
-        except (TypeError, ValueError):
-            raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
-        if lead < 0 or lead > 10000:
-            raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
-        argv.extend(["--continue-lead-ms", str(lead)])
     if branch == "retry" and continue_race_count is not None:
         try:
             count = int(continue_race_count)
@@ -569,7 +548,7 @@ def _reader(process, run_id):
 
 
 def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-              continue_race_count=None, gateway=None, env=None, continue_lead_ms=None):
+              continue_race_count=None, gateway=None, env=None):
     """Start the branch's book script. Returns (ok, error_message).
 
     `env`, when given, is a dict of overrides merged onto the server's own
@@ -577,11 +556,11 @@ def start_run(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     never logged; only the argv is logged, and the password is never on argv.
     """
     argv = build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-                      continue_race_count, gateway, continue_lead_ms)
+                      continue_race_count, gateway)
 
     # Ensure the payment checkout browser is live BEFORE we create any order.
     # If it cannot be ensured, refuse to start so we never leave an unpayable
-    # order behind (the old late failure). Runs for both branches.
+    # order behind (the old late failure).
     browser_ok, browser_error = ensure_checkout_browser(branch)
     if not browser_ok:
         return False, browser_error
@@ -761,6 +740,62 @@ def api_upi(branch):
         return jsonify({"upi_vpa": None, "error": "upi unavailable"}), 200
 
 
+@app.route("/api/pilgrims/<branch>")
+@login_required
+def api_pilgrims(branch):
+    """Return the pilgrim list for a branch's SELECTED booking tab.
+
+    Shape: {"pilgrims": [{"name","age","gender","id_proof_type","id_proof_number"}, ...]}.
+    The tab (?tab=<name>) must be in the branch config's tab allowlist. The
+    pilgrims are parsed from that booking tab via the branch's own
+    sheet_source.parse_pilgrims. Branch/tab validation failures return 400
+    JSON. Any sheet/network/parse error returns HTTP 200 with
+    {"pilgrims": [], "error": "<short msg>"} so the UI can show the error
+    without a 500, and no credentials/UPI are ever included.
+    """
+    tab = request.args.get("tab")
+    try:
+        config = load_branch_config(branch)
+    except BranchError as exc:
+        app.logger.warning("pilgrims request rejected for %r: %s", branch, exc)
+        return jsonify({"error": str(exc)}), 400
+    except (OSError, ValueError) as exc:
+        app.logger.error("could not read config for %r: %s", branch, exc)
+        return jsonify({"error": f"could not read config: {exc}"}), 400
+
+    if tab not in config["tabs"]:
+        app.logger.warning("pilgrims request rejected: invalid tab %r for branch %r",
+                          tab, branch)
+        return jsonify({"error": f"invalid tab: {tab!r}"}), 400
+
+    try:
+        config_path = os.path.join(BRANCHES[branch], "srivani-config.json")
+        with open(config_path, "r", encoding="utf-8") as handle:
+            raw_config = json.load(handle)
+        module = _load_sheet_source(branch)
+        url = module.resolve_tab_url(raw_config, tab)
+        rows = module._rows(module.fetch_csv(url, timeout=15))
+        pilgrims = module.parse_pilgrims(rows)
+        # Normalize id_proof_type to a label the UI can show (Aadhaar/Passport).
+        proof_label = {1015: "Aadhaar", 1013: "Passport"}
+        out = []
+        for p in pilgrims:
+            out.append({
+                "name": p.get("name"),
+                "age": p.get("age"),
+                "gender": p.get("gender"),
+                "id_proof_type": proof_label.get(p.get("id_proof_type"),
+                                                 str(p.get("id_proof_type"))),
+                "id_proof_number": p.get("id_proof_number"),
+            })
+        return jsonify({"pilgrims": out})
+    except Exception as exc:
+        # Log only branch/tab and the error; never leak sheet contents.
+        app.logger.warning("pilgrims lookup failed for branch=%s tab=%s: %s",
+                          branch, tab, exc)
+        return jsonify({"pilgrims": [], "error": "pilgrims unavailable"}), 200
+
+
 @app.route("/api/start", methods=["POST"])
 @login_required
 def api_start():
@@ -773,7 +808,6 @@ def api_start():
     inject = bool(body.get("inject"))
     inject_position = body.get("inject_position", DEFAULT_INJECT_POSITION)
     continue_race_count = body.get("continue_race_count")
-    continue_lead_ms = body.get("continue_lead_ms")
 
     # Bank (payment gateway): default to DEFAULT_GATEWAY when omitted, else it
     # must be one of the allowed banks (server-side source of truth).
@@ -818,8 +852,7 @@ def api_start():
     try:
         ok, error = start_run(
             branch, tab, no_ntp, show_aadhaar, inject, inject_position,
-            continue_race_count, gateway, env=run_env,
-            continue_lead_ms=continue_lead_ms
+            continue_race_count, gateway, env=run_env
         )
     except BranchError as exc:
         app.logger.warning("start request rejected: %s", exc)

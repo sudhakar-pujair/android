@@ -6,11 +6,10 @@
   "corpus_split_accepted": true,
   "terms_accepted": true,
   "continue_race_count": 5,
-  "continue_timeout_seconds": 20,
+  "continue_timeout_seconds": 50,
   "clock_probe_enabled": true,
   "clock_probe_samples": 30,
   "clock_probe_seconds": 3,
-  "clock_resync_lead_ms": 60000,
   "payment_remote_debugging_port": 9333,
   "booking_parameters": {
     "slot_id": 31,
@@ -21,7 +20,6 @@
   "sheet": {
     "doc": "1sAzfJlzPn2rGN-xxBLNDG41VtNvZS75uYSFQ7y7HjyE",
     "by_name": false,
-    "default_tab": "A1",
     "tabs": {
       "A1": 0,
       "A2": 1422445249,

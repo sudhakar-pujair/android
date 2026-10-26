@@ -125,7 +125,7 @@ body {
 .layout {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 460px 1fr;
   gap: 1.2rem;
   padding: 1.2rem 1.4rem;
   min-height: 0;            /* allow children to scroll instead of overflow */
@@ -159,6 +159,13 @@ body {
   margin-bottom: 0;
   padding-top: 1rem;
 }
+/* Inside a field-row (Settings tab), the Theme field is a normal column, so
+   drop the bottom-pinning margin/padding that would push it out of alignment
+   with the Retry times field beside it. */
+.field-row > .theme-field {
+  margin-top: 0;
+  padding-top: 0;
+}
 
 /* Output fills remaining height; the log grows to fill it. */
 .output {
@@ -175,6 +182,37 @@ body {
   color: var(--muted);
   font-weight: 700;
 }
+
+/* ---------- Tabs (Configuration / Settings) ---------- */
+.tabs {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0 0 1.1rem;
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  padding: 0.5rem 0.9rem;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.tab:hover { color: var(--fg); }
+.tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
 
 /* ---------- Fields ---------- */
 .field { margin-bottom: 1.05rem; }
@@ -203,6 +241,40 @@ body {
   word-break: break-all;
   user-select: all;
 }
+
+/* ---------- Pilgrims list (plain text rows) ---------- */
+.pilgrims { margin-top: 1.1rem; }
+.pilgrims-empty { color: var(--muted); font-size: 0.85rem; margin: 0.4rem 0; }
+.pilgrim-list { list-style: none; margin: 0; padding: 0; }
+.pilgrim {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0;
+  font-size: 0.9rem;
+}
+/* Fixed column widths so gender / age / aadhaar always start at the same
+   horizontal position in every row, regardless of name length or viewport.
+   The name is capped and ellipsised so it can never push the columns. */
+.pilgrim-name {
+  width: 11rem;
+  /* Flexible spacer: grows to push gender/age/aadhaar to the right edge, so
+     the name stays left and the three columns are right-aligned as a group. */
+  flex: 1 1 11rem;
+  margin-right: 0.4rem;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pilgrim-gender,
+.pilgrim-age,
+.pilgrim-id { color: var(--muted); white-space: nowrap; }
+/* Right-align each column so gender, age and aadhaar share a clean right edge
+   across every row (Male/Female and 2-digit ages no longer look ragged). */
+.pilgrim-gender { width: 3.6rem; text-align: right; }
+.pilgrim-age { width: 1.6rem; text-align: right; }
+.pilgrim-id { width: 7.5rem; flex: none; text-align: right; user-select: all; }
 
 select,
 input[type="number"] {
@@ -608,6 +680,31 @@ body.theme-light:not(.login-body) .card {
 
 body.theme-dark:not(.login-body) .card-title,
 body.theme-light:not(.login-body) .card-title { color: var(--neu-muted); }
+
+/* Tabs in the neumorphism themes: muted inactive, accent-highlighted active. */
+body.theme-dark:not(.login-body) .tabs,
+body.theme-light:not(.login-body) .tabs { border-bottom-color: var(--neu-shadow-dark); }
+body.theme-dark:not(.login-body) .tab,
+body.theme-light:not(.login-body) .tab { color: var(--neu-muted); }
+body.theme-dark:not(.login-body) .tab:hover,
+body.theme-light:not(.login-body) .tab:hover { color: var(--neu-fg); }
+body.theme-dark:not(.login-body) .tab.active,
+body.theme-light:not(.login-body) .tab.active {
+  color: var(--neu-accent, var(--accent));
+  border-bottom-color: var(--neu-accent, var(--accent));
+}
+
+/* Pilgrim rows: plain text in the neumorphism themes (no cards/buttons). */
+body.theme-dark:not(.login-body) .pilgrim-name,
+body.theme-light:not(.login-body) .pilgrim-name { color: var(--neu-fg); }
+body.theme-dark:not(.login-body) .pilgrim-gender,
+body.theme-light:not(.login-body) .pilgrim-gender,
+body.theme-dark:not(.login-body) .pilgrim-age,
+body.theme-light:not(.login-body) .pilgrim-age,
+body.theme-dark:not(.login-body) .pilgrim-id,
+body.theme-light:not(.login-body) .pilgrim-id,
+body.theme-dark:not(.login-body) .pilgrims-empty,
+body.theme-light:not(.login-body) .pilgrims-empty { color: var(--neu-muted); }
 
 body.theme-dark:not(.login-body) .field > label,
 body.theme-light:not(.login-body) .field > label,

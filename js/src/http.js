@@ -25,6 +25,31 @@ const BASE = 'https://tirupatibalaji.ap.gov.in';
 const BOOKING_PATH = '/dms/srivaniCurrentDayDarshanBooking';
 
 /**
+ * One shared keep-alive HTTPS agent for every booking-path request.
+ *
+ * Node's default global agent uses `keepAlive: false`, so each `https.request`
+ * opens a brand-new TCP+TLS connection and the server's `Connection: close`
+ * tears it down — every call pays a full handshake (~150-250 ms against TTD)
+ * before its first byte. This agent keeps established sockets in a free-socket
+ * pool so the `/dms/continue` race and the booking POST reuse already-handshaked
+ * sockets. `warmConnections()` pre-fills that pool a few seconds before release.
+ *
+ * `keepAliveMsecs: 15000` mirrors the Python ConnectionPool `max_idle_seconds`
+ * of 15 s — TTD reaps idle keep-alives, so a socket left idle longer is not
+ * reused. `maxSockets`/`maxFreeSockets` of 64 sit comfortably above any realistic
+ * `warm_count`/`continue_race_count` (10+1) so no racer queues behind a busy
+ * socket. `scheduling: 'lifo'` reuses the most-recently-released (freshest)
+ * socket first.
+ */
+const bookingAgent = new https.Agent({
+  keepAlive: true,
+  maxSockets: 64,
+  maxFreeSockets: 64,
+  keepAliveMsecs: 15000,
+  scheduling: 'lifo',
+});
+
+/**
  * Low-level HTTPS request. Never follows redirects. Returns the raw response
  * object with status, headers, and body (Buffer).
  *
@@ -56,6 +81,7 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
       port: parsed.port || 443,
       path: parsed.pathname + parsed.search,
       headers,
+      agent: bookingAgent, // reuse pooled keep-alive sockets (no per-call handshake)
       signal: signal || undefined, // abort the socket when the winner fires abort()
       // Never follow redirects
     };
@@ -312,6 +338,95 @@ export class Client {
    */
   call(method, path, body = null, nonce = null) {
     return this._callAttempt(method, path, body, nonce, 0);
+  }
+
+  /**
+   * Pre-establish `count` pooled TLS connections in parallel so the release-time
+   * snapshot, every /dms/continue racer and the booking POST all start on an
+   * already-handshaked socket. Best-effort: a warm-up failure is tallied and
+   * logged but NEVER thrown, so the run proceeds (connecting on demand) exactly
+   * as it would with warming disabled.
+   *
+   * Port of the Python `Client.warm_connections` / `ConnectionPool.warm`.
+   * No-op returning 0 when `count <= 0`. Warms against the benign host root
+   * (`GET /`), never a booking-sensitive endpoint, so it cannot trip TTD rate
+   * limiting. Connects by hostname (via applyDnsCache in _request) so TLS SNI,
+   * the Host header and cert validation stay correct and the warmed sockets are
+   * reusable by the real requests.
+   *
+   * @param {number} count  how many sockets to pre-warm
+   * @returns {Promise<number>}  the number of warm-ups that succeeded
+   */
+  async warmConnections(count) {
+    count = Math.trunc(Number(count) || 0);
+    if (count <= 0) return 0;
+
+    // Mirror Python's `timeout=min(self.timeout, 10.0)`.
+    const timeoutMs = Math.min(this.timeout, 10) * 1000;
+    const headers = {
+      Accept: 'text/html,application/xhtml+xml,*/*',
+      'ttd-auth-token': this.token,
+      'Cache-Control': 'no-cache, no-store, max-age=0',
+      Pragma: 'no-cache',
+    };
+    const url = BASE + '/';
+
+    // Fire all warm-up requests in parallel; read+discard each body (already
+    // drained by _request) so the socket reaches a message boundary and the
+    // agent returns it to the free-socket pool for reuse.
+    const results = await Promise.allSettled(
+      Array.from({ length: count }, () =>
+        _request('GET', url, headers, null, timeoutMs, null)
+      )
+    );
+
+    const errors = [];
+    let established = 0;
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        established += 1;
+      } else {
+        const reason = r.reason;
+        const kind = reason && reason.kind ? reason.kind : 'error';
+        errors.push(kind);
+      }
+    }
+
+    if (errors.length) {
+      ok(
+        `${errors.length} of ${count} connection warm-ups failed ` +
+          `(${[...new Set(errors)].sort().join(', ')}); ` +
+          'the remaining requests will connect on demand.'
+      );
+    }
+
+    // `ready` = sockets now sitting idle in the shared agent's free pool for
+    // this host; `established` = warm-ups that succeeded this call; `reuses` =
+    // sockets this warm call reused from an earlier warm (cosmetic, matches the
+    // Python message shape).
+    const freeForHost = bookingAgent.freeSockets || {};
+    const ready = Object.values(freeForHost).reduce(
+      (n, list) => n + (Array.isArray(list) ? list.length : 0),
+      0
+    );
+    ok(
+      `Connection pool warm: ${ready} ready ` +
+        `(${established} newly established, ${this._poolReuses || 0} reuses so far).`
+    );
+    return established;
+  }
+
+  /**
+   * Close every pooled keep-alive socket. Safe to call more than once.
+   * Mirrors the Python `Client.close()`. Without this the agent's idle sockets
+   * keep the Node event loop alive and the process hangs on exit.
+   */
+  close() {
+    try {
+      bookingAgent.destroy();
+    } catch {
+      // Destroying an already-destroyed agent must never raise.
+    }
   }
 
   /**
@@ -706,3 +821,7 @@ export class Client {
 // interpretation) can be unit-tested directly. Non-behavioural: the function
 // is unchanged and still used internally by continueNonceRace above.
 export { _formatContinueFailure };
+
+// Export the shared keep-alive agent so pre-warming, shutdown, and tests all
+// reference the exact same instance both request call sites use.
+export { bookingAgent };

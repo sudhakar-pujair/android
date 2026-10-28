@@ -1304,7 +1304,7 @@ function releaseInstantServerClock(releaseTime, serverClockOffset, extraSeconds 
  * @param {object} [payload]  booking payload for slotName injection
  * @param {Client} [client]  for 30s quota snapshot fetch
  */
-async function wait_for_release(releaseTime, serverClockOffset, payload = null, client = null, leadMs = 1000) {
+async function wait_for_release(releaseTime, serverClockOffset, payload = null, client = null, leadMs = 1000, warmLeadMs = 0, warmCount = 0) {
   const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec(releaseTime.trim());
   if (!m) {
     ok(`Unrecognized release time format: ${JSON.stringify(releaseTime)}. Use HH:MM:SS.`);
@@ -1379,6 +1379,10 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
   const interactive = process.stdout.isTTY;
   let lastShown = null;
   let slotFetched = false;
+  // Pre-establish pooled TLS connections once, shortly before release, so the
+  // release-time snapshot, every /dms/continue racer and the booking POST all
+  // start on an already-handshaked socket. Latched so it fires exactly once.
+  let poolWarmed = false;
 
   while (true) {
     const ts = serverTime();
@@ -1392,6 +1396,27 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     const rem_s = fireAt - ts;
     if (rem_s <= 0) break;
     const total = Math.floor(rem_s);
+
+    // Shortly before the target, open the pooled connections the release-time
+    // calls will use, so none of them pays a TCP+TLS handshake. Fires ONCE,
+    // best-effort: a failure logs and the requests simply connect on demand.
+    // Never fires inside the final 50 ms (rem_s > 0.05). Guard mirrors the
+    // Python port exactly. Disabled when warmLeadMs <= 0 or warmCount <= 0.
+    if (
+      !poolWarmed &&
+      warmLeadMs > 0 &&
+      warmCount > 0 &&
+      rem_s <= warmLeadMs / 1000 &&
+      rem_s > 0.05 &&
+      client
+    ) {
+      poolWarmed = true;
+      try {
+        await client.warmConnections(warmCount);
+      } catch (err) {
+        ok(`Connection warm-up failed (${err.message}); requests will connect on demand.`);
+      }
+    }
 
     // At 30 seconds remaining, fetch live quota snapshot and inject slotName.
     if (!slotFetched && rem_s <= 30.0 && client) {
@@ -2060,6 +2085,8 @@ async function submit(config, client, attemptFile, paymentFile, payload, {
   ntpServer = null,
   force = false,
   leadMs = 1000,
+  warmLeadMs = 0,
+  warmCount = 0,
   capture = null,
 } = {}) {
   configuredGateway(config); // validate gateway name early
@@ -2070,7 +2097,7 @@ async function submit(config, client, attemptFile, paymentFile, payload, {
     try {
       await _submit_once(
         config, client, attemptFile, paymentFile, payload,
-        { revealAadhaar, useNtp, ntpServer, leadMs, capture }
+        { revealAadhaar, useNtp, ntpServer, leadMs, warmLeadMs, warmCount, capture }
       );
     } catch (err) {
       if (err && err.name === 'PaymentError') {
@@ -2088,6 +2115,8 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   useNtp = true,
   ntpServer = null,
   leadMs = 1000,
+  warmLeadMs = 0,
+  warmCount = 0,
   capture = null,
 } = {}) {
   validate_declarations(config);
@@ -2101,7 +2130,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   // PHASE 2 — countdown (skipped when quota is already available and there is
   // no release time: prep_before_release returns release=null in that case).
   if (release) {
-    await wait_for_release(release, offset, payload, client, leadMs);
+    await wait_for_release(release, offset, payload, client, leadMs, warmLeadMs, warmCount);
   } else {
     ok('No release time to wait for; quota already available — booking immediately.');
   }
@@ -2579,6 +2608,7 @@ async function main() {
   }
 
   let capture = null;
+  let client = null;
   try {
     let configText;
     try {
@@ -2688,7 +2718,7 @@ async function main() {
     }
     payload.userId = loginUserId;
 
-    const client = new Client(token);
+    client = new Client(token);
 
     if (args.when) {
       await report_release(client, payload);
@@ -2705,12 +2735,34 @@ async function main() {
         if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
         return 1000;                                             // default
       })();
+      // Connection pre-warming (keep-alive TLS pooling). warm_lead_ms: how many
+      // ms before release to pre-establish sockets (default 3000, 0 disables).
+      // warm_count: how many sockets to warm (default continue_race_count + 1,
+      // 0 disables). Mirrors the Python newtab defaults.
+      const resolvedWarmLeadMs = (() => {
+        const cfg = config.warm_lead_ms;
+        if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
+        return 3000;                                             // default
+      })();
+      const resolvedWarmCount = (() => {
+        const cfg = config.warm_count;
+        if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) {
+          return Math.trunc(cfg);
+        }
+        // Default: continue_race_count + 1 (race_count default 3 when unset).
+        const rc = config.continue_race_count;
+        const raceCount =
+          typeof rc === 'number' && Number.isFinite(rc) && rc >= 1 ? Math.trunc(rc) : 3;
+        return raceCount + 1;
+      })();
       await submit(config, client, args.attemptFile, args.paymentFile, payload, {
         revealAadhaar: args.showAadhaar,
         useNtp: !args.noNtp,
         ntpServer: args.ntpServer || config.ntp_server || null,
         force: args.force,
         leadMs: resolvedLeadMs,
+        warmLeadMs: resolvedWarmLeadMs,
+        warmCount: resolvedWarmCount,
         capture,
       });
     }
@@ -2735,6 +2787,11 @@ async function main() {
     if (capture) {
       try { capture.finish(); } catch { /* ignore */ }
     }
+    // Close the shared keep-alive agent's pooled sockets so they do not keep
+    // the Node event loop alive after a run. Mirrors the Python Client.close().
+    if (client) {
+      try { client.close(); } catch { /* ignore */ }
+    }
   }
 }
 
@@ -2757,4 +2814,4 @@ if (
 // dispatch predicate and the N/A quota-gating logic directly without a live
 // run. Non-behavioural: the CLI entry point above is unchanged and these
 // symbols keep their internal definitions/usages.
-export { WLPG_PG_IDS, usesRazorpay, waitForQuota, prep_before_release };
+export { WLPG_PG_IDS, usesRazorpay, waitForQuota, prep_before_release, wait_for_release };

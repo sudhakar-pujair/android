@@ -27,6 +27,8 @@ Edit `srivani-config.json`:
 | `continue_race_count` | concurrent `/dms/continue` requests (default 5) |
 | `continue_timeout_seconds` | per-request timeout (50 — server can be slow at release) |
 | `continue_lead_ms` | fire `/dms/continue` this many ms before release (0 = at release) |
+| `warm_lead_ms` | pre-establish pooled TLS connections this many ms before release so release-time requests skip the handshake (default 3000; 0 disables) |
+| `warm_count` | how many sockets to pre-warm (default `continue_race_count + 1`; 0 disables) |
 | `booking_parameters` | `slot_id`, `slot_name`, `channel_type_id`, `darshan_type_id` |
 | `sheet` | Google Sheet id, default tab, and tab→gid map |
 

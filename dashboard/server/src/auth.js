@@ -16,10 +16,10 @@ import { logger } from './logging.js';
 // Primary account (env overrides). Defaults are insecure and intended only for
 // out-of-the-box local use.
 const APP_USERNAME = process.env.APP_USERNAME || 'admin';
-const APP_PASSWORD = process.env.APP_PASSWORD ?? 'password';
+const APP_PASSWORD = process.env.APP_PASSWORD ?? 'changeme';
 if (!process.env.APP_PASSWORD) {
   logger.warning(
-    "APP_PASSWORD is not set; using the default password 'password'. This is " +
+    "APP_PASSWORD is not set; using the default password 'changeme'. This is " +
     'insecure — set APP_PASSWORD before exposing the app beyond localhost.'
   );
 }

@@ -47,7 +47,7 @@ async function authedAgent(app) {
     .post('/login')
     .set('Accept', 'application/json')
     .type('form')
-    .send({ username: 'admin', password: 'password' });
+    .send({ username: 'admin', password: 'changeme' });
   assert.equal(res.status, 200);
   return agent;
 }

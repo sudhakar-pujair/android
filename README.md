@@ -45,76 +45,154 @@ The Express server reads the engine's `js/srivani-config.json` and reuses
 `js/src/sheetSource.js` for sheet parsing. It never modifies anything under
 `js/`; it only reads config and runs the engine.
 
-## Requirements
+## Prerequisites
 
-- **Node.js 18+** (the engine and server are ESM).
-- A graphical desktop session for the payment step — the checkout opens a
-  **visible browser** you pay in. On a headless server use a desktop, X
-  forwarding, or a virtual display (xvfb), or set `"open_payment_page": false`
-  in `js/srivani-config.json`.
-- **Playwright + Chromium** for the engine's browser automation
-  (`cd js && npm run setup`).
+Install these before anything else:
+
+- **Node.js 18 or newer** and **npm** (the engine and server are ESM).
+  - macOS: `brew install node`
+  - Ubuntu/Debian: `sudo apt-get install -y nodejs npm`
+  - Verify: `node --version` (must print v18+).
+- **git** (to clone the repo).
+- **A desktop session with a visible browser** for the payment step. The
+  checkout opens a real browser window you pay in by hand. On a headless server
+  you need a desktop, X-forwarding, VNC, or a virtual display (xvfb) — or set
+  `"open_payment_page": false` in `js/srivani-config.json` to skip opening it.
+- **Google Chrome** (or Chromium/Edge) for the payment checkout.
 
 ## Install
+
+### Option 1 — one command (recommended)
 
 From the repo root:
 
 ```sh
-./install.sh            # installs the dashboard stack and engine deps
+./install.sh
 ```
 
-Or manually:
+This installs the dashboard dependencies, builds the React client, and sets up
+the engine with Playwright + Chromium. Safe to re-run.
+
+### Option 2 — manual, step by step
 
 ```sh
-# Web UI (Express server + React client, then build the client bundle)
+# 1. Install + build the web UI (Express server + React client)
 cd dashboard
-npm run install:all
-npm run build
+npm run install:all        # installs server and client dependencies
+npm run build              # builds the React client into client/dist
+cd ..
 
-# Booking engine
-cd ../js
+# 2. Install the booking engine and its browser
+cd js
 npm install
-npx playwright install chromium   # or: npm run setup
+npx playwright install chromium   # (same as: npm run setup)
+cd ..
 ```
 
-## Run the web UI
+## Configure
 
-```sh
-cd dashboard
+All booking settings live in **`js/srivani-config.json`**. Open it and set the
+fields for your booking:
 
-# With login protection (recommended):
-APP_USERNAME=admin APP_PASSWORD=yourpass \
-  APP_SECRET_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))") \
-  npm start
-# then open http://127.0.0.1:5001
-
-# Or plainly (uses the built-in default login admin/password — insecure):
-npm start
+```jsonc
+{
+  "darshan_date": "today",            // "today" or "DD-MMM-YYYY"
+  "darshan_price_per_person": 500,    // per-person darshan price (INR)
+  "donation_per_person": 10000,       // per-person donation (INR)
+  "indian_citizenship_declared": true,// required legal declarations — must be true
+  "corpus_split_accepted": true,
+  "terms_accepted": true,
+  "continue_race_count": 10,          // concurrent /dms/continue attempts at release (1-100)
+  "continue_timeout_seconds": 30,     // per-request timeout (server is slow at release)
+  "continue_lead_ms": 100,            // fire /dms/continue this many ms before release
+  "booking_parameters": {
+    "slot_id": 31,
+    "slot_name": null,
+    "channel_type_id": 100002,
+    "darshan_type_id": 100077
+  },
+  "sheet": {
+    "doc": "<your Google Sheet ID>",  // the published sheet holding pilgrims + logins
+    "default_tab": "A1",
+    "tabs": { "A1": 0, "A2": 1422445249 /* tab name -> gid */ }
+  }
+}
 ```
 
-Environment variables:
+**Pilgrims and login accounts come from the Google Sheet** named by `sheet.doc`:
+
+- Each booking tab (`A1`, `A2`, …) lists the pilgrims (columns: `name`, `age`,
+  `gender`, `id_proof_type`, `id_proof_number`) plus that tab's `UPI ID`.
+- A dedicated **`Usernames`** tab holds the TTD login accounts (column A =
+  username/email, column B = password). The UI's username dropdown and the
+  per-tab login come from here. Passwords are read server-side and passed to the
+  engine via environment only — never shown in the UI, never logged.
+
+To point at a different sheet, change `sheet.doc` (and the `tabs` gid map if the
+tab layout differs).
+
+### Login protection (set before exposing the app)
+
+The web UI has its own login, separate from the TTD accounts. Configure it with
+environment variables:
 
 | Var | Meaning | Default |
 |---|---|---|
-| `PORT` | port the Express service listens on | `5001` |
-| `HOST` | bind address | `127.0.0.1` |
-| `APP_USERNAME` / `APP_PASSWORD` | primary login account | `admin` / `password` |
-| `APP_SECRET_KEY` | signs session cookies (set it so logins survive restarts) | random per start |
+| `APP_USERNAME` / `APP_PASSWORD` | dashboard login | `admin` / `changeme` |
+| `APP_SECRET_KEY` | signs session cookies so logins survive restarts | random per start |
+| `PORT` | port the web server listens on | `5001` |
+| `HOST` | bind address (`127.0.0.1` = local only; `0.0.0.0` only behind a firewall) | `127.0.0.1` |
 | `NODE_BIN` | Node binary used to spawn the engine | `node` on `PATH` |
 | `JS_DIR` | override the engine directory | `<repo>/js` |
-| `CLIENT_DIST` | override the built React bundle served by Express | `dashboard/client/dist` |
+| `CLIENT_DIST` | override the built React bundle served | `dashboard/client/dist` |
 
-### Payment checkout browser
+Generate a secret key:
 
-Booking opens the bank payment page in a **debuggable Chrome** that the engine
-attaches to over the DevTools port (default `9333`). Start it before booking:
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+## Run
+
+### 1. Start a debuggable Chrome for the payment step
+
+Booking opens the bank payment page in a Chrome the engine attaches to over the
+DevTools port (default `9333`). Start it first:
 
 ```sh
 ./start-chrome-debug.sh        # launches Chrome with --remote-debugging-port=9333
 ```
 
-The web UI also auto-starts this helper before a run and refuses to book if a
-debuggable browser can't be brought up, so no unpayable order is created.
+(The web UI also auto-starts this before a run and refuses to book if it can't,
+so no unpayable order is ever created.)
+
+### 2. Start the web UI
+
+**Easiest — the process controller** (runs detached; survives Ctrl+C and closing
+the terminal):
+
+```sh
+./run.sh start       # start in the background
+./run.sh status      # check it
+./run.sh stop        # stop it
+./run.sh restart     # restart
+./run.sh logs        # tail the server logs
+```
+
+**Or run it in the foreground**, with login protection:
+
+```sh
+cd dashboard
+APP_USERNAME=admin APP_PASSWORD=your-strong-password \
+  APP_SECRET_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))") \
+  npm start
+```
+
+Then open **http://127.0.0.1:5001** and log in. Pick a sheet tab, bank, and
+username, click **Start**, and complete the payment in the browser that opens.
+
+> Running plainly (`npm start` with no env vars) uses the insecure default login
+> `admin` / `changeme` — fine for localhost, never for an exposed host.
 
 ## Dev mode
 

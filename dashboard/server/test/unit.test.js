@@ -17,8 +17,8 @@ import { parseCursor, formatLineFrame, formatEndFrame } from '../src/routes/stre
 
 // ---------------- checkCredentials ----------------
 
-test('checkCredentials: admin/password default works', () => {
-  assert.equal(checkCredentials('admin', 'password'), true);
+test('checkCredentials: admin/changeme default works', () => {
+  assert.equal(checkCredentials('admin', 'changeme'), true);
 });
 
 test('checkCredentials: muneeswar_9146 extra account works', () => {
@@ -30,12 +30,12 @@ test('checkCredentials: wrong password fails', () => {
 });
 
 test('checkCredentials: wrong username fails', () => {
-  assert.equal(checkCredentials('nobody', 'password'), false);
+  assert.equal(checkCredentials('nobody', 'changeme'), false);
 });
 
 test('checkCredentials: cross combos fail (no early exit leak)', () => {
   assert.equal(checkCredentials('admin', 'Qweasd@12345'), false);
-  assert.equal(checkCredentials('muneeswar_9146', 'password'), false);
+  assert.equal(checkCredentials('muneeswar_9146', 'changeme'), false);
 });
 
 test('checkCredentials: empty/falsy coerced to empty string', () => {

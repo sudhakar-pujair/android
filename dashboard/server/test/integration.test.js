@@ -65,7 +65,7 @@ async function authedAgent(app) {
     .post('/login')
     .set('Accept', 'application/json')
     .type('form')
-    .send({ username: 'admin', password: 'password' });
+    .send({ username: 'admin', password: 'changeme' });
   assert.equal(res.status, 200);
   return agent;
 }
@@ -107,7 +107,7 @@ test('POST /login success (JSON) sets cookie and returns redirect', async () => 
     .post('/login')
     .set('Accept', 'application/json')
     .type('form')
-    .send({ username: 'admin', password: 'password' });
+    .send({ username: 'admin', password: 'changeme' });
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { ok: true, redirect: '/' });
   assert.ok(res.headers['set-cookie']);
@@ -119,7 +119,7 @@ test('POST /login success honors a safe next', async () => {
     .post('/login')
     .set('Accept', 'application/json')
     .type('form')
-    .send({ username: 'admin', password: 'password', next: '/dashboard' });
+    .send({ username: 'admin', password: 'changeme', next: '/dashboard' });
   assert.equal(res.body.redirect, '/dashboard');
 });
 
@@ -129,7 +129,7 @@ test('POST /login ignores an unsafe next', async () => {
     .post('/login')
     .set('Accept', 'application/json')
     .type('form')
-    .send({ username: 'admin', password: 'password', next: '//evil.com' });
+    .send({ username: 'admin', password: 'changeme', next: '//evil.com' });
   assert.equal(res.body.redirect, '/');
 });
 

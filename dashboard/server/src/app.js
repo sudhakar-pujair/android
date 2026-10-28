@@ -66,7 +66,7 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
 
   // API + stream routers, gated with JSON 401 when unauthenticated. This
   // includes /api/pilgrims (the one documented divergence from Flask).
-  app.use('/api', requireAuth, createApiRouter({ runner, sheet: deps.sheet }));
+  app.use('/api', requireAuth, createApiRouter({ runner, state, sheet: deps.sheet }));
   app.use('/stream', requireAuth, createStreamRouter({ state }));
 
   // Static assets (does not intercept the routes mounted above).

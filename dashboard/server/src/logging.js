@@ -15,7 +15,12 @@ import { createStream } from 'rotating-file-stream';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const LOG_DIR = path.join(__dirname, 'logs');
+// All logs live under one directory at the project root: <repo>/logs.
+// dashboard/server/src -> up three levels to the repo root, then logs/server.
+// Overridable with LOG_ROOT (absolute path) for non-standard layouts.
+const LOG_ROOT =
+  process.env.LOG_ROOT || path.resolve(__dirname, '..', '..', '..', 'logs');
+const LOG_DIR = path.join(LOG_ROOT, 'server');
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
 const rfsOptions = { size: '5M', maxFiles: 5 };

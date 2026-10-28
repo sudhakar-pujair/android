@@ -6,6 +6,8 @@
  * so tests can substitute fakes; the real implementations are the defaults.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 import { spawn as realSpawn } from 'node:child_process';
 import {
@@ -13,12 +15,71 @@ import {
   BranchError,
   ALLOWED_GATEWAYS,
   NODE_BIN,
+  PROJECT_ROOT,
   loadBranchConfig,
 } from './config.js';
 import { logger } from './logging.js';
 import { ensureCheckoutBrowser as realEnsureCheckoutBrowser } from './chrome.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Marker files the engine writes in the branch dir. When present from a prior
+// run they trip the engine's "Attempt already exists" guard. On every Start we
+// MOVE (not delete) any that exist into <branch>/log/srivani-log/ with a
+// timestamp, so a fresh run is never blocked and the old markers are retained
+// for review. These names match the engine's DEFAULT_ATTEMPT_FILE /
+// DEFAULT_PAYMENT_FILE (and their lockfiles).
+const MARKER_NAMES = [
+  'srivani-attempt.json',
+  'srivani-payment.json',
+  '.srivani-attempt.json.lock',
+  '.srivani-payment.json.lock',
+];
+
+/**
+ * Move any existing booking marker files out of the branch dir into
+ * <branch>/log/srivani-log/ before a run, so the engine's "Attempt already
+ * exists" guard never blocks a fresh Start. Markers are MOVED (archived with a
+ * UTC timestamp prefix), never deleted, so a prior attempt can still be
+ * reviewed. Best-effort: any failure is logged and does not abort the start
+ * (the engine's own guard remains the backstop).
+ *
+ * @param {string} branch
+ * @returns {string[]} archived destination paths (for logging/tests)
+ */
+export function archiveMarkers(branch) {
+  const dir = BRANCHES[branch];
+  if (!dir) return [];
+  // Archive into the single root logs dir (<repo>/logs/srivani-log), matching
+  // the engine's own archive location. PROJECT_ROOT comes from config.js.
+  const archiveDir = process.env.LOG_ROOT
+    ? path.join(path.resolve(process.env.LOG_ROOT), 'srivani-log')
+    : path.join(PROJECT_ROOT, 'logs', 'srivani-log');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const moved = [];
+  for (const name of MARKER_NAMES) {
+    const src = path.join(dir, name);
+    let exists = false;
+    try {
+      // lstat so a symlink marker (mid-flight) is also detected.
+      fs.lstatSync(src);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (!exists) continue;
+    try {
+      fs.mkdirSync(archiveDir, { recursive: true });
+      const dest = path.join(archiveDir, `${stamp}-${name}`);
+      fs.renameSync(src, dest);
+      moved.push(dest);
+      logger.info(`archived booking marker ${name} -> ${dest}`);
+    } catch (err) {
+      logger.warning(`could not archive booking marker ${name}: ${err.message || err}`);
+    }
+  }
+  return moved;
+}
 
 /**
  * Validate inputs and build the argv list for the js engine (Node). Matches
@@ -175,6 +236,11 @@ export function createRunner(state, deps = {}) {
     if (state.running) {
       return { ok: false, error: 'a run is already in progress' };
     }
+
+    // Move any leftover markers from a prior run into log/srivani-log/ so the
+    // engine's "Attempt already exists" guard does not block this fresh Start.
+    // Archived (not deleted), so a prior attempt can still be reviewed.
+    archiveMarkers(branch);
 
     // Fresh transcript for this run.
     state.lines = [];

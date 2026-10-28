@@ -48,8 +48,23 @@ function _rawConfig(branch) {
  * @param {object} opts.runner     { startRun, stopRun }
  * @param {object} [opts.sheet]    overrides for sheet functions (tests)
  */
-export function createApiRouter({ runner, sheet = {} }) {
+export function createApiRouter({ runner, state = null, sheet = {} }) {
   const router = express.Router();
+
+  // ---- GET /status: the server's true current run state ----
+  // Lets a freshly loaded / reconnected UI re-sync the Start/Stop button state
+  // with the actual server, instead of assuming nothing is running. Without
+  // this, a page reload during an active run leaves Stop disabled and Start
+  // enabled, so a user hits "a run is already in progress" with no way to stop.
+  router.get('/status', (req, res) => {
+    const running = !!(state && state.running);
+    return res.json({
+      running,
+      finished: !!(state && state.finished),
+      runId: state ? state.runId : 0,
+      lineCount: state && Array.isArray(state.lines) ? state.lines.length : 0,
+    });
+  });
 
   const loadUsernames = sheet.loadUsernames || realSheet.loadUsernames;
   const fetchRows = sheet.fetchRows || realSheet.fetchRows;

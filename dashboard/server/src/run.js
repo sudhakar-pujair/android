@@ -1,0 +1,256 @@
+/**
+ * Argv construction + run lifecycle.
+ *
+ * Port of server/app.py's build_argv, start_run, _reader, and stop_run. The
+ * spawn function and ensureCheckoutBrowser are injectable (via createRunner)
+ * so tests can substitute fakes; the real implementations are the defaults.
+ */
+
+import readline from 'node:readline';
+import { spawn as realSpawn } from 'node:child_process';
+import {
+  BRANCHES,
+  BranchError,
+  ALLOWED_GATEWAYS,
+  NODE_BIN,
+  loadBranchConfig,
+} from './config.js';
+import { logger } from './logging.js';
+import { ensureCheckoutBrowser as realEnsureCheckoutBrowser } from './chrome.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Validate inputs and build the argv list for the js engine (Node). Matches
+ * server/app.py build_argv 1:1. Raises BranchError on an unknown branch/tab,
+ * an out-of-range race count or continue lead, or an invalid gateway.
+ */
+export function buildArgv(
+  branch,
+  tab,
+  no_ntp,
+  show_aadhaar,
+  inject,
+  inject_position,
+  continue_race_count = null,
+  gateway = null,
+  continue_lead_ms = null
+) {
+  if (!(branch in BRANCHES)) {
+    throw new BranchError(`invalid branch: '${branch}'`);
+  }
+
+  const config = loadBranchConfig(branch);
+
+  if (!config.tabs.includes(tab)) {
+    throw new BranchError(`invalid tab: '${tab}'`);
+  }
+
+  const argv = [
+    NODE_BIN,
+    'src/srivaniBooking.js',
+    '--config',
+    'srivani-config.json',
+    '--submit',
+    '--tab',
+    tab,
+  ];
+  if (no_ntp) argv.push('--no-ntp');
+  if (show_aadhaar) argv.push('--show-aadhaar');
+  // inject / inject_position are accepted but ignored: --inject is never passed.
+  if (branch === 'js' && continue_race_count != null) {
+    const count = _toInt(continue_race_count);
+    if (count === null || count < 1 || count > 100) {
+      throw new BranchError('Retry times must be an integer between 1 and 100');
+    }
+    argv.push('--continue-race-count', String(count));
+  }
+  if (branch === 'js' && continue_lead_ms != null) {
+    const lead = _toInt(continue_lead_ms);
+    if (lead === null || lead < 0 || lead > 10000) {
+      throw new BranchError('continue lead (ms) must be an integer between 0 and 10000');
+    }
+    argv.push('--lead-ms', String(lead));
+  }
+  if (gateway != null) {
+    if (!ALLOWED_GATEWAYS.includes(gateway)) {
+      throw new BranchError(`invalid bank: '${gateway}'`);
+    }
+    argv.push('--gateway', gateway);
+  }
+  return argv;
+}
+
+/**
+ * Parse an integer with Python int()-like strictness for the UI inputs: accepts
+ * a safe integer Number, or a string that is exactly an optionally-signed run
+ * of digits. Returns null when not an integer.
+ */
+function _toInt(value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) return null;
+    const n = Number.parseInt(trimmed, 10);
+    return Number.isNaN(n) ? null : n;
+  }
+  return null;
+}
+
+/**
+ * Create a runner bound to a RunState and injectable deps. Exposes startRun and
+ * stopRun. `deps.spawn` and `deps.ensureCheckoutBrowser` default to the real
+ * implementations.
+ */
+export function createRunner(state, deps = {}) {
+  const spawn = deps.spawn || realSpawn;
+  const ensureCheckoutBrowser = deps.ensureCheckoutBrowser || realEnsureCheckoutBrowser;
+
+  /** Drain the child's combined output line-by-line into the transcript. */
+  function attachReader(child, runId) {
+    const feed = (line) => {
+      if (state.runId !== runId) return; // superseded run
+      state.append(line.replace(/\n$/, ''));
+    };
+    if (child.stdout) {
+      readline.createInterface({ input: child.stdout }).on('line', feed);
+    }
+    if (child.stderr) {
+      readline.createInterface({ input: child.stderr }).on('line', feed);
+    }
+    const onEnd = (code) => {
+      if (state.runId !== runId) return;
+      const exitCode = code == null ? null : code;
+      state.finish(exitCode);
+      if (exitCode === 0) {
+        logger.info(`run ${runId} finished with exit code 0`);
+      } else {
+        logger.warning(`run ${runId} exited with code ${exitCode}`);
+      }
+    };
+    child.on('exit', onEnd);
+  }
+
+  /**
+   * Start the branch's book script. Returns {ok, error}. `env`, when given, is
+   * merged onto process.env for the child (e.g. TTD_USERNAME/TTD_PASSWORD). It
+   * is never logged; only the argv is logged, and the password is never on argv.
+   *
+   * Ordering matches Flask: ensureCheckoutBrowser runs BEFORE the running check.
+   */
+  async function startRun(
+    branch,
+    tab,
+    no_ntp,
+    show_aadhaar,
+    inject,
+    inject_position,
+    continue_race_count = null,
+    gateway = null,
+    env = null,
+    continue_lead_ms = null
+  ) {
+    // build_argv may throw BranchError; the caller maps it to 400.
+    const argv = buildArgv(
+      branch,
+      tab,
+      no_ntp,
+      show_aadhaar,
+      inject,
+      inject_position,
+      continue_race_count,
+      gateway,
+      continue_lead_ms
+    );
+
+    // Ensure the payment checkout browser is live BEFORE we create any order.
+    const browser = await ensureCheckoutBrowser(branch);
+    if (!browser.ok) {
+      return { ok: false, error: browser.error };
+    }
+
+    // Single-threaded critical section (Node JS thread).
+    if (state.running) {
+      return { ok: false, error: 'a run is already in progress' };
+    }
+
+    // Fresh transcript for this run.
+    state.lines = [];
+    state.finished = false;
+    state.exitCode = null;
+    state.runId += 1;
+    const runId = state.runId;
+
+    let child;
+    try {
+      child = spawn(argv[0], argv.slice(1), {
+        cwd: BRANCHES[branch],
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: env ? { ...process.env, ...env } : process.env,
+      });
+    } catch (exc) {
+      logger.error(`failed to start process ${JSON.stringify(argv)}: ${exc}`);
+      return { ok: false, error: `failed to start process: ${exc.message || exc}` };
+    }
+
+    state.process = child;
+    state.running = true;
+
+    logger.info(`run ${runId} started: branch=${branch} tab=${tab} argv=${JSON.stringify(argv)}`);
+    attachReader(child, runId);
+    return { ok: true, error: null };
+  }
+
+  /** Wait up to `ms` for the child to exit; resolves true if it exited. */
+  function waitForExit(child, ms) {
+    return new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve(true);
+        return;
+      }
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        child.removeListener('exit', onExit);
+        resolve(val);
+      };
+      const onExit = () => finish(true);
+      const timer = setTimeout(() => finish(false), ms);
+      child.once('exit', onExit);
+    });
+  }
+
+  /**
+   * Terminate the running process. SIGINT -> ~5s -> SIGTERM -> ~3s -> SIGKILL.
+   * Returns {ok, message}.
+   */
+  async function stopRun() {
+    const child = state.process;
+    const running = state.running;
+
+    if (!running || child == null) {
+      return { ok: false, message: 'no run is in progress' };
+    }
+
+    try {
+      child.kill('SIGINT');
+    } catch {
+      return { ok: true, message: 'stopped' };
+    }
+    if (await waitForExit(child, 5000)) {
+      return { ok: true, message: 'stopped' };
+    }
+    child.kill('SIGTERM');
+    if (await waitForExit(child, 3000)) {
+      return { ok: true, message: 'stopped' };
+    }
+    child.kill('SIGKILL');
+    return { ok: true, message: 'stopped' };
+  }
+
+  return { startRun, stopRun };
+}

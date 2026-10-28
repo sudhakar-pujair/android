@@ -40,6 +40,29 @@ export function logRoot() {
   return path.resolve(__dirname, '..', '..', 'logs');
 }
 
+/**
+ * Current time as an IST ISO-8601 string matching Python's
+ * datetime.now(IST).isoformat(), e.g. "2026-10-08T13:03:03.565000+05:30".
+ *
+ * IST is UTC+05:30. Computed by shifting the epoch by +19800s and reading UTC
+ * fields on the shifted Date, then appending the "+05:30" offset. JavaScript's
+ * Date has millisecond precision only, so microseconds are padded with three
+ * trailing zeros ("565" -> "565000") to match Python's 6-digit microsecond
+ * field in the state marker files (srivani-attempt.json / srivani-payment.json).
+ * @returns {string}
+ */
+export function nowIstIso() {
+  const now = Date.now();
+  const ist = new Date(now + 19800 * 1000);
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  const micros = `${p(now % 1000, 3)}000`; // ms -> 6-digit microseconds
+  return (
+    `${ist.getUTCFullYear()}-${p(ist.getUTCMonth() + 1)}-${p(ist.getUTCDate())}` +
+    `T${p(ist.getUTCHours())}:${p(ist.getUTCMinutes())}:${p(ist.getUTCSeconds())}` +
+    `.${micros}+05:30`
+  );
+}
+
 let _stepCount = 0;
 
 /**

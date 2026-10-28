@@ -18,7 +18,7 @@ import {
   UNCERTAIN_BOOKING_CONN,
   UNCERTAIN_BOOKING_HTTP,
 } from './errors.js';
-import { step, ok, logRoot } from './log.js';
+import { step, ok, logRoot, nowIstIso } from './log.js';
 import { Client } from './http.js';
 import { RunCapture } from './collectPaymentApi.js';
 import { prefetchAll, applyDnsCache } from './dns.js';
@@ -1930,7 +1930,7 @@ async function initiate_payment(client, config, bank, bookingResult, paymentFile
   const orderId = bookingResult.orderId.trim();
   const body = { ...fields, orderId };
   const record = {
-    created_at: new Date().toISOString(),
+    created_at: nowIstIso(),
     orderId,
     state: 'payment_initiation_may_have_been_sent',
     paymentGatewayName: gateway,
@@ -2167,6 +2167,30 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     throw new BookingError('Continue did not return SUCCESS and a fresh paymentNonce.');
   }
 
+  // ---- Measure the actual quota-open gap (observed, not a probe) ----
+  // We just learned the quota is actually open: /dms/continue returned SUCCESS
+  // with a nonce. Compare the instant that happened (on TTD's own clock) to the
+  // PUBLISHED quotaReleaseTime instant (extraSeconds = 0). A NEGATIVE gap means
+  // the backend opened EARLY (before the published time); positive means late.
+  // This reads only the response we already needed — it adds no extra hit — and
+  // lets you tune continue_lead_ms from real evidence instead of guessing.
+  const publishedInstant = releaseInstantServerClock(liveRelease, offset, 0);
+  if (Number.isFinite(publishedInstant)) {
+    const gapMs = Math.round((serverNow() - publishedInstant) * 1000);
+    const when =
+      gapMs < 0
+        ? `${-gapMs} ms EARLY (backend opened before the published time)`
+        : gapMs > 0
+        ? `${gapMs} ms late`
+        : 'exactly on time';
+    ok(
+      `Quota-open gap: /dms/continue first succeeded ${when} vs published ` +
+        `${liveRelease} IST (release ${gapMs >= 0 ? '+' : ''}${gapMs} ms, TTD clock; ` +
+        'measured after the response, so it includes ~1 network RTT — the true ' +
+        'open is a bit earlier than shown). Tune continue_lead_ms from this over several runs.'
+    );
+  }
+
   // Step B: exclusive attempt guard BEFORE the booking POST
   const fingerprint = crypto
     .createHash('sha256')
@@ -2175,7 +2199,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     ))
     .digest('hex');
   createPrivateJson(attemptFile, {
-    created_at: new Date().toISOString(),
+    created_at: nowIstIso(),
     payload_sha256: fingerprint,
     state: 'submission_may_have_been_sent_check_response_and_TTD_history',
   });
@@ -2189,7 +2213,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   process.stdout.write('---------------------------------------------------------------\n');
 
   const outcome = booking_outcome(result);
-  const record = { created_at: new Date().toISOString(), state: outcome };
+  const record = { created_at: nowIstIso(), state: outcome };
   if (outcome === 'success') {
     record.orderId = result.orderId.trim();
   }

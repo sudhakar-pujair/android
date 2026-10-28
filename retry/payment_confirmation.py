@@ -15,6 +15,9 @@ TTD = "https://tirupatibalaji.ap.gov.in"
 PAYTM = "https://securegw.paytm.in"
 STATUS_PATH = "/theia/v1/transactionStatus"
 CALLBACK_PATH = "/wlpgpayment/getPaymentResponsePaytm"
+# Razorpay (page-driven) finalize endpoint the TTD page itself POSTs after the
+# Razorpay overlay reports success; we only observe its request/response.
+RAZOR_FINALIZE_PATH = "/wlpgpayment/getPaymentResponseRazor"
 MAX_BODY = 65536
 MATCH_FIELDS = ("ORDERID", "MID", "TXNID")
 
@@ -40,6 +43,27 @@ def endpoint(url, origin, path):
         return parsed
     except ValueError:
         return None
+
+
+def srivani_acknowledgement(location, order_id, amount):
+    """True only for the Srivani current-day acknowledgement of this order/amount.
+
+    Shared by the Paytm (302 Location header) and the Razorpay (page-provided
+    redirectUrl) completion paths. The HAR's Razorpay redirectUrl encodes the
+    fragment separators as %2F, so the fragment is unquoted before splitting;
+    that same unquote is harmless for the Paytm form (plain '/').
+    """
+    if (not isinstance(location, str) or len(location) > 16384 or "\\" in location
+            or any(ord(c) <= 32 for c in location)):
+        return False
+    parsed = endpoint(urllib.parse.urljoin(TTD + RAZOR_FINALIZE_PATH, location or ""),
+                      TTD, "/index.html")
+    if parsed is None or parsed.query:
+        return False
+    parts = urllib.parse.unquote(parsed.fragment).split("/")
+    # `amount` is the already-normalized Decimal rupee value (money()).
+    return (len(parts) >= 4 and parts[:2] == ["", "acknowledgement_Srivani_currentday"]
+            and parts[2] == order_id and money(parts[3]) == amount)
 
 
 def unique_json(body):
@@ -234,6 +258,128 @@ class PaymentCompletion:
                 body = response.body()
             self.observe(request.url, request.method, response.status, request.headers,
                          request.post_data, response.headers, body)
+        except (ValueError, TypeError, UnicodeError, AttributeError):
+            # Bad/unfamiliar evidence cannot promote a payment to success.
+            return
+        except Exception:
+            # A closing browser can make response bytes unavailable. Retain the
+            # last observed evidence and the existing booking/payment guards.
+            return
+
+
+class RazorpayCompletion:
+    """Observe a page-driven Razorpay completion without sending any request.
+
+    The authenticated TTD page (not this code) POSTs
+    ``/wlpgpayment/getPaymentResponseRazor`` after the Razorpay overlay reports
+    success. Completion here means: that finalize request carried THIS order and
+    amount, returned HTTP 200, and its JSON body (parsed with duplicate-key
+    rejection) is ``status == "SUCCESS"`` with a ``redirectUrl`` that validates
+    as the Srivani current-day acknowledgement for the same order and amount.
+
+    Like ``PaymentCompletion`` this is passive: it issues no HTTP request, and
+    an HTTP 200/overlay alone is not settlement or a darshan receipt.
+    """
+    def __init__(self, order_id, amount, on_update=None):
+        if not isinstance(order_id, str) or not order_id or money(amount) is None:
+            raise ValueError("Payment observation requires the new order and amount.")
+        self.order_id, self.amount = order_id, money(amount)
+        self.on_update = on_update
+        self.matched = False
+        self.conflict = False
+        self.last_snapshot = None
+        self.retry_snapshot = None
+        self.retry_at = 0.0
+        self.save_warning = False
+
+    def snapshot(self):
+        if not self.matched and not self.conflict:
+            return None
+        state = ("payment_confirmation_conflict" if self.conflict else
+                 "payment_completion_observed")
+        return {"state": state, "confirmation": {
+            "source": "checkout_browser", "gateway": "Razorpay",
+            "gateway_status": "SUCCESS", "response_code": "SUCCESS",
+            "amount": format(self.amount, ".2f"), "currency": "INR",
+            "ttd_callback_acknowledged": self.matched and not self.conflict,
+            "receipt_verified": False,
+        }}
+
+    def publish(self, *, force=False):
+        """Deliver the latest evidence; acknowledge it only after a successful save.
+
+        Mirrors ``PaymentCompletion.publish``: ``on_update`` returning False
+        requests a bounded local retry; no HTTP request is ever retried.
+        """
+        snapshot = self.snapshot()
+        if snapshot is None or snapshot == self.last_snapshot:
+            return True
+        if not force and snapshot == self.retry_snapshot and time.monotonic() < self.retry_at:
+            return False
+        try:
+            saved = self.on_update is None or self.on_update(self.snapshot()) is not False
+        except OSError:
+            saved = False
+        if saved:
+            self.last_snapshot = snapshot
+            self.retry_snapshot = None
+            self.retry_at = 0.0
+            self.save_warning = False
+            return True
+        self.retry_snapshot = snapshot
+        self.retry_at = time.monotonic() + 1.0
+        if not self.save_warning:
+            print("Could not save payment completion evidence; the existing payment guard is retained. "
+                  "The local save will be retried while checkout is open.", flush=True)
+            self.save_warning = True
+        return False
+
+    def observe(self, url, method, status, request_body, response_body):
+        """Consume a finalize response already made by the page; stay unknown on junk."""
+        try:
+            self._observe(url, method, status, request_body, response_body)
+        except (ValueError, TypeError, UnicodeError, AttributeError, RecursionError):
+            return
+
+    def _observe(self, url, method, status, request_body, response_body):
+        if method != "POST" or status != 200:
+            return
+        parsed = endpoint(url, TTD, RAZOR_FINALIZE_PATH)
+        if parsed is None or parsed.query or parsed.fragment:
+            return
+        # Correlate the finalize REQUEST against this order/amount so a stray
+        # finalize for a different order cannot promote our payment.
+        if not isinstance(request_body, (str, bytes)) or len(request_body) > MAX_BODY:
+            return
+        request = unique_json(request_body)
+        if (not isinstance(request, dict) or request.get("orderId") != self.order_id
+                or money(request.get("amount")) != self.amount
+                or not isinstance(request.get("razorpay_order_id"), str)
+                or not request["razorpay_order_id"]):
+            return
+        if not isinstance(response_body, (str, bytes)) or len(response_body) > MAX_BODY:
+            return
+        data = unique_json(response_body)
+        if not isinstance(data, dict) or data.get("status") != "SUCCESS":
+            return
+        if not srivani_acknowledgement(data.get("redirectUrl"), self.order_id, self.amount):
+            return
+        self.matched = True
+        self.publish()
+
+    def finished(self, request):
+        """Playwright context-wide hook across checkout tabs and popups."""
+        if request.method != "POST" or endpoint(request.url, TTD, RAZOR_FINALIZE_PATH) is None:
+            return
+        try:
+            response = request.response()
+            if response is None or response.status != 200:
+                return
+            if int(response.headers.get("content-length", "0")) > MAX_BODY:
+                return
+            body = response.body()
+            self.observe(request.url, request.method, response.status,
+                         request.post_data, body)
         except (ValueError, TypeError, UnicodeError, AttributeError):
             # Bad/unfamiliar evidence cannot promote a payment to success.
             return

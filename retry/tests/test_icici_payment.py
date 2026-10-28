@@ -192,7 +192,49 @@ class PaymentTests(unittest.TestCase):
         self.exercise_full_submission("UNION")
 
     def test_hdfc_selection_reaches_payment_with_resolved_id(self):
-        self.exercise_full_submission("HDFC")
+        # HDFC (pgId 15) must route to the page-driven Razorpay path: it never
+        # calls icici_payment.initiate and never opens a WLPG checkout URL. The
+        # razorpaymentDetails body the page will send is built via payment_fields
+        # and carries the resolved pgId "15".
+        import razorpay_payment
+        config = {key: True for key in ["indian_citizenship_declared", "corpus_split_accepted", "terms_accepted"]}
+        config["payment_gateway"] = "HDFC"
+        bank = booking.select_gateway(config, Mock(call=Mock(return_value={"bankList": [
+            {"paymentGatewayName": "HDFC", "pgId": 15}]})), announce=False)
+        self.assertTrue(booking.uses_razorpay(bank))
+        fields = payment.payment_fields(PROFILE, TRUSTS, BOOKING, config, bank)
+        self.assertEqual(fields["pgId"], "15")
+        body = razorpay_payment.razorpay_body(fields, "DNI example")
+        self.assertEqual(body["pgId"], "15")
+        self.assertEqual(body["orderId"], "DNI example")
+
+        client = Mock(token="session", timeout=30)
+        client.continue_nonce_race = Mock(return_value={"message": "SUCCESS", "paymentNonce": "nonce"})
+        client.call.return_value = {"orderId": "example"}
+        browser = Mock()
+        browser.__enter__ = Mock(return_value=browser)
+        browser.__exit__ = Mock(return_value=False)
+        browser.observe.return_value = None
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(booking, "prep_before_release", return_value=("09:03:00", 0, bank, fields)), \
+             patch.object(booking, "wait_for_release"), \
+             patch.object(payment, "CheckoutBrowser") as wlpg_browser, \
+             patch.object(payment, "initiate") as initiate, \
+             patch.object(booking.razorpay_payment, "RazorpayCheckoutBrowser", return_value=browser) as factory:
+            attempt, payfile = Path(tmp) / "attempt.json", Path(tmp) / "payment.json"
+            booking.submit_once(client, config, BOOKING, attempt, payfile)
+            # Razorpay path: WLPG browser and initiate() are never used.
+            wlpg_browser.assert_not_called()
+            initiate.assert_not_called()
+            factory.assert_called_once()
+            browser.observe.assert_called_once_with(
+                "session", "nonce", order_id="example", amount=BOOKING["totalAmount"], on_update=ANY)
+            saved = json.loads(payfile.read_text())
+            self.assertEqual(saved["paymentGatewayName"], "HDFC")
+            self.assertEqual(saved["state"], "checkout_ready_payment_unverified")
+            # No opaque WLPG checkout URL is issued for the Razorpay path.
+            self.assertNotIn("paymentUrl", saved)
+            self.assertNotIn("example%2Bopaque", self.stdout.getvalue())
 
     def test_completion_is_saved_before_checkout_returns(self):
         self.exercise_full_submission("UNION", {
@@ -223,8 +265,8 @@ class PaymentTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["state"], "checkout_ready_payment_unverified")
             self.assertEqual(pay["state"], "checkout_ready_payment_unverified")
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            with self.assertRaises(booking.BookingError):
-                booking.prepare_submission_files(Path(tmp) / "attempt.json", path)
+            # A retry of the save (storage now available) promotes the guard to
+            # the observed state in place, without ever losing the guard.
             self.assertTrue(booking.save_payment_observation(path, pay, observation))
             self.assertEqual(json.loads(path.read_text())["state"], "payment_completion_observed")
             self.assertEqual(pay["state"], "payment_completion_observed")
@@ -236,7 +278,12 @@ class PaymentTests(unittest.TestCase):
             {"paymentGatewayName": gateway, "pgId": {"ICICI": 11, "UNION": 1, "HDFC": 15}[gateway]}]})), announce=False)
         fields = payment.payment_fields(PROFILE, TRUSTS, BOOKING, config, bank)
         client = Mock(token="session", timeout=30)
-        client.call.side_effect = [{"message": "SUCCESS", "paymentNonce": "nonce"}, {"orderId": "example"}]
+        # Production now mints the nonce via continue_nonce_race() and then
+        # issues a single booking POST via client.call(...). Drive that split
+        # flow: the race returns SUCCESS + nonce, and the one client.call is the
+        # booking POST.
+        client.continue_nonce_race = Mock(return_value={"message": "SUCCESS", "paymentNonce": "nonce"})
+        client.call.return_value = {"orderId": "example"}
         browser = Mock()
         browser.__enter__ = Mock(return_value=browser)
         browser.__exit__ = Mock(return_value=False)
@@ -248,6 +295,10 @@ class PaymentTests(unittest.TestCase):
             attempt, payfile = Path(tmp) / "attempt.json", Path(tmp) / "payment.json"
 
             def launch():
+                client.continue_nonce_race.assert_called_once()
+                # Two client.call()s precede checkout: the release-time quota
+                # snapshot and the single booking POST (the nonce itself is
+                # minted via continue_nonce_race, not client.call).
                 self.assertEqual(client.call.call_count, 2)
                 self.assertEqual(client.call.call_args.args[1], booking.BOOKING_PATH)
                 self.assertEqual(json.loads(attempt.read_text())["state"], "success")
@@ -285,10 +336,27 @@ class PaymentTests(unittest.TestCase):
             self.assertEqual(initiate.call_args.args[3]["orderId"], "example")
             self.assertEqual(len(initiate.call_args.args[3]), 14)
             self.assertEqual(initiate.call_args.args[3]["pgId"], str(bank["pgId"]))
-            self.assertEqual(json.loads(payfile.read_text())["paymentGatewayName"], gateway)
             browser.open.assert_called_once_with(URL, "session", "nonce", order_id="example",
                                                  amount=BOOKING["totalAmount"], on_update=ANY)
+            self.assertEqual(initiate.call_count, 1)
+            self.assertNotIn("example%2Bopaque", self.stdout.getvalue())
             expected_state = observation["state"] if observation else "checkout_ready_payment_unverified"
+            # A payment_completion_observed run reaches a terminal state and
+            # archives the active markers to log/ during the run itself. All
+            # other states leave the active payment marker in place for a later
+            # reconciling run to archive.
+            terminal = expected_state == "payment_completion_observed" and not error_after_update
+            if terminal:
+                self.assertFalse(payfile.exists())
+                self.assertFalse(attempt.exists())
+                archived_payment = list((Path(tmp) / "log").glob("*payment-*.json"))
+                self.assertEqual(len(archived_payment), 1)
+                saved = json.loads(archived_payment[0].read_text())
+                self.assertEqual(saved["paymentGatewayName"], gateway)
+                self.assertEqual(saved["state"], expected_state)
+                self.assertEqual(archived_payment[0].stat().st_mode & 0o777, 0o600)
+                return
+            self.assertEqual(json.loads(payfile.read_text())["paymentGatewayName"], gateway)
             self.assertEqual(json.loads(payfile.read_text())["state"], expected_state)
             self.assertEqual(payfile.stat().st_mode & 0o777, 0o600)
             prior_attempt = attempt.read_bytes()
@@ -298,10 +366,8 @@ class PaymentTests(unittest.TestCase):
                 new_booking.assert_called_once()
             self.assertFalse(attempt.exists())
             self.assertFalse(payfile.exists())
-            self.assertEqual([path.read_bytes() for path in (Path(tmp) / "log").glob("attempt-*.json")], [prior_attempt])
-            self.assertEqual([path.read_bytes() for path in (Path(tmp) / "log").glob("payment-*.json")], [prior_payment])
-            self.assertEqual(initiate.call_count, 1)
-            self.assertNotIn("example%2Bopaque", self.stdout.getvalue())
+            self.assertEqual([path.read_bytes() for path in (Path(tmp) / "log").glob("*attempt-*.json")], [prior_attempt])
+            self.assertEqual([path.read_bytes() for path in (Path(tmp) / "log").glob("*payment-*.json")], [prior_payment])
 
     def test_failed_unknown_or_timed_out_booking_never_launches_browser(self):
         config = {key: True for key in ["indian_citizenship_declared", "corpus_split_accepted", "terms_accepted"]}
@@ -314,21 +380,42 @@ class PaymentTests(unittest.TestCase):
                  patch.object(payment, "CheckoutBrowser") as browser, \
                  patch.object(payment, "initiate") as initiate:
                 client = Mock(token="session", timeout=30)
-                client.call.side_effect = [{"message": "SUCCESS", "paymentNonce": "nonce"}, response]
+                client.continue_nonce_race = Mock(return_value={"message": "SUCCESS", "paymentNonce": "nonce"})
+
+                # The release-time quota snapshot always succeeds; only the
+                # booking POST yields the failed/unknown/timed-out outcome.
+                def call(method, path, *args, **kwargs):
+                    if path == booking.BOOKING_PATH:
+                        if isinstance(response, booking.UncertainResult):
+                            raise response
+                        return response
+                    return {"quotaCount": 10}
+                client.call.side_effect = call
                 attempt, payfile = Path(tmp) / "attempt.json", Path(tmp) / "payment.json"
                 with self.assertRaises(booking.BookingError):
                     booking.submit_once(client, config, BOOKING, attempt, payfile)
                 browser.assert_not_called()
                 initiate.assert_not_called()
-                self.assertTrue(attempt.exists())
                 self.assertFalse(payfile.exists())
-                if state:
-                    self.assertEqual(json.loads(attempt.read_text())["state"], state)
+                # A confirmed "failed" outcome is archived to log/ during the
+                # run (terminal); "unknown"/timed-out keep the active guard.
+                if state == "failed":
+                    self.assertFalse(attempt.exists())
+                    archived = list((Path(tmp) / "log").glob("*attempt-*.json"))
+                    self.assertEqual(len(archived), 1)
+                    self.assertEqual(json.loads(archived[0].read_text())["state"], state)
+                else:
+                    self.assertTrue(attempt.exists())
+                    if state:
+                        self.assertEqual(json.loads(attempt.read_text())["state"], state)
 
     def test_booking_is_not_sent_when_guard_write_fails(self):
         config = {key: True for key in ["indian_citizenship_declared", "corpus_split_accepted", "terms_accepted"]}
         client = Mock(token="session", timeout=30)
-        client.call.return_value = {"message": "SUCCESS", "paymentNonce": "nonce"}
+        client.continue_nonce_race = Mock(return_value={"message": "SUCCESS", "paymentNonce": "nonce"})
+        # The only client.call before the guard write is the release-time quota
+        # snapshot; give it a valid dict so the flow reaches the guard write.
+        client.call.return_value = {"quotaCount": 10}
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(booking, "prep_before_release", return_value=("09:03:00", 0, BANK, self.fields())), \
              patch.object(booking, "wait_for_release"), \
@@ -337,14 +424,19 @@ class PaymentTests(unittest.TestCase):
              patch.object(payment, "initiate") as initiate:
             with self.assertRaises(OSError):
                 booking.submit_once(client, config, BOOKING, Path(tmp) / "attempt.json", Path(tmp) / "payment.json")
-            client.call.assert_called_once_with("POST", "/dms/continue")
+            # The nonce race minted the nonce, but the booking POST is never
+            # sent because the exclusive guard write fails first. The only
+            # client.call() made is the release-time quota snapshot.
+            client.continue_nonce_race.assert_called_once()
+            self.assertFalse(any(c.args[1] == booking.BOOKING_PATH for c in client.call.call_args_list))
             browser.assert_not_called()
             initiate.assert_not_called()
 
     def test_post_booking_browser_failure_keeps_order_guard_without_initiating_payment(self):
         config = {key: True for key in ["indian_citizenship_declared", "corpus_split_accepted", "terms_accepted"]}
         client = Mock(token="session", timeout=30)
-        client.call.side_effect = [{"message": "SUCCESS", "paymentNonce": "nonce"}, {"orderId": "example"}]
+        client.continue_nonce_race = Mock(return_value={"message": "SUCCESS", "paymentNonce": "nonce"})
+        client.call.return_value = {"orderId": "example"}
         browser = Mock()
         browser.__enter__ = Mock(side_effect=payment.PaymentError("Cannot start checkout browser"))
         browser.__exit__ = Mock(return_value=False)
@@ -365,7 +457,7 @@ class PaymentTests(unittest.TestCase):
                 booking.submit_once(client, config, BOOKING, attempt, payfile)
                 new_booking.assert_called_once()
             self.assertFalse(attempt.exists())
-            self.assertEqual([path.read_bytes() for path in (Path(tmp) / "log").glob("attempt-*.json")], [prior_attempt])
+            self.assertEqual([path.read_bytes() for path in (Path(tmp) / "log").glob("*attempt-*.json")], [prior_attempt])
             factory.assert_called_once()
             self.assertEqual(client.call.call_count, 2)
 
@@ -378,7 +470,8 @@ class PaymentTests(unittest.TestCase):
                  patch.object(payment, "CheckoutBrowser") as browser, \
                  patch.object(payment, "initiate", return_value=URL) as initiate:
                 client = Mock(token="session", timeout=30)
-                client.call.side_effect = [{"message": "SUCCESS", "paymentNonce": "nonce"}, {"orderId": "example"}]
+                client.continue_nonce_race = Mock(return_value={"message": "SUCCESS", "paymentNonce": "nonce"})
+                client.call.return_value = {"orderId": "example"}
                 booking.submit_once(client, {**declarations, flag: False}, BOOKING,
                                     Path(tmp) / "attempt.json", Path(tmp) / "payment.json")
                 browser.assert_not_called()

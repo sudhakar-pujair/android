@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import icici_payment
+import razorpay_payment
 import sheet_source
 from collect_payment_api import capture_opener, capture_run
 
@@ -1333,6 +1334,19 @@ def select_gateway(config: dict, client: Client, announce: bool = True) -> dict:
     return {"pgId": pg_id, "paymentGatewayName": gateway}
 
 
+# WLPG/ICICI pgIds route to the capture-verified 302 -> sendWLPGRequest.jsp path;
+# everything else (including HDFC, pgId 15) is driven by the page-driven Razorpay
+# path. This mirrors the TTD frontend's bankName switch, restricted per the
+# authoritative user instruction to "1/11 -> WLPG, else -> Razorpay".
+WLPG_PG_IDS = (1, 11)
+
+
+def uses_razorpay(bank: dict) -> bool:
+    """True when the resolved integer pgId routes to the Razorpay path."""
+    pg_id = integer(bank.get("pgId"), "selected payment gateway ID", 1)
+    return pg_id not in WLPG_PG_IDS
+
+
 def report_release(client: Client, payload: dict) -> None:
     """Read-only: print quota release time and current availability.
 
@@ -2135,13 +2149,35 @@ def initiate_payment(client: Client, config: dict, bank: dict, booking_result: A
     if booking_outcome(booking_result) != "success":
         raise UncertainResult("No unambiguous orderId; payment was not initiated.")
     order_id = booking_result["orderId"].strip()
-    body = {**fields, "orderId": order_id}
-    # Exclusive marker BEFORE the consequential POST. On errors this remains,
-    # and a rerun cannot initiate another payment or create another booking.
+    # Exclusive marker BEFORE anything consequential. On errors this remains,
+    # and a rerun cannot initiate another payment or create another booking. For
+    # BOTH paths the consequential act (the WLPG POST, or attaching a browser so
+    # the page can POST razorpaymentDetails) comes only after this marker.
     record = {"created_at": now_ist().isoformat(), "orderId": order_id,
               "state": "payment_initiation_may_have_been_sent", "paymentGatewayName": gateway,
               "amount": fields["amount"], "currency": "INR"}
     create_private_json(payment_file, record)
+
+    if uses_razorpay(bank):
+        # Page-driven Razorpay: this code issues NO razorpaymentDetails POST and
+        # has no opaque checkout URL. Validate the body the page WILL send matches
+        # the captured contract, then transition the guard to the ready state and
+        # let the browser layer attach-and-observe the page's own flow.
+        try:
+            razorpay_payment.razorpay_body(fields, order_id)
+        except razorpay_payment.PaymentError as exc:
+            raise BookingError(str(exc)) from exc
+        step(f"Preparing {gateway} (Razorpay) checkout; the page will POST "
+             f"{razorpay_payment.PAYMENT_PATH}. No payment request is sent from here.")
+        pay = {**record, "state": "checkout_ready_payment_unverified"}
+        try:
+            replace_private_json(payment_file, pay)
+            ok(f"Private Razorpay payment guard saved to {payment_file}.")
+        except OSError:
+            ok("Could not update the payment guard; the original guard is retained.")
+        return pay
+
+    body = {**fields, "orderId": order_id}
     step(f"Initiating {gateway} checkout (POST {PAYMENT_PATH})...")
     try:
         url = icici_payment.initiate(client.opener, client.token, nonce, body)
@@ -2159,7 +2195,10 @@ def initiate_payment(client: Client, config: dict, bank: dict, booking_result: A
 def print_payment_handoff(pay: dict | None) -> None:
     if pay:
         print(f"Order created: {pay['orderId']}. {pay['paymentGatewayName']} checkout is ready; payment is NOT confirmed.")
-        print("The token-bearing checkout URL is kept in the private payment file, not printed.")
+        if pay.get("paymentUrl"):
+            print("The token-bearing checkout URL is kept in the private payment file, not printed.")
+        else:
+            print("Complete payment in your browser where you booked; no checkout URL is issued for this gateway.")
     else:
         print(f"Review the existing order in your TTD account: {BASE}/#/devotee-dashboard/dashboard")
 
@@ -2173,11 +2212,13 @@ def save_payment_observation(payment_file: Path, pay: dict, observation: dict) -
         return False
     pay.update(updated)
     state = observation["state"]
+    confirmation = observation.get("confirmation") if isinstance(observation.get("confirmation"), dict) else {}
+    gateway = confirmation.get("gateway") or pay.get("paymentGatewayName") or "The gateway"
     if state == "payment_completion_observed":
-        print("Paytm payment success and the matching TTD acknowledgement were observed. "
+        print(f"{gateway} payment success and the matching TTD acknowledgement were observed. "
               "Check your darshan receipt in TTD history.", flush=True)
     elif state == "gateway_success_ttd_unverified":
-        print("Paytm reported payment success. Waiting for the matching TTD acknowledgement.", flush=True)
+        print(f"{gateway} reported payment success. Waiting for the matching TTD acknowledgement.", flush=True)
     elif state == "payment_confirmation_conflict":
         print("Payment evidence contains conflicting transaction identities. "
               "Review the order in TTD history before taking further action.", flush=True)
@@ -2345,29 +2386,42 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
     print_confirmed_pilgrims(result, reveal_aadhaar=reveal_aadhaar)
     print("Booking request accepted by TTD. Payment is NOT yet done.")
 
+    razorpay = uses_razorpay(bank)
+
     def continue_payment(browser=None):
         pay = initiate_payment(client, config, bank, result, payment_file, nonce, payment_fields)
         print_payment_handoff(pay)
         if pay and browser is not None:
-            observation = browser.open(
-                pay["paymentUrl"], client.token, nonce, order_id=pay["orderId"], amount=pay["amount"],
-                on_update=lambda observation: save_payment_observation(payment_file, pay, observation))
+            on_update = lambda observation: save_payment_observation(payment_file, pay, observation)
+            if razorpay:
+                # Page-driven: attach and observe the page's own Razorpay flow;
+                # there is no opaque checkout URL to open.
+                observation = browser.observe(
+                    client.token, nonce, order_id=pay["orderId"], amount=pay["amount"],
+                    on_update=on_update)
+            else:
+                observation = browser.open(
+                    pay["paymentUrl"], client.token, nonce, order_id=pay["orderId"], amount=pay["amount"],
+                    on_update=on_update)
             if isinstance(observation, dict):
                 # The final summary reports what was observed even if storage
-                # stayed unavailable; open() explicitly warns about that case.
+                # stayed unavailable; the browser layer warns about that case.
                 return {**pay, **observation}
         elif pay:
-            print("Browser opening disabled. The saved URL alone may require authenticated TTD context.")
+            print("Browser opening disabled. Completing payment needs the authenticated TTD browser context.")
             print("Do not rerun --submit to reopen payment; review the existing order on TTD.")
         return pay
 
     if config.get("initiate_payment") is not False and config.get("open_payment_page") is not False:
         # Launch only after an accepted order is recorded. If launch fails,
         # retain that guard and stop before sending the payment-initiation POST.
-        step(f"Order created. Opening the browser for {bank['paymentGatewayName']} checkout...")
-        with icici_payment.CheckoutBrowser(
-                config.get("payment_browser_channel"),
-                remote_debugging_port=config.get("payment_remote_debugging_port", 9333)) as browser:
+        channel = config.get("payment_browser_channel")
+        port = config.get("payment_remote_debugging_port", 9333)
+        step(f"Order created. Attaching the browser for {bank['paymentGatewayName']} checkout...")
+        driver = (razorpay_payment.RazorpayCheckoutBrowser(channel, remote_debugging_port=port)
+                  if razorpay else
+                  icici_payment.CheckoutBrowser(channel, remote_debugging_port=port))
+        with driver as browser:
             pay = continue_payment(browser)
     else:
         pay = continue_payment()
@@ -2377,7 +2431,7 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
               "review it in TTD transaction history.")
         archive_terminal_outcome(attempt, payment_file)
     elif pay and pay.get("state") == "gateway_success_ttd_unverified":
-        print("Paytm success observed, but TTD acknowledgement was not observed. Check TTD history.")
+        print("Gateway success observed, but TTD acknowledgement was not observed. Check TTD history.")
     elif pay and pay.get("state") == "payment_confirmation_conflict":
         print("Conflicting payment evidence requires review in TTD history. Do not repeat payment/booking.")
     else:

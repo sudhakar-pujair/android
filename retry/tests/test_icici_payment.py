@@ -214,7 +214,7 @@ class PaymentTests(unittest.TestCase):
         browser = Mock()
         browser.__enter__ = Mock(return_value=browser)
         browser.__exit__ = Mock(return_value=False)
-        browser.observe.return_value = None
+        browser.run.return_value = None
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(booking, "prep_before_release", return_value=("09:03:00", 0, bank, fields)), \
              patch.object(booking, "wait_for_release"), \
@@ -223,12 +223,13 @@ class PaymentTests(unittest.TestCase):
              patch.object(booking.razorpay_payment, "RazorpayCheckoutBrowser", return_value=browser) as factory:
             attempt, payfile = Path(tmp) / "attempt.json", Path(tmp) / "payment.json"
             booking.submit_once(client, config, BOOKING, attempt, payfile)
-            # Razorpay path: WLPG browser and initiate() are never used.
+            # Razorpay path (Option B): WLPG browser and initiate() are never used.
             wlpg_browser.assert_not_called()
             initiate.assert_not_called()
             factory.assert_called_once()
-            browser.observe.assert_called_once_with(
-                "session", "nonce", order_id="example", amount=BOOKING["totalAmount"], on_update=ANY)
+            browser.run.assert_called_once_with(
+                "session", "nonce", order_id="example", amount=BOOKING["totalAmount"],
+                fields=fields, opener=client.opener, on_update=ANY)
             saved = json.loads(payfile.read_text())
             self.assertEqual(saved["paymentGatewayName"], "HDFC")
             self.assertEqual(saved["state"], "checkout_ready_payment_unverified")

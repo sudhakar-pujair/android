@@ -2195,16 +2195,19 @@ def initiate_payment(client: Client, config: dict, bank: dict, booking_result: A
     create_private_json(payment_file, record)
 
     if uses_razorpay(bank):
-        # Page-driven Razorpay: this code issues NO razorpaymentDetails POST and
-        # has no opaque checkout URL. Validate the body the page WILL send matches
-        # the captured contract, then transition the guard to the ready state and
-        # let the browser layer attach-and-observe the page's own flow.
+        # Script-driven Razorpay (Option B): the exclusive marker above is
+        # already written, so razorpaymentDetails -- which the SCRIPT now POSTs
+        # from the browser layer after this -- is the consequential, guarded act.
+        # Validate the razorpaymentDetails body matches the captured contract,
+        # then transition the guard to the ready state; the browser layer issues
+        # the POSTs and opens the Razorpay checkout page.
         try:
             razorpay_payment.razorpay_body(fields, order_id)
         except razorpay_payment.PaymentError as exc:
             raise BookingError(str(exc)) from exc
-        step(f"Preparing {gateway} (Razorpay) checkout; the page will POST "
-             f"{razorpay_payment.PAYMENT_PATH}. No payment request is sent from here.")
+        step(f"Preparing {gateway} (Razorpay) checkout; the script will POST "
+             f"{razorpay_payment.PAYMENT_PATH} after the guard is written, then open "
+             "the Razorpay payment page in your browser.")
         pay = {**record, "state": "checkout_ready_payment_unverified"}
         try:
             replace_private_json(payment_file, pay)
@@ -2430,11 +2433,14 @@ def _submit_once(client: Client, config: dict, payload: dict, attempt: Path,
         if pay and browser is not None:
             on_update = lambda observation: save_payment_observation(payment_file, pay, observation)
             if razorpay:
-                # Page-driven: attach and observe the page's own Razorpay flow;
-                # there is no opaque checkout URL to open.
-                observation = browser.observe(
+                # Script-driven (Option B): the browser layer POSTs
+                # razorpaymentDetails (the consequential act, already guarded by
+                # the marker initiate_payment wrote), opens the Razorpay checkout
+                # page for THIS order, then POSTs getPaymentResponseRazor to
+                # finalize. payment_fields carries the captured body shape.
+                observation = browser.run(
                     client.token, nonce, order_id=pay["orderId"], amount=pay["amount"],
-                    on_update=on_update)
+                    fields=payment_fields, opener=client.opener, on_update=on_update)
             else:
                 observation = browser.open(
                     pay["paymentUrl"], client.token, nonce, order_id=pay["orderId"], amount=pay["amount"],

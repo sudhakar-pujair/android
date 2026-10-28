@@ -4,8 +4,8 @@
 # service so it starts automatically on boot (Ubuntu / any systemd Linux).
 #
 # What it does:
-#   1. Verifies the server venv exists (run ../install.sh first if not).
-#   2. Creates server/bal.env from the example (chmod 600) if
+#   1. Verifies the dashboard stack is installed (run ../install.sh first if not).
+#   2. Creates dashboard/bal.env from the example (chmod 600) if
 #      it does not already exist, so you can set the login credentials.
 #   3. Renders deploy/bal.service with this repo's paths and the
 #      chosen run-as user, installs it to /etc/systemd/system/, then enables
@@ -28,10 +28,10 @@ set -euo pipefail
 SERVICE_NAME="bal"
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
-SERVER_DIR="$ROOT_DIR/server"
+DASHBOARD_DIR="$ROOT_DIR/dashboard"
 UNIT_TEMPLATE="$DEPLOY_DIR/${SERVICE_NAME}.service"
 ENV_EXAMPLE="$DEPLOY_DIR/${SERVICE_NAME}.env.example"
-ENV_FILE="$SERVER_DIR/${SERVICE_NAME}.env"
+ENV_FILE="$DASHBOARD_DIR/${SERVICE_NAME}.env"
 UNIT_DEST="/etc/systemd/system/${SERVICE_NAME}.service"
 
 log()  { printf '\033[0;32m[service]\033[0m %s\n' "$*"; }
@@ -43,7 +43,7 @@ err()  { printf '\033[0;31m[service]\033[0m %s\n' "$*" >&2; }
 # ----------------------------------------------------------------------------
 if ! command -v systemctl >/dev/null 2>&1; then
   err "systemctl not found. This installer targets Ubuntu/Linux with systemd."
-  err "On macOS, start the app with: cd server && ./run.sh start"
+  err "On macOS, start the app with: cd dashboard && npm start"
   exit 1
 fi
 
@@ -59,10 +59,14 @@ RUN_AS_GROUP="$(id -gn "$RUN_AS_USER")"
 log "Service will run as user '$RUN_AS_USER' (group '$RUN_AS_GROUP')."
 
 # ----------------------------------------------------------------------------
-# 1. Verify the server venv exists.
+# 1. Verify Node and the dashboard stack are installed.
 # ----------------------------------------------------------------------------
-if [[ ! -x "$SERVER_DIR/.venv/bin/python" ]]; then
-  err "Server venv not found at $SERVER_DIR/.venv."
+if ! command -v node >/dev/null 2>&1; then
+  err "Node.js not found. Install Node.js 18+ and run the installer first: ./install.sh"
+  exit 1
+fi
+if [[ ! -d "$DASHBOARD_DIR/server/node_modules" ]]; then
+  err "Dashboard server dependencies not found at $DASHBOARD_DIR/server/node_modules."
   err "Run the installer first:  ./install.sh"
   exit 1
 fi
@@ -78,7 +82,7 @@ fi
 # (re)deploy.
 regenerate_secret_key() {
   local secret tmp
-  secret="$("$SERVER_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_hex(32))')"
+  secret="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
   if [[ -z "$secret" ]]; then
     err "Failed to generate APP_SECRET_KEY. Set it manually in $ENV_FILE."
     return 1
@@ -123,7 +127,7 @@ fi
 log "Writing systemd unit to $UNIT_DEST ..."
 sed -e "s|__USER__|$RUN_AS_USER|g" \
     -e "s|__GROUP__|$RUN_AS_GROUP|g" \
-    -e "s|__SERVER_DIR__|$SERVER_DIR|g" \
+    -e "s|__DASHBOARD_DIR__|$DASHBOARD_DIR|g" \
     "$UNIT_TEMPLATE" > "$UNIT_DEST"
 chmod 644 "$UNIT_DEST"
 

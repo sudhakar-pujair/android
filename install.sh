@@ -4,8 +4,9 @@
 #
 # Target: Ubuntu (e.g. an EC2 server) or macOS. Installs everything needed to
 # run both the web UI and the booking branches:
-#   1. System prerequisites (Python 3.10+, pip, venv, git) via apt on Ubuntu.
-#   2. The web server venv (server/.venv) with Flask.
+#   1. System prerequisites (Python 3.10+, pip, venv, git, Node.js 18+) via apt
+#      on Ubuntu.
+#   2. The dashboard/ web stack (Express + React) via npm.
 #   3. Each branch's capture venv (queue/.venv-capture) with Playwright +
 #      Chromium + the Linux system libs Chromium needs.
 #   4. (Optional) The systemd service so the web UI starts on boot, via
@@ -21,7 +22,7 @@
 # Safe to re-run: existing venvs are reused and configs are left untouched.
 #
 # After it finishes, start the web UI with:
-#   cd server && ./run.sh start      # http://127.0.0.1:5001
+#   cd dashboard && npm start        # http://127.0.0.1:5001
 #
 # NOTE: the payment checkout step opens a VISIBLE browser and needs a graphical
 # display session. On a headless Ubuntu server, run it under a desktop, X
@@ -38,8 +39,7 @@ cd "$ROOT_DIR"
 
 MIN_PY_MAJOR=3
 MIN_PY_MINOR=10
-SERVER_DIR="$ROOT_DIR/server"
-SERVER_VENV="$SERVER_DIR/.venv"
+DASHBOARD_DIR="$ROOT_DIR/dashboard"
 BRANCHES=(queue)
 
 # Opt-in deployment: install + enable the systemd service after the venvs are
@@ -90,10 +90,10 @@ find_python() {
 # ----------------------------------------------------------------------------
 if command -v apt-get >/dev/null 2>&1; then
   log "Installing system prerequisites via apt (may prompt for sudo)..."
-  install_apt_packages python3 python3-pip python3-venv git
+  install_apt_packages python3 python3-pip python3-venv git nodejs npm
 else
   warn "apt-get not found (not Ubuntu/Debian). Skipping system package install."
-  warn "Ensure Python ${MIN_PY_MAJOR}.${MIN_PY_MINOR}+ and git are installed (macOS: brew install python@3.12 git)."
+  warn "Ensure Python ${MIN_PY_MAJOR}.${MIN_PY_MINOR}+, Node.js 18+ and git are installed (macOS: brew install python@3.12 node git)."
 fi
 
 PYTHON="$(find_python || true)"
@@ -107,34 +107,30 @@ PY_VERSION="$("$PYTHON" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])
 log "Using Python $PY_VERSION ($PYTHON)."
 
 # ----------------------------------------------------------------------------
-# 2. Web server venv (Flask).
+# 2. Dashboard web stack (Express + React) via npm.
 # ----------------------------------------------------------------------------
-log "Setting up the web server environment in server/.venv ..."
-if [[ ! -f "$SERVER_DIR/requirements.txt" ]]; then
-  err "Missing $SERVER_DIR/requirements.txt — is this the project root?"
+log "Setting up the dashboard web stack in dashboard/ ..."
+if [[ ! -f "$DASHBOARD_DIR/package.json" ]]; then
+  err "Missing $DASHBOARD_DIR/package.json — is this the project root?"
   exit 1
 fi
 
-SERVER_PY="$SERVER_VENV/bin/python"
-if [[ ! -x "$SERVER_PY" ]] || ! "$SERVER_PY" -m pip --version >/dev/null 2>&1; then
-  log "Creating server virtual environment ..."
-  if ! "$PYTHON" -m venv "$SERVER_VENV"; then
-    warn "venv creation failed; installing python3-venv and retrying ..."
-    if command -v apt-get >/dev/null 2>&1; then
-      install_apt_packages python3-venv "python${PY_VERSION%.*}-venv"
-      "$PYTHON" -m venv "$SERVER_VENV"
-    else
-      err "Install the venv module and re-run (e.g. sudo apt-get install python3-venv)."
-      exit 1
-    fi
-  fi
-else
-  log "Server virtual environment already exists; reusing it."
+if ! command -v node >/dev/null 2>&1; then
+  err "Could not find Node.js. Install Node.js 18+ and re-run."
+  err "  Ubuntu:  sudo apt-get install -y nodejs npm"
+  err "  macOS:   brew install node"
+  exit 1
 fi
+if ! command -v npm >/dev/null 2>&1; then
+  err "Could not find npm. Install Node.js 18+ (which bundles npm) and re-run."
+  exit 1
+fi
+log "Using Node $(node --version) and npm $(npm --version)."
 
-"$SERVER_PY" -m pip install --quiet --upgrade pip
-"$SERVER_PY" -m pip install --quiet -r "$SERVER_DIR/requirements.txt"
-log "Server dependencies installed (Flask)."
+# Install the server + client dependencies, then build the React client so the
+# single Express process can serve the production bundle.
+( cd "$DASHBOARD_DIR" && npm run install:all && npm run build )
+log "Dashboard dependencies installed and client built (Express + React)."
 
 # ----------------------------------------------------------------------------
 # 3. Branch capture venvs (Playwright + Chromium + Linux deps) via each
@@ -168,7 +164,7 @@ if [[ "$DEPLOY" == "1" ]]; then
     warn "Deployment requested but $SERVICE_INSTALLER was not found; skipping."
   elif ! command -v systemctl >/dev/null 2>&1; then
     warn "Deployment requested but systemd (systemctl) is not available here."
-    warn "Skipping the service install. On macOS run the app with: cd server && ./run.sh start"
+    warn "Skipping the service install. On macOS run the app with: cd dashboard && npm start"
   else
     log "Deploying the web UI as a systemd service (needs root/sudo) ..."
     if [[ "$EUID" -eq 0 ]]; then
@@ -207,7 +203,7 @@ automatically on boot. Manage it with:
   journalctl -u bal -f         # follow logs
 
 Set the login password before exposing the app: edit
-  $SERVER_DIR/bal.env
+  $DASHBOARD_DIR/bal.env
 then: sudo systemctl restart bal
 
 install-service.sh already generated a random APP_SECRET_KEY in that env file.
@@ -219,11 +215,11 @@ else
 cat <<EOF
 
 Start the web UI:
-  cd server
+  cd dashboard
   # with login protection (recommended):
   APP_USERNAME=admin APP_PASSWORD=yourpass \\
     APP_SECRET_KEY=\$($PYTHON -c 'import secrets;print(secrets.token_hex(32))') \\
-    ./run.sh start
+    npm start
   # then open http://127.0.0.1:5001
 
 Generate an APP_SECRET_KEY (signs session cookies so logins survive restarts):
@@ -231,12 +227,7 @@ Generate an APP_SECRET_KEY (signs session cookies so logins survive restarts):
   # ready to use now: $GENERATED_SECRET_KEY
 
   # or plainly (uses the built-in default login admin/password):
-  ./run.sh start
-
-Manage the server:
-  ./run.sh status      # is it running?
-  ./run.sh stop        # stop it
-  ./run.sh restart     # restart
+  npm start
 
 Deploy as a boot-time service (Ubuntu/systemd):
   ./install.sh --deploy            # install + enable the systemd service

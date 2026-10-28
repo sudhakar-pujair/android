@@ -6,10 +6,6 @@ __pycache__/
 *.py[cod]
 .venv/
 
-# Server runtime artifacts (not source)
-server/logs/
-server/.agents/
-
 # Agent workflow scratch
 .agents/
 
@@ -19,7 +15,7 @@ server/.agents/
 !.env.example
 
 # systemd service env (holds the login password); keep only the example
-server/bal.env
+dashboard/bal.env
 *.env
 !*.env.example
 # Node dependencies (not source)

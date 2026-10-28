@@ -250,6 +250,33 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Re-sync with the server's ACTUAL run state on mount. Without this, a page
+  // reload (or a dropped SSE connection) during an active run leaves the UI
+  // thinking nothing is running: Stop stays disabled and Start enabled, so the
+  // user hits "a run is already in progress" with no way to stop. Querying
+  // /api/status lets us restore running=true (Stop enabled, Start disabled) and
+  // re-attach the live output stream when a run is genuinely in progress.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { ok, data } = await getJson('/api/status');
+        if (!active || !ok || !data) return;
+        if (data.running) {
+          setRunning(true);
+          setPill({ state: 'running', text: 'Running' });
+          open(); // re-attach SSE; it replays the transcript from the start
+        }
+      } catch {
+        // Status is best-effort; if it fails the UI falls back to its defaults.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ---- Field change handlers (mark dirty, mirror the per-tab refreshes) ----
   const handleTabChange = useCallback(
     (value) => {
@@ -515,6 +542,8 @@ export default function Dashboard() {
             theme={theme}
             onThemeChange={handleThemeChange}
             onSave={saveApp}
+            onKill={stop}
+            running={running}
           />
 
           <p id="status" className={'status' + (status.error ? ' error' : '')}>

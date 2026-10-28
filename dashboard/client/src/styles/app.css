@@ -19,6 +19,13 @@
 
 html, body { height: 100%; }
 
+/* The React app mounts into #root, which sits between <body> and the page's
+   top-level layout box (.login-shell / the dashboard shell). Make #root
+   transparent to layout so those children behave as direct body children —
+   e.g. body.login-body's `display:grid; place-items:center` then centers the
+   login card in the viewport exactly like the old server-rendered page. */
+#root { display: contents; }
+
 body {
   margin: 0;
   font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;

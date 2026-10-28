@@ -18,6 +18,8 @@ export default function SettingsPanel({
   theme,
   onThemeChange,
   onSave,
+  onKill,
+  running,
 }) {
   return (
     <div
@@ -89,6 +91,20 @@ export default function SettingsPanel({
           onClick={onSave}
         >
           💾 Save
+        </button>
+        <button
+          id="kill-process"
+          type="button"
+          className="btn btn-ghost"
+          onClick={onKill}
+          disabled={!running}
+          title={
+            running
+              ? 'Force-stop the booking process that is currently running'
+              : 'No run is in progress'
+          }
+        >
+          ✖ Kill Process
         </button>
       </div>
     </div>

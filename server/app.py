@@ -1,10 +1,11 @@
-"""Flask web UI to launch the retry booking automation branch.
+"""Flask web UI to launch the js booking automation engine.
 
-Lets a user select a sheet tab and flags, launch the retry branch's `book`
-script, and stream combined stdout+stderr to the browser over SSE.
+Lets a user select a sheet tab and flags, launch the js engine via Node
+(node src/srivaniBooking.js --submit ...), and stream combined stdout+stderr
+to the browser over SSE.
 
-This app does NOT modify any file inside the retry worktree; it only reads its
-config and runs its executable `book` launcher.
+This app does NOT modify any file inside the js engine; it only reads its
+config and runs it with Node.
 """
 
 import hmac
@@ -213,13 +214,13 @@ def logout():
     return redirect(url_for("login"))
 
 
-# Branch -> worktree directory map. The retry worktree is a sibling of this
-# server directory (i.e. <project_root>/retry), so we resolve it relative to
-# this file rather than hard-coding an absolute path.
-# Override with the env var RETRY_WORKTREE if your layout differs.
+# Branch -> engine directory map. The js engine is a sibling of this server
+# directory (i.e. <project_root>/js), so we resolve it relative to this file
+# rather than hard-coding an absolute path.
+# Override with the env var JS_DIR if your layout differs.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRANCHES = {
-    "retry": os.environ.get("RETRY_WORKTREE", os.path.join(_PROJECT_ROOT, "retry")),
+    "js": os.environ.get("JS_DIR", os.path.join(_PROJECT_ROOT, "js")),
 }
 
 # Default inject position used when a branch config omits inject_position.
@@ -229,8 +230,8 @@ DEFAULT_INJECT_POSITION = 2
 # before release to pre-mint the nonce) used when the branch config omits it.
 DEFAULT_CONTINUE_LEAD_MS = 0
 
-# Default continue_race_count ("retry times") used when the retry branch
-# config omits it. Matches the retry branch's current srivani-config.json.
+# Default continue_race_count ("Retry times") used when the js engine
+# config omits it. Matches the js engine's current srivani-config.json.
 DEFAULT_CONTINUE_RACE_COUNT = 5
 
 # Default CDP remote-debugging port the payment checkout attaches to when a
@@ -245,32 +246,34 @@ DEFAULT_PAYMENT_DEBUG_PORT = 9333
 ALLOWED_GATEWAYS = ("UNION", "ICICI", "HDFC")
 DEFAULT_GATEWAY = "UNION"
 
-# Cache of per-branch sheet_source modules, keyed by branch name, so each
-# branch's own module (and its config dict handling) is used rather than a
-# global sys.path prepend that would bind whichever branch imported first.
+# The sheet endpoints read a published Google Sheet (CSV). Rather than depend
+# on the js engine (ESM, Node) for this, the server ships its own
+# server/sheet_source.py (a stdlib-only csv/io/urllib copy of the engine's
+# sheet parser). It is loaded once and cached.
 _sheet_source_cache = {}
 
 
 def _load_sheet_source(branch):
-    """Load and cache the given branch's own sheet_source module by path.
+    """Load and cache the server's own sheet_source module by path.
 
-    The branch worktree ships its own sheet_source.py; loading by path keeps
-    each branch self-contained. stdlib-only (csv/io/urllib) so no new deps.
+    The server ships server/sheet_source.py (stdlib-only: csv/io/urllib) so the
+    sheet endpoints do not depend on the Node engine. The `branch` argument is
+    kept for a uniform call signature / branch validation; the same module is
+    returned for every (valid) branch.
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
-    cached = _sheet_source_cache.get(branch)
+    cached = _sheet_source_cache.get("server")
     if cached is not None:
         return cached
-    module_path = os.path.join(BRANCHES[branch], "sheet_source.py")
-    spec = importlib.util.spec_from_file_location(
-        f"sheet_source_{branch}", module_path
-    )
+    module_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "sheet_source.py")
+    spec = importlib.util.spec_from_file_location("server_sheet_source", module_path)
     if spec is None or spec.loader is None:
-        raise BranchError(f"could not load sheet_source for branch {branch!r}")
+        raise BranchError("could not load server sheet_source module")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    _sheet_source_cache[branch] = module
+    _sheet_source_cache["server"] = module
     return module
 
 
@@ -341,13 +344,13 @@ def load_branch_config(branch):
         "continue_race_count": config.get(
             "continue_race_count", DEFAULT_CONTINUE_RACE_COUNT
         ),
-        # Retry times (concurrent /dms/continue attempts) applies to the retry
-        # branch.
-        "supports_retry_count": branch == "retry",
+        # Retry times (concurrent /dms/continue attempts) applies to the js
+        # engine.
+        "supports_retry_count": branch == "js",
         # Continue lead (ms): fire /dms/continue this many ms before release to
-        # pre-mint the nonce. Supported on the retry branch.
+        # pre-mint the nonce. Supported on the js engine.
         "continue_lead_ms": config.get("continue_lead_ms", DEFAULT_CONTINUE_LEAD_MS),
-        "supports_continue_lead": branch == "retry",
+        "supports_continue_lead": branch == "js",
         "payment_gateway": payment_gateway,
         "gateways": list(ALLOWED_GATEWAYS),
     }
@@ -476,7 +479,7 @@ def ensure_checkout_browser(branch):
         f"Could not start the payment checkout browser on port {port}. "
         f"Booking was not started so no unpayable order is created. Start a "
         f"debuggable browser manually by running ./start-chrome-debug.sh "
-        f"(set PORT={port} if needed) on a machine with a desktop, then retry."
+        f"(set PORT={port} if needed) on a machine with a desktop, then try again."
     )
     if stderr_tail:
         msg += f" Helper said: {stderr_tail}"
@@ -487,17 +490,27 @@ def ensure_checkout_browser(branch):
     return False, msg
 
 
+def _node_bin():
+    """Resolve the Node executable. Honors a NODE_BIN env override, else uses
+    'node' from PATH. The js engine requires Node >= 18 (ESM)."""
+    return os.environ.get("NODE_BIN", "node")
+
+
 def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
                continue_race_count=None, gateway=None, continue_lead_ms=None):
-    """Validate inputs and build the argv list for the branch's book script.
+    """Validate inputs and build the argv list for the js engine (Node).
 
     Raises BranchError on an unknown branch, an unknown tab (not in that
-    branch's sheet.tabs allowlist), an out-of-range retry count, or an
-    out-of-range continue lead on the retry branch. When a gateway (bank) is
+    branch's sheet.tabs allowlist), an out-of-range race count, or an
+    out-of-range continue lead on the js engine. When a gateway (bank) is
     given it is validated against ALLOWED_GATEWAYS and appended as
-    ["--gateway", <BANK>], which the book script accepts and which overrides
-    the sheet's payment_gateway column. A None gateway leaves the bank to the
+    ["--gateway", <BANK>], which the engine accepts and which overrides the
+    sheet's payment_gateway column. A None gateway leaves the bank to the
     sheet (no --gateway flag).
+
+    The returned argv runs with cwd = BRANCHES[branch] (the js dir), so the
+    engine's relative paths (srivani-config.json, src/) resolve correctly.
+    Node is resolved from PATH (override with NODE_BIN); Node >= 18 is required.
     """
     if branch not in BRANCHES:
         raise BranchError(f"invalid branch: {branch!r}")
@@ -507,7 +520,8 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     if tab not in config["tabs"]:
         raise BranchError(f"invalid tab: {tab!r}")
 
-    argv = [os.path.join(BRANCHES[branch], "book"), "--tab", tab]
+    argv = [_node_bin(), "src/srivaniBooking.js",
+            "--config", "srivani-config.json", "--submit", "--tab", tab]
     if no_ntp:
         argv.append("--no-ntp")
     if show_aadhaar:
@@ -515,23 +529,23 @@ def build_argv(branch, tab, no_ntp, show_aadhaar, inject, inject_position,
     # Queue injection has been removed. The `inject` and `inject_position`
     # parameters are still accepted so older callers (and a stale cached page,
     # or settings saved in localStorage before the control was removed) do not
-    # break, but they are ignored: --inject is never passed to the book script.
-    if branch == "retry" and continue_race_count is not None:
+    # break, but they are ignored: --inject is never passed to the engine.
+    if branch == "js" and continue_race_count is not None:
         try:
             count = int(continue_race_count)
         except (TypeError, ValueError):
-            raise BranchError("retry times must be an integer between 1 and 100")
+            raise BranchError("Retry times must be an integer between 1 and 100")
         if count < 1 or count > 100:
-            raise BranchError("retry times must be an integer between 1 and 100")
+            raise BranchError("Retry times must be an integer between 1 and 100")
         argv.extend(["--continue-race-count", str(count)])
-    if branch == "retry" and continue_lead_ms is not None:
+    if branch == "js" and continue_lead_ms is not None:
         try:
             lead = int(continue_lead_ms)
         except (TypeError, ValueError):
             raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
         if lead < 0 or lead > 10000:
             raise BranchError("continue lead (ms) must be an integer between 0 and 10000")
-        argv.extend(["--continue-lead-ms", str(lead)])
+        argv.extend(["--lead-ms", str(lead)])
     if gateway is not None:
         if gateway not in ALLOWED_GATEWAYS:
             raise BranchError(f"invalid bank: {gateway!r}")

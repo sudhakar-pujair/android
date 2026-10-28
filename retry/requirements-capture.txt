@@ -1,2 +1,0 @@
-# Browser dependency for live API capture and authenticated ICICI checkout.
-playwright>=1.46,<2

@@ -6,8 +6,8 @@
 # run both the web UI and the booking branches:
 #   1. System prerequisites (Python 3.10+, pip, venv, git) via apt on Ubuntu.
 #   2. The web server venv (server/.venv) with Flask.
-#   3. Each branch's capture venv (queue/.venv-capture, retry/.venv-capture)
-#      with Playwright + Chromium + the Linux system libs Chromium needs.
+#   3. Each branch's capture venv (queue/.venv-capture) with Playwright +
+#      Chromium + the Linux system libs Chromium needs.
 #   4. (Optional) The systemd service so the web UI starts on boot, via
 #      deploy/install-service.sh — only with --deploy (or DEPLOY=1) on a
 #      systemd host, and it needs sudo/root.
@@ -40,7 +40,7 @@ MIN_PY_MAJOR=3
 MIN_PY_MINOR=10
 SERVER_DIR="$ROOT_DIR/server"
 SERVER_VENV="$SERVER_DIR/.venv"
-BRANCHES=(queue retry)
+BRANCHES=(queue)
 
 # Opt-in deployment: install + enable the systemd service after the venvs are
 # built. Enabled by --deploy / -d on the command line or DEPLOY=1 in the env.

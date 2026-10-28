@@ -1,0 +1,89 @@
+{
+  "created_at": "2024-01-15T04:00:00.000000+00:00",
+  "source": "booking-run",
+  "note": "Candidates are hints, not verified payment APIs. HTTP 200 is not payment confirmation.",
+  "privacy": "Payload scalar values, header values, URL queries and fragments omitted. Paths and field names may still contain identifiers; review before sharing.",
+  "truncated": false,
+  "candidates": [],
+  "events": [
+    {
+      "sequence": 1,
+      "url": "https://tirupatibalaji.ap.gov.in/v1/authenticate",
+      "method": "POST",
+      "resource_type": "fetch",
+      "status": 200,
+      "request_header_names": ["accept", "content-type", "origin", "referer"],
+      "request_content_type": "application/x-www-form-urlencoded",
+      "request_body_fields": {
+        "username": "[redacted]",
+        "password": "[redacted]"
+      },
+      "source": "node",
+      "started_at": "2024-01-15T04:00:00.100000+00:00",
+      "response_content_type": "application/json",
+      "response_body_fields": {
+        "loginSuccess": "[redacted]",
+        "userId": "[redacted]"
+      },
+      "updated_at": "2024-01-15T04:00:00.250000+00:00"
+    },
+    {
+      "sequence": 2,
+      "url": "https://tirupatibalaji.ap.gov.in/dms/darshansummarySrivaniCurrentDay",
+      "method": "POST",
+      "resource_type": "fetch",
+      "status": 200,
+      "request_header_names": ["accept", "cache-control", "content-type", "origin", "pragma", "referer", "ttd-auth-token"],
+      "request_content_type": "application/json",
+      "request_body_fields": null,
+      "source": "node",
+      "started_at": "2024-01-15T04:00:00.400000+00:00",
+      "response_content_type": "application/json",
+      "response_body_fields": {
+        "quotaCount": "[redacted]",
+        "quotaReleaseTime": "[redacted]",
+        "pending": "[redacted]",
+        "success": "[redacted]"
+      },
+      "updated_at": "2024-01-15T04:00:00.550000+00:00"
+    },
+    {
+      "sequence": 3,
+      "url": "https://tirupatibalaji.ap.gov.in/dms/srivaniCurrentDayDarshanBooking",
+      "method": "POST",
+      "resource_type": "fetch",
+      "status": 200,
+      "request_header_names": ["accept", "cache-control", "content-type", "origin", "pragma", "referer", "ttd-auth-token", "x-payment-nonce"],
+      "request_content_type": "application/json",
+      "request_body_fields": {
+        "darshanDate": "[redacted]",
+        "userId": "[redacted]",
+        "darshanAmount": "[redacted]",
+        "donationAmount": "[redacted]",
+        "totalAmount": "[redacted]",
+        "noOfPersons": "[redacted]",
+        "slotId": "[redacted]",
+        "darshanBookingPilgrimList": [
+          {
+            "piligrimName": "[redacted]",
+            "piligrimAge": "[redacted]",
+            "piligrimGender": "[redacted]",
+            "piligrimIdProofType": "[redacted]",
+            "idProofNumber": "[redacted]"
+          }
+        ]
+      },
+      "source": "node",
+      "started_at": "2024-01-15T04:00:01.000000+00:00",
+      "response_content_type": "application/json",
+      "response_body_fields": {
+        "orderId": "[redacted]",
+        "message": "[redacted]",
+        "totalAmount": "[redacted]"
+      },
+      "updated_at": "2024-01-15T04:00:01.300000+00:00"
+    }
+  ],
+  "capture_state": "finished",
+  "capture_errors": 0
+}

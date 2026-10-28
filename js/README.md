@@ -1,0 +1,93 @@
+# SRIVANI Booking
+
+Node.js CLI that books a TTD SRIVANI current-day darshan slot at quota release
+time, then opens the bank checkout for you to pay manually. It automates the
+prerequisites, times the submission, fires one booking request, and stops — it
+never enters payment details or approves UPI.
+
+## Setup
+
+Needs Node.js 18+ (same steps on Windows, macOS, Linux).
+
+```sh
+npm install
+npx playwright install chromium   # or: npm run setup  (does both)
+npm run status                    # verify environment
+```
+
+## Configure
+
+Edit `srivani-config.json`:
+
+| Field | Meaning |
+|---|---|
+| `darshan_date` | `"today"` or `DD-MMM-YYYY` |
+| `darshan_price_per_person` | per-person darshan price |
+| `donation_per_person` | per-person donation |
+| `continue_race_count` | concurrent `/dms/continue` requests (default 5) |
+| `continue_timeout_seconds` | per-request timeout (50 — server can be slow at release) |
+| `continue_lead_ms` | fire `/dms/continue` this many ms before release (0 = at release) |
+| `booking_parameters` | `slot_id`, `slot_name`, `channel_type_id`, `darshan_type_id` |
+| `sheet` | Google Sheet id, default tab, and tab→gid map |
+
+Pilgrims come from the Google Sheet (or a JSON `pilgrims` list). Login:
+set `TTD_USERNAME` / `TTD_PASSWORD` env vars, or they come from the sheet/config.
+
+## Commands
+
+```sh
+npm run book              # new booking attempt (waits for release, submits once)
+npm run book:force        # same, but clear old attempt/payment markers first
+npm run preview           # show config + pilgrims; sends nothing
+npm run when              # print the quota release time (read-only)
+npm run check             # verify live prerequisites without booking
+npm run clean             # delete attempt/payment marker files
+npm run status            # environment check
+npm run capture           # observe an existing order's payment (no booking)
+```
+
+Add flags after `--`:
+
+```sh
+npm run book -- --tab D1              # pick a sheet tab
+npm run book -- --gateway UNION       # override payment gateway
+npm run book -- --lead-ms 0           # fire continue exactly at release
+npm run book -- --debug               # log raw TTD request/response traffic
+npm run book -- --force               # clear markers before this run
+```
+
+## How it works
+
+1. **Prep** — logs in and runs the 7 prerequisite calls, resolves the bank
+   (`pgId`) from TTD's live list, measures the clock offset.
+2. **Countdown** — waits to `continue_lead_ms` before the server release time.
+3. **Continue race** — fires N concurrent `/dms/continue`; first `SUCCESS` with a
+   `paymentNonce` wins, the rest are abandoned.
+4. **Book** — one `POST /dms/srivaniCurrentDayDarshanBooking` with that nonce.
+5. **Pay** — on an `orderId`, opens the bank checkout in a browser; you pay
+   manually. The app passively observes the result.
+
+## Safety
+
+- The booking POST is **never auto-retried**. On any error (502/timeout/etc.) it
+  reports the result as uncertain — check TTD history before retrying.
+- Non-booking prep calls retry 502/503/504 (4 tries, 0.5s/1s/2s backoff).
+- A file lock + attempt/payment markers prevent double-booking. `--force` or
+  `npm run clean` clears them when you knowingly want a fresh run.
+- 401/403 stops the run (re-login needed). Unknown bank stops before booking.
+
+## Debugging
+
+`--debug` logs the raw network exchange with TTD — request line, headers
+(token/nonce redacted), and the server's **verbatim** response (status, headers,
+body). Add `--debug-file <path>` to also write it to a file.
+
+```sh
+npm run book:force -- --tab D1 --debug --debug-file log/debug/debug.log
+```
+
+## Files
+
+- `src/` — application modules (`srivaniBooking.js` is the engine)
+- `srivani-config.json` — your settings
+- `log/` — capture reports and archived markers (gitignored)

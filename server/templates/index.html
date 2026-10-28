@@ -39,7 +39,7 @@
         <div class="field">
           <label for="branch">Branch</label>
           <select id="branch">
-            <option value="retry" selected>Retry (automation-retry)</option>
+            <option value="js" selected>JS engine</option>
           </select>
         </div>
 
@@ -196,10 +196,10 @@
 
     async function loadConfig() {
       const branch = currentBranch();
-      // Retry times and Continue lead are retry-only; the fetch below confirms
-      // via supports_retry_count / supports_continue_lead.
-      retryCountGroup.hidden = branch !== 'retry';
-      continueLeadGroup.hidden = branch !== 'retry';
+      // Retry times and Continue lead apply to the js engine; the fetch below
+      // confirms via supports_retry_count / supports_continue_lead.
+      retryCountGroup.hidden = branch !== 'js';
+      continueLeadGroup.hidden = branch !== 'js';
       try {
         const resp = await fetch('/api/config/' + branch);
         const data = await resp.json();
@@ -505,9 +505,9 @@
         gateway: gatewaySelect.value,
         show_aadhaar: document.getElementById('show_aadhaar').checked
       };
-      // Retry times and Continue lead apply to the retry branch only; omit
+      // Retry times and Continue lead apply to the js engine only; omit
       // them otherwise.
-      if (branch === 'retry') {
+      if (branch === 'js') {
         body.continue_race_count = parseInt(retryCount.value, 10);
         body.continue_lead_ms = parseInt(continueLead.value, 10);
       }

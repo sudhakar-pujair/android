@@ -1,0 +1,529 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import ConfigurationPanel from './ConfigurationPanel.jsx';
+import SettingsPanel from './SettingsPanel.jsx';
+import OutputConsole from './OutputConsole.jsx';
+import { getJson, postJson, postEmpty } from '../api.js';
+import { useEventStream } from '../hooks/useEventStream.js';
+import {
+  applyThemeToBody,
+  readSettings,
+  readTheme,
+  saveAppSettings,
+  saveConfigSettings,
+  saveTheme,
+} from '../hooks/useSettings.js';
+
+const DEFAULT_GATEWAYS = ['UNION', 'ICICI', 'HDFC'];
+
+// The dashboard reproduces server/templates/index.html control-for-control.
+// It owns all form state and ports the template's loadConfig/refresh*/start/
+// stop/save and dirty-state logic to React.
+export default function Dashboard() {
+  // Panel tablist: 'configuration' (active on load) or 'settings'.
+  const [panel, setPanel] = useState('configuration');
+
+  // Configuration fields.
+  const [tabs, setTabs] = useState([]);
+  const [tab, setTab] = useState('');
+  const [gateways, setGateways] = useState(DEFAULT_GATEWAYS);
+  const [gateway, setGateway] = useState('');
+  const [usernames, setUsernames] = useState([]);
+  const [username, setUsername] = useState('');
+  const [upi, setUpi] = useState('');
+  const [upiStatus, setUpiStatus] = useState('');
+  const [pilgrims, setPilgrims] = useState([]);
+  const [pilgrimsEmpty, setPilgrimsEmpty] = useState(
+    'Select a sheet tab to see its pilgrims.'
+  );
+
+  // Settings fields.
+  const [showAadhaar, setShowAadhaar] = useState(true);
+  const [supportsRetryCount, setSupportsRetryCount] = useState(true);
+  const [retryCount, setRetryCount] = useState('5');
+  const [supportsContinueLead, setSupportsContinueLead] = useState(true);
+  const [continueLead, setContinueLead] = useState('0');
+  const [theme, setTheme] = useState('light');
+
+  // Run / status.
+  const [running, setRunning] = useState(false);
+  const [pill, setPill] = useState({ state: 'idle', text: 'Idle' });
+  const [status, setStatus] = useState({ msg: '', error: false });
+
+  // Dirty flag blocks Start until Save; programmatic loads suppress it.
+  const [dirty, setDirty] = useState(false);
+  const suppressDirtyRef = useRef(false);
+
+  // Monotonic guards so a slow earlier fetch cannot overwrite a later tab's
+  // value (ported from upiRequestSeq / pilgrimRequestSeq).
+  const upiSeqRef = useRef(0);
+  const pilgrimSeqRef = useRef(0);
+
+  const branch = 'js';
+
+  const setStatusMsg = useCallback((msg, error = false) => {
+    setStatus({ msg: msg || '', error: !!error });
+  }, []);
+
+  // Mark the form dirty (blocks Start) unless programmatic population is in
+  // progress. Mirrors markDirty().
+  const markDirty = useCallback(() => {
+    if (suppressDirtyRef.current) return;
+    setDirty(true);
+    setStatusMsg('Unsaved changes — click “Save settings” before starting.', true);
+  }, [setStatusMsg]);
+
+  const markClean = useCallback(() => setDirty(false), []);
+
+  // ---- SSE output stream ----
+  const handleEnd = useCallback(
+    (code) => {
+      setStatusMsg('Finished (exit code ' + code + ')');
+      setRunning(false);
+      setPill(
+        code === 0
+          ? { state: 'idle', text: 'Finished' }
+          : { state: 'error', text: 'Exited ' + code }
+      );
+    },
+    [setStatusMsg]
+  );
+  const { log, reconnecting, open, close, clear, setLog } = useEventStream({
+    onEnd: handleEnd,
+  });
+
+  // Reflect the reconnect state in the status line (mirrors onerror handler).
+  useEffect(() => {
+    if (reconnecting) setStatusMsg('Reconnecting to output stream…');
+  }, [reconnecting, setStatusMsg]);
+
+  // ---- Data loading (ported from refreshUpi / refreshPilgrims / loadConfig) ----
+  const refreshUpi = useCallback(
+    async (currentTab) => {
+      const mySeq = ++upiSeqRef.current;
+      setUpi('');
+      if (!currentTab) {
+        setUpiStatus('');
+        return;
+      }
+      try {
+        const { data } = await getJson(
+          '/api/upi/' + branch + '?tab=' + encodeURIComponent(currentTab)
+        );
+        if (mySeq !== upiSeqRef.current) return;
+        if (data && data.upi_vpa) {
+          setUpi(data.upi_vpa);
+          setUpiStatus('');
+        } else {
+          setUpi('');
+          setUpiStatus(data && data.error ? 'UPI unavailable (' + data.error + ')' : '');
+        }
+      } catch {
+        if (mySeq !== upiSeqRef.current) return;
+        setUpi('');
+        setUpiStatus('UPI unavailable');
+      }
+    },
+    [branch]
+  );
+
+  const refreshPilgrims = useCallback(
+    async (currentTab) => {
+      const mySeq = ++pilgrimSeqRef.current;
+      if (!currentTab) {
+        setPilgrims([]);
+        setPilgrimsEmpty('Select a sheet tab to see its pilgrims.');
+        return;
+      }
+      setPilgrims([]);
+      setPilgrimsEmpty('Loading pilgrims…');
+      try {
+        const { data } = await getJson(
+          '/api/pilgrims/' + branch + '?tab=' + encodeURIComponent(currentTab)
+        );
+        if (mySeq !== pilgrimSeqRef.current) return;
+        if (data && Array.isArray(data.pilgrims) && data.pilgrims.length) {
+          setPilgrims(data.pilgrims.slice());
+        } else {
+          setPilgrims([]);
+          setPilgrimsEmpty(
+            data && data.error
+              ? 'Pilgrims unavailable (' + data.error + ')'
+              : 'No pilgrims found for this tab.'
+          );
+        }
+      } catch {
+        if (mySeq !== pilgrimSeqRef.current) return;
+        setPilgrims([]);
+        setPilgrimsEmpty('Pilgrims unavailable.');
+      }
+    },
+    [branch]
+  );
+
+  const refreshUsernames = useCallback(async () => {
+    // Username is always reset to the placeholder on load (never persisted).
+    setUsername('');
+    try {
+      const { data } = await getJson('/api/usernames/' + branch);
+      const list = data && Array.isArray(data.usernames) ? data.usernames : [];
+      setUsernames(list);
+    } catch {
+      setUsernames([]);
+    }
+  }, [branch]);
+
+  // Load config, then restore saved settings on top (ported from
+  // loadConfig + loadConfigAndRestore + applySettings). The sheet tab and
+  // username are never restored — both reset to their placeholder.
+  const loadConfigAndRestore = useCallback(async () => {
+    suppressDirtyRef.current = true;
+    try {
+      // Sheet tab always resets to its placeholder.
+      setTab('');
+
+      const { ok, data } = await getJson('/api/config/' + branch);
+      if (!ok) {
+        setStatusMsg((data && data.error) || 'failed to load config', true);
+      } else {
+        setTabs(Array.isArray(data.tabs) ? data.tabs : []);
+
+        setSupportsRetryCount(!!data.supports_retry_count);
+        if (data.supports_retry_count && typeof data.continue_race_count === 'number') {
+          setRetryCount(String(data.continue_race_count));
+        }
+        setSupportsContinueLead(!!data.supports_continue_lead);
+        if (data.supports_continue_lead && typeof data.continue_lead_ms === 'number') {
+          setContinueLead(String(data.continue_lead_ms));
+        }
+
+        const offered =
+          Array.isArray(data.gateways) && data.gateways.length
+            ? data.gateways
+            : DEFAULT_GATEWAYS;
+        setGateways(offered);
+        setGateway(data.payment_gateway || offered[0]);
+
+        setStatusMsg('');
+      }
+
+      await refreshUsernames();
+
+      // Apply saved settings on top of the freshly-loaded defaults.
+      const saved = readSettings();
+      if (saved) {
+        if (saved.gateway) {
+          const offered =
+            Array.isArray(data && data.gateways) && data.gateways.length
+              ? data.gateways
+              : DEFAULT_GATEWAYS;
+          if (offered.includes(saved.gateway)) setGateway(saved.gateway);
+        }
+        if (typeof saved.show_aadhaar === 'boolean') setShowAadhaar(saved.show_aadhaar);
+        if (data && data.supports_retry_count && saved.retry_count) {
+          setRetryCount(String(saved.retry_count));
+        }
+        if (
+          data &&
+          data.supports_continue_lead &&
+          saved.continue_lead_ms != null &&
+          saved.continue_lead_ms !== ''
+        ) {
+          setContinueLead(String(saved.continue_lead_ms));
+        }
+      }
+
+      // Tab stays on the placeholder, so UPI/pilgrims reset to empty state.
+      await refreshUpi('');
+      await refreshPilgrims('');
+    } finally {
+      suppressDirtyRef.current = false;
+    }
+  }, [branch, refreshUsernames, refreshUpi, refreshPilgrims, setStatusMsg]);
+
+  // Initial load: apply the theme, then load config + restore settings.
+  useEffect(() => {
+    document.body.classList.remove('login-body');
+    const t = readTheme();
+    setTheme(t);
+    applyThemeToBody(t);
+    loadConfigAndRestore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Field change handlers (mark dirty, mirror the per-tab refreshes) ----
+  const handleTabChange = useCallback(
+    (value) => {
+      setTab(value);
+      markDirty();
+      refreshUpi(value);
+      refreshPilgrims(value);
+    },
+    [markDirty, refreshUpi, refreshPilgrims]
+  );
+
+  const handleGatewayChange = useCallback(
+    (value) => {
+      setGateway(value);
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  const handleUsernameChange = useCallback(
+    (value) => {
+      setUsername(value);
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  const handleShowAadhaarChange = useCallback(
+    (value) => {
+      setShowAadhaar(value);
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  const handleRetryCountChange = useCallback(
+    (value) => {
+      setRetryCount(value);
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  const handleContinueLeadChange = useCallback(
+    (value) => {
+      setContinueLead(value);
+      markDirty();
+    },
+    [markDirty]
+  );
+
+  // Theme changes persist immediately and apply to the body; not part of the
+  // dirty-state blob (mirrors the template's separate theme handler).
+  const handleThemeChange = useCallback((value) => {
+    const t = saveTheme(value);
+    applyThemeToBody(t);
+    setTheme(t);
+  }, []);
+
+  // ---- UPI copy ----
+  const copyUpi = useCallback(async () => {
+    const text = (upi || '').trim();
+    if (!text || text === '-----') {
+      setUpiStatus('No UPI ID to copy.');
+      return;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setUpiStatus('UPI copied');
+    } catch {
+      setUpiStatus('Could not copy UPI ID');
+    }
+  }, [upi]);
+
+  // ---- Saves ----
+  const saveConfig = useCallback(() => {
+    const ok = saveConfigSettings({ branch, gateway });
+    markClean();
+    setStatusMsg(
+      ok ? 'Configuration saved.' : 'Could not save (storage unavailable).',
+      !ok
+    );
+  }, [branch, gateway, markClean, setStatusMsg]);
+
+  const saveApp = useCallback(() => {
+    const ok = saveAppSettings({
+      show_aadhaar: showAadhaar,
+      retry_count: retryCount,
+      continue_lead_ms: continueLead,
+    });
+    markClean();
+    setStatusMsg(ok ? 'Settings saved.' : 'Could not save (storage unavailable).', !ok);
+  }, [showAadhaar, retryCount, continueLead, markClean, setStatusMsg]);
+
+  // ---- Start / Stop ----
+  const start = useCallback(async () => {
+    if (dirty) {
+      setStatusMsg('Please save your settings before starting.', true);
+      return;
+    }
+    if (!tab) {
+      setStatusMsg('Please select a sheet tab before starting.', true);
+      return;
+    }
+    if (!username) {
+      setStatusMsg('Please select a username before starting.', true);
+      return;
+    }
+    const body = {
+      branch,
+      tab,
+      username,
+      gateway,
+      show_aadhaar: showAadhaar,
+    };
+    if (branch === 'js') {
+      body.continue_race_count = parseInt(retryCount, 10);
+      body.continue_lead_ms = parseInt(continueLead, 10);
+    }
+    try {
+      const { ok, data } = await postJson('/api/start', body);
+      if (!ok || !data || !data.ok) {
+        setStatusMsg((data && data.error) || 'failed to start', true);
+        return;
+      }
+      setLog('');
+      setStatusMsg('Launched ' + branch + ' / ' + body.tab);
+      setRunning(true);
+      setPill({ state: 'running', text: 'Running' });
+      open();
+    } catch (err) {
+      setStatusMsg('failed to start: ' + err, true);
+    }
+  }, [
+    dirty,
+    tab,
+    username,
+    gateway,
+    showAadhaar,
+    retryCount,
+    continueLead,
+    open,
+    setLog,
+    setStatusMsg,
+  ]);
+
+  const stop = useCallback(async () => {
+    setStatusMsg('Stopping...');
+    try {
+      const { ok, data } = await postEmpty('/api/stop');
+      if (!ok || !data || !data.ok) {
+        setStatusMsg((data && data.message) || 'failed to stop', true);
+        return;
+      }
+      if (running) setStatusMsg('Stopping...');
+    } catch (err) {
+      if (running) setStatusMsg('failed to stop: ' + err, true);
+    }
+  }, [running, setStatusMsg]);
+
+  const handleClear = useCallback(() => clear(), [clear]);
+
+  const startDisabled = running || dirty;
+  const startTitle = !running && dirty ? 'Save settings before starting' : '';
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="brand">
+          <img className="logo-img" src="/logo.png" alt="BAL" />
+          <div>
+            <h1>Booking Automation Launcher</h1>
+            <p className="subtitle">Select a branch, pick a sheet, and launch a run</p>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <span id="pill" className={'pill ' + pill.state}>
+            {pill.text}
+          </span>
+          <form method="post" action="/logout" className="logout-form">
+            <button type="submit" className="btn-mini">
+              Log out
+            </button>
+          </form>
+        </div>
+      </header>
+
+      <main className="layout">
+        <section className="controls card">
+          <div className="tabs" role="tablist" aria-label="Panels">
+            <button
+              type="button"
+              className={'tab' + (panel === 'configuration' ? ' active' : '')}
+              id="tabbtn-configuration"
+              role="tab"
+              aria-selected={panel === 'configuration'}
+              aria-controls="tab-configuration"
+              data-panel="configuration"
+              onClick={() => setPanel('configuration')}
+            >
+              Configuration
+            </button>
+            <button
+              type="button"
+              className={'tab' + (panel === 'settings' ? ' active' : '')}
+              id="tabbtn-settings"
+              role="tab"
+              aria-selected={panel === 'settings'}
+              aria-controls="tab-settings"
+              data-panel="settings"
+              onClick={() => setPanel('settings')}
+            >
+              Settings
+            </button>
+          </div>
+
+          <ConfigurationPanel
+            hidden={panel !== 'configuration'}
+            branch={branch}
+            tabs={tabs}
+            tab={tab}
+            onTabChange={handleTabChange}
+            gateways={gateways}
+            gateway={gateway}
+            onGatewayChange={handleGatewayChange}
+            usernames={usernames}
+            username={username}
+            onUsernameChange={handleUsernameChange}
+            upi={upi}
+            upiStatus={upiStatus}
+            onCopyUpi={copyUpi}
+            pilgrims={pilgrims}
+            pilgrimsEmpty={pilgrimsEmpty}
+            running={running}
+            onSave={saveConfig}
+            onStop={stop}
+            onStart={start}
+            startDisabled={startDisabled}
+            startTitle={startTitle}
+          />
+
+          <SettingsPanel
+            hidden={panel !== 'settings'}
+            showAadhaar={showAadhaar}
+            onShowAadhaarChange={handleShowAadhaarChange}
+            supportsRetryCount={supportsRetryCount}
+            retryCount={retryCount}
+            onRetryCountChange={handleRetryCountChange}
+            supportsContinueLead={supportsContinueLead}
+            continueLead={continueLead}
+            onContinueLeadChange={handleContinueLeadChange}
+            theme={theme}
+            onThemeChange={handleThemeChange}
+            onSave={saveApp}
+          />
+
+          <p id="status" className={'status' + (status.error ? ' error' : '')}>
+            {status.msg}
+          </p>
+        </section>
+
+        <OutputConsole log={log} onClear={handleClear} onStatus={setStatusMsg} />
+      </main>
+    </>
+  );
+}

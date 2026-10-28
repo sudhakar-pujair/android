@@ -1,0 +1,148 @@
+import React from 'react';
+import PilgrimList from './PilgrimList.jsx';
+
+// Configuration panel mirroring #tab-configuration in index.html:
+// Branch / Sheet tab / Bank / Username selects, a read-only UPI display with a
+// Copy button and status hint, the Save / Stop / Start actions, and the
+// pilgrims list. All state is lifted into Dashboard; this component is the
+// presentation + wiring layer.
+export default function ConfigurationPanel({
+  hidden,
+  branch,
+  tabs,
+  tab,
+  onTabChange,
+  gateways,
+  gateway,
+  onGatewayChange,
+  usernames,
+  username,
+  onUsernameChange,
+  upi,
+  upiStatus,
+  onCopyUpi,
+  pilgrims,
+  pilgrimsEmpty,
+  running,
+  onSave,
+  onStop,
+  onStart,
+  startDisabled,
+  startTitle,
+}) {
+  return (
+    <div
+      className={'tab-panel' + (hidden ? '' : ' active')}
+      id="tab-configuration"
+      role="tabpanel"
+      aria-labelledby="tabbtn-configuration"
+      hidden={hidden}
+    >
+      <div className="field">
+        <label htmlFor="branch">Branch</label>
+        <select id="branch" value={branch} onChange={() => {}}>
+          <option value="js">JS engine</option>
+        </select>
+      </div>
+
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor="tab">Sheet tab</label>
+          <select
+            id="tab"
+            value={tab}
+            onChange={(e) => onTabChange(e.target.value)}
+          >
+            <option value="" disabled>
+              Select sheet
+            </option>
+            {tabs.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="gateway">Bank</label>
+          <select
+            id="gateway"
+            value={gateway}
+            onChange={(e) => onGatewayChange(e.target.value)}
+          >
+            {gateways.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="username">Username</label>
+        <select
+          id="username"
+          value={username}
+          onChange={(e) => onUsernameChange(e.target.value)}
+        >
+          <option value="" disabled>
+            Select username
+          </option>
+          {usernames.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field">
+        <label>UPI ID</label>
+        <div className="upi-row">
+          <span id="upi" className="upi-value">
+            {upi || '-----'}
+          </span>
+          <button id="copy-upi" type="button" className="btn-mini" onClick={onCopyUpi}>
+            Copy
+          </button>
+        </div>
+        <small className="hint" id="upi-status">
+          {upiStatus}
+        </small>
+      </div>
+
+      <div className="actions">
+        <button
+          id="save-settings"
+          type="button"
+          className="btn btn-ghost"
+          onClick={onSave}
+        >
+          💾 Save
+        </button>
+        <button
+          id="stop"
+          type="button"
+          className="btn btn-ghost"
+          disabled={!running}
+          onClick={onStop}
+        >
+          ■ Stop
+        </button>
+        <button
+          id="start"
+          type="button"
+          className="btn btn-primary"
+          disabled={startDisabled}
+          title={startTitle}
+          onClick={onStart}
+        >
+          ▶ Start
+        </button>
+      </div>
+
+      <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
+    </div>
+  );
+}

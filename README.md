@@ -113,7 +113,6 @@ fields for your booking:
   },
   "sheet": {
     "doc": "<your Google Sheet ID>",  // the published sheet holding pilgrims + logins
-    "default_tab": "A1",
     "tabs": { "A1": 0, "A2": 1422445249 /* tab name -> gid */ }
   }
 }

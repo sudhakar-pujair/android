@@ -1003,9 +1003,23 @@ class Client:
         """
         count = max(1, int(count))
         if count == 1:
-            return object_response(self.call("POST", "/dms/continue"), "continue")
+            data = self.call("POST", "/dms/continue")
+            nonce = data.get("paymentNonce") if isinstance(data, dict) else None
+            if isinstance(data, dict) and data.get("message") == "SUCCESS" \
+                    and isinstance(nonce, str) and nonce:
+                return data
+            step("TTD /dms/continue response (verbatim from the server): "
+                 + json.dumps(data, ensure_ascii=False))
+            raise BookingError(
+                "/dms/continue did not return a usable paymentNonce. "
+                "TTD server response: " + json.dumps(data, ensure_ascii=False))
 
         results: "queue.Queue[tuple[bool, Any]]" = queue.Queue()
+        # Hold the most recent non-winning response body TTD returned, so the
+        # final error can print what the server actually said rather than a
+        # generic guess. Guarded because racer threads write it concurrently.
+        server_said: dict = {}
+        server_said_lock = Lock()
         # Set as soon as one racer wins. Remaining racers that have not yet sent
         # their request check this flag and skip it, so a success stops the rest
         # instead of letting them keep hitting /dms/continue.
@@ -1056,6 +1070,14 @@ class Client:
                         step(f"/dms/continue racer {idx} WON in {elapsed:.0f} ms.")
                         results.put((True, data))
                     else:
+                        # No nonce: surface exactly what TTD's server returned,
+                        # verbatim, instead of hiding it behind a generic label.
+                        body = data if data is not None else raw[:2000].decode("utf-8", "replace")
+                        with server_said_lock:
+                            server_said["body"] = body
+                        step(f"/dms/continue racer {idx} got no nonce in {elapsed:.0f} ms; "
+                             "TTD server response (verbatim): "
+                             + json.dumps(body, ensure_ascii=False))
                         results.put((False, "no usable nonce"))
             except Exception as exc:  # noqa: BLE001 - a losing racer must not crash the run
                 results.put((False, f"{type(exc).__name__}"))
@@ -1080,9 +1102,18 @@ class Client:
             if won:
                 return payload
             failures += 1
+        with server_said_lock:
+            body = server_said.get("body")
+        if body is not None:
+            # TTD answered, but with no nonce. Report the server's own words.
+            raise BookingError(
+                f"All {count} /dms/continue attempts returned no usable paymentNonce; "
+                "no booking sent. TTD server response: "
+                + json.dumps(body, ensure_ascii=False))
         raise BookingError(
             f"All {count} /dms/continue attempts failed to return a usable paymentNonce "
-            f"within {per_request_timeout:g}s. Server likely overloaded; no booking sent."
+            f"within {per_request_timeout:g}s (no response received; likely a timeout or "
+            "network error). No booking sent."
         )
 
     def _call_attempt(self, method: str, path: str, body: Any = None,
@@ -1741,13 +1772,18 @@ def prep_before_release(client: Client, config: dict, payload: dict,
            "deferring amount validation (the booking response is authoritative).")
 
     release = summary.get("quotaReleaseTime")
-    # When the server reports no release time ("Remaining Time N/A"), do NOT
-    # exit. Fire /dms/continue and the booking immediately so TTD's own backend
-    # response is captured and printed (e.g. the "bookings currently in
-    # progress" / quota JSON). "" is the fire-immediately sentinel below.
+    # When the server reports a release time, follow the countdown (below).
+    # When it reports none ("Remaining Time N/A"), there is nothing to count
+    # down to, so instead gate on Available Quota: poll the quota summary until
+    # quotaCount >= requested (bounded by quota_poll_seconds/interval), then
+    # proceed to /dms/continue + booking. wait_for_quota raises BookingError if
+    # quota never opens in the window, which correctly stops without booking.
+    # "" is the fire-immediately sentinel consumed by wait_for_release below.
     if not isinstance(release, str) or not release.strip():
         ok("Remaining Time N/A (server did not report a quota release time); "
-           "will fire /dms/continue immediately to capture TTD's response.")
+           "checking Available Quota before booking.")
+        wait_for_quota(client, payload, config, now_ist().date())
+        ok("Quota is available; will fire /dms/continue immediately.")
         release = ""
 
     step("[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...")

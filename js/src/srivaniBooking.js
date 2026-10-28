@@ -18,7 +18,7 @@ import {
   UNCERTAIN_BOOKING_CONN,
   UNCERTAIN_BOOKING_HTTP,
 } from './errors.js';
-import { step, ok } from './log.js';
+import { step, ok, logRoot } from './log.js';
 import { Client } from './http.js';
 import { RunCapture } from './collectPaymentApi.js';
 import { prefetchAll, applyDnsCache } from './dns.js';
@@ -834,11 +834,36 @@ function replacePrivateJson(filePath, data) {
  * @param {*} data
  */
 function createPrivateJson(filePath, data) {
-  const fd = fs.openSync(
-    filePath,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
-    0o600
-  );
+  let fd;
+  try {
+    // Exclusive create: the common path, guaranteeing we never clobber an
+    // existing marker with real content.
+    fd = fs.openSync(
+      filePath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+      0o600
+    );
+  } catch (err) {
+    // submission_file_lock creates a zero-byte placeholder of this exact file
+    // so proper-lockfile has something to lock. That EMPTY placeholder is not
+    // real state (the guard in prepareSubmissionFiles already ran and confirmed
+    // no real prior attempt), so overwrite it. A NON-EMPTY existing file is
+    // real data and must still never be clobbered -> rethrow EEXIST.
+    if (err && err.code === 'EEXIST') {
+      let size = null;
+      try {
+        const st = fs.lstatSync(filePath);
+        size = st.isFile() ? st.size : -1; // -1: symlink/other -> treat as real
+      } catch {
+        size = -1;
+      }
+      if (size !== 0) throw err; // non-empty or non-regular: do not clobber
+      // Empty lock placeholder: truncate and write the real record into it.
+      fd = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_TRUNC, 0o600);
+    } else {
+      throw err;
+    }
+  }
   try {
     const content = JSON.stringify(data, null, 2) + '\n';
     fs.writeSync(fd, content);
@@ -939,9 +964,11 @@ async function archiveCompletedAttempt(attemptFile, paymentFile = null) {
     );
 
     const archives = [];
-    // Establish every hard-link before removing any active file.
+    // Establish every hard-link before removing any active file. Archives go to
+    // the single root logs dir (<repo>/logs/srivani-log), same place the server
+    // archives markers, rather than a per-package "log" dir next to the source.
+    const archiveDir = path.join(logRoot(), 'srivani-log');
     for (const src of sources) {
-      const archiveDir = path.join(path.dirname(src), 'log');
       fs.mkdirSync(archiveDir, { recursive: true });
       const ext = path.extname(src);
       const base = path.basename(src, ext);
@@ -1037,27 +1064,39 @@ async function prepareSubmissionFiles(attemptFile, paymentFile, { force = false 
 
     let stAttempt;
     try { stAttempt = fs.lstatSync(attemptFile); } catch { stAttempt = null; }
-    let hasPayment;
-    try {
-      const st = fs.lstatSync(paymentFile);
-      hasPayment = st.isFile() || st.isSymbolicLink();
-    } catch { hasPayment = false; }
+    // submission_file_lock creates zero-byte attempt/payment files so
+    // proper-lockfile has something to lock. An EMPTY regular file is that lock
+    // placeholder, NOT a prior attempt, so it must not trip the guard. Only a
+    // NON-EMPTY attempt file (a real record) or a symlink (a mid-flight marker)
+    // represents an actual prior attempt that should block.
+    const attemptIsRealFile = !!(stAttempt && stAttempt.isFile() && stAttempt.size > 0);
+    let paymentStat;
+    try { paymentStat = fs.lstatSync(paymentFile); } catch { paymentStat = null; }
+    // Likewise, an empty payment file is the lock placeholder, not real payment
+    // evidence. Only a non-empty file or a symlink counts as an existing payment.
+    const hasPayment = !!(
+      paymentStat &&
+      ((paymentStat.isFile() && paymentStat.size > 0) || paymentStat.isSymbolicLink())
+    );
 
     if (
       (stAttempt && stAttempt.isSymbolicLink()) ||
-      (stAttempt && stAttempt.isFile() && (!record || !['failed', 'success'].includes(record.state)))
+      (attemptIsRealFile && (!record || !['failed', 'success'].includes(record.state)))
     ) {
       throw new BookingError(
-        'Attempt already exists. Check TTD history before another booking.'
+        'Attempt already exists. Check TTD history before another booking. ' +
+          `Existing attempt file: ${path.resolve(attemptFile)}` +
+          (hasPayment ? `; payment file: ${path.resolve(paymentFile)}` : '')
       );
     }
     if (record && record.state === 'success') {
       await archiveCompletedAttempt(attemptFile, hasPayment ? paymentFile : null);
     } else if (hasPayment) {
       throw new BookingError(
-        'Payment file already exists. Review the existing order; do not repeat payment/booking.'
+        'Payment file already exists. Review the existing order; do not repeat payment/booking. ' +
+          `Existing payment file: ${path.resolve(paymentFile)}`
       );
-    } else if (stAttempt && stAttempt.isFile()) {
+    } else if (attemptIsRealFile) {
       await archiveCompletedAttempt(attemptFile);
     }
   } finally {
@@ -2586,7 +2625,7 @@ async function main() {
     if (!args.noCapture) {
       const captureDir = args.captureFile
         ? path.dirname(path.resolve(args.captureFile))
-        : path.join(process.cwd(), 'log', 'payment-api-captures');
+        : path.join(logRoot(), 'payment-api-captures');
       fs.mkdirSync(captureDir, { recursive: true });
       const capturePath = args.captureFile
         ? path.resolve(args.captureFile)

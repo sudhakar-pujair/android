@@ -41,6 +41,7 @@ const PILGRIM_HEADERS = {
   age: 'age',
   gender: 'gender', sex: 'gender',
   idprooftype: 'id_proof_type', prooftype: 'id_proof_type', idtype: 'id_proof_type',
+  idproof: 'id_proof_type',
   idproofnumber: 'id_proof_number', proofnumber: 'id_proof_number',
   idnumber: 'id_proof_number',
 };

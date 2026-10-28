@@ -15,6 +15,31 @@
  * No date library is used.
  */
 
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+/**
+ * Resolve the single root log directory for the whole project: <repo>/logs.
+ * The engine's logs (debug/, payment-api-captures/, srivani-log/, marker
+ * archives) all live directly under it — no per-package "log" dir, no symlink.
+ *
+ * Resolution order:
+ *   1. LOG_ROOT env var (absolute path) if set — lets a deployment relocate it.
+ *   2. Otherwise <repo>/logs, resolved from this module's location
+ *      (js/src/log.js -> up two levels to the repo root, then "logs"),
+ *      so it is independent of the process's current working directory.
+ * @returns {string} absolute path to the root logs directory
+ */
+export function logRoot() {
+  if (process.env.LOG_ROOT && process.env.LOG_ROOT.trim()) {
+    return path.resolve(process.env.LOG_ROOT.trim());
+  }
+  return path.resolve(__dirname, '..', '..', 'logs');
+}
+
 let _stepCount = 0;
 
 /**

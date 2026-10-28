@@ -20,6 +20,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { logRoot } from './log.js';
 
 let _enabled = false;
 /** @type {number|null} */
@@ -70,7 +71,7 @@ export function resolveDebugFilePath(file = null) {
     const base = path.basename(f, ext);
     return path.join(dir, `${base}-${stamp}${ext}`);
   }
-  return path.join('log', 'debug', `run-${stamp}.log`);
+  return path.join(logRoot(), 'debug', `run-${stamp}.log`);
 }
 
 /**

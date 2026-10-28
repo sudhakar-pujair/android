@@ -29,12 +29,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // timestamp, so a fresh run is never blocked and the old markers are retained
 // for review. These names match the engine's DEFAULT_ATTEMPT_FILE /
 // DEFAULT_PAYMENT_FILE (and their lockfiles).
-const MARKER_NAMES = [
-  'srivani-attempt.json',
-  'srivani-payment.json',
-  '.srivani-attempt.json.lock',
-  '.srivani-payment.json.lock',
-];
+// Only the real DATA markers are archived. The ".<name>.lock" sidecar files are
+// active advisory lock targets (newtab-style locking locks a sidecar, not the
+// data file), so they must NOT be moved — archiving them is pointless and could
+// disturb an in-progress lock. With the sidecar-lock fix, the data files exist
+// only when they hold a real record, so a move here only ever archives real
+// content, never an empty placeholder.
+const MARKER_NAMES = ['srivani-attempt.json', 'srivani-payment.json'];
 
 /**
  * Move any existing booking marker files out of the branch dir into

@@ -744,9 +744,19 @@ async function submission_file_lock(attemptFile, paymentFile = null) {
       continue;
     }
 
-    // Ensure the lock target file exists (proper-lockfile needs it).
+    // Lock a SEPARATE sidecar file (".<name>.lock"), never the data file
+    // itself. This matches the Python/newtab engine, which flocks a dedicated
+    // lock file and leaves srivani-attempt.json / srivani-payment.json absent
+    // until a REAL record is written -- so those data files are never left as
+    // empty 0-byte placeholders. (The previous port locked the data file
+    // directly, which created the empty placeholders.)
+    const lockTarget = path.join(
+      path.dirname(resolvedPath),
+      `.${path.basename(resolvedPath)}.lock`
+    );
+    // proper-lockfile needs the lock TARGET to exist; create the sidecar only.
     try {
-      const fd = fs.openSync(resolvedPath, 'a', 0o600);
+      const fd = fs.openSync(lockTarget, 'a', 0o600);
       fs.closeSync(fd);
     } catch {
       // ignore — may already exist
@@ -754,7 +764,7 @@ async function submission_file_lock(attemptFile, paymentFile = null) {
 
     let release;
     try {
-      release = await lockfile.lock(resolvedPath, {
+      release = await lockfile.lock(lockTarget, {
         retries: 0,
         stale: 20000,
         realpath: false,

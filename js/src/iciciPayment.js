@@ -426,6 +426,12 @@ export class CheckoutBrowser {
     if (!this.context) await this.start();
 
     const url = checkout_url(rawUrl);
+    // Surface the resolved UNION/ICICI (WLPG) checkout URL in the terminal so
+    // the user can see/copy it even before the tab finishes loading (or if it
+    // fails to load). This is the authenticated sendWLPGRequest.jsp URL the
+    // engine opens in the new tab.
+    step('UNION/ICICI payment checkout URL:');
+    ok(url);
     const auth = session_headers(token, nonce);
     const { order_id = null, amount = null } = ids || {};
 

@@ -58,8 +58,26 @@ If you already have the project folder, just open PowerShell in the project root
 
 ## 3. Install + build
 
-Run this from the project root. It installs the web UI, builds the React
-client, and sets up the engine with Playwright + Chromium.
+### Option 1 — one command (recommended)
+
+From the project root, run the PowerShell installer. It checks for Node.js 20+
+(installing it via `winget` if missing, along with git and Chrome), installs
+the web UI, builds the React client, sets up the engine with Playwright +
+Chromium, and prints how to run:
+
+```powershell
+.\install.ps1
+```
+
+If PowerShell blocks the script, allow local scripts for your user once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Safe to re-run.
+
+### Option 2 — manual, step by step
 
 ```powershell
 # --- Web UI: Express server + React client ---
@@ -147,7 +165,24 @@ UI, never logged.
 
 Booking opens the bank payment page in a Chrome the engine attaches to over the
 DevTools port (default `9333`). Start it in a **separate** PowerShell window and
-leave it open:
+leave it open.
+
+### Option 1 — one command (recommended)
+
+The helper script finds Chrome automatically and launches it with the debug
+port and a dedicated profile:
+
+```powershell
+.\start-chrome-debug.ps1
+```
+
+Pass `-Port <n>` to use a different debug port (default `9333`):
+
+```powershell
+.\start-chrome-debug.ps1 -Port 9333
+```
+
+### Option 2 — manual
 
 ```powershell
 & "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9333 --user-data-dir="$env:USERPROFILE\chrome-debug-profile"
@@ -167,16 +202,35 @@ If Chrome is installed only for your user, use this path instead:
 
 ## 7. Start the web UI
 
-In the window where you set the login env vars (step 4, Option A), run:
+Set your login env vars first (step 4, Option A) in the same window.
+
+### Option 1 — background process controller (recommended)
+
+`run.ps1` starts the dashboard **detached**, so it keeps running after you close
+the PowerShell window. It tracks the process in a pidfile and writes logs under
+`logs\server\`:
+
+```powershell
+.\run.ps1 start      # start in the background (no-op if already up)
+.\run.ps1 status     # report running/stopped + PID + port
+.\run.ps1 logs       # tail the server logs (Ctrl+C stops tailing, not the server)
+.\run.ps1 restart    # restart
+.\run.ps1 stop       # stop the running server
+```
+
+It honors the same env vars you set in step 4 (`APP_USERNAME`, `APP_PASSWORD`,
+`APP_SECRET_KEY`, `PORT`, `HOST`, `NODE_BIN`). This is the Windows equivalent of
+the bash `run.sh`.
+
+### Option 2 — foreground
 
 ```powershell
 Set-Location dashboard
 npm start
 ```
 
-`npm start` runs in the **foreground** — keep the window open while booking.
-(The bash `run.sh start` ran it detached in the background; native Windows has
-no equivalent script yet.)
+`npm start` runs in the **foreground** — keep the window open while booking, and
+press **Ctrl+C** to stop.
 
 ---
 
@@ -188,7 +242,8 @@ no equivalent script yet.)
 4. Click **Start**.
 5. Complete the payment by hand in the Chrome window that opens.
 
-To stop the server, press **Ctrl+C** in the `npm start` window.
+To stop the server: run `.\run.ps1 stop` if you started it with `run.ps1`, or
+press **Ctrl+C** in the window if you used `npm start`.
 
 ---
 

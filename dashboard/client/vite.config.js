@@ -7,10 +7,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:5001', changeOrigin: true },
-      '/stream': { target: 'http://127.0.0.1:5001', changeOrigin: true },
-      '/login': { target: 'http://127.0.0.1:5001', changeOrigin: true },
-      '/logout': { target: 'http://127.0.0.1:5001', changeOrigin: true },
+      '/api': { target: 'http://127.0.0.1:5005', changeOrigin: true },
+      '/stream': { target: 'http://127.0.0.1:5005', changeOrigin: true },
+      '/login': { target: 'http://127.0.0.1:5005', changeOrigin: true },
+      '/logout': { target: 'http://127.0.0.1:5005', changeOrigin: true },
     },
   },
   build: { outDir: 'dist', emptyOutDir: true },

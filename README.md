@@ -25,7 +25,7 @@ The project is two parts:
 ┌───────────────────────────┐
 │ Browser (React SPA)        │   dashboard/client  (Vite + React, plain JSX)
 └─────────────┬──────────────┘
-              │  JSON API + SSE (one port, default 5001)
+              │  JSON API + SSE (one port, default 5005)
 ┌─────────────▼──────────────┐
 │ Express web server         │   dashboard/server  (Node, plain JS/ESM)
 │  - session-cookie auth     │
@@ -139,7 +139,7 @@ environment variables:
 |---|---|---|
 | `APP_USERNAME` / `APP_PASSWORD` | dashboard login | `admin` / `changeme` |
 | `APP_SECRET_KEY` | signs session cookies so logins survive restarts | random per start |
-| `PORT` | port the web server listens on | `5001` |
+| `PORT` | port the web server listens on | `5005` |
 | `HOST` | bind address (`127.0.0.1` = local only; `0.0.0.0` only behind a firewall) | `127.0.0.1` |
 | `NODE_BIN` | Node binary used to spawn the engine | `node` on `PATH` |
 | `JS_DIR` | override the engine directory | `<repo>/js` |
@@ -187,7 +187,7 @@ APP_USERNAME=admin APP_PASSWORD=your-strong-password \
   npm start
 ```
 
-Then open **http://127.0.0.1:5001** and log in. Pick a sheet tab, bank, and
+Then open **http://127.0.0.1:5005** and log in. Pick a sheet tab, bank, and
 username, click **Start**, and complete the payment in the browser that opens.
 
 > Running plainly (`npm start` with no env vars) uses the insecure default login

@@ -16,7 +16,7 @@
 #   ./run.sh logs       # tail the server log (Ctrl+C to stop tailing)
 #
 # Environment overrides (passed through to the server; see README):
-#   PORT (default 5001), HOST (default 127.0.0.1),
+#   PORT (default 5005), HOST (default 127.0.0.1),
 #   APP_USERNAME, APP_PASSWORD, APP_SECRET_KEY, NODE_BIN, JS_DIR, CLIENT_DIST
 #
 # Example with login protection:
@@ -43,7 +43,7 @@ PID_FILE="$SCRIPT_DIR/.dashboard.pid"
 LOG_DIR="$ROOT_DIR/logs/server"
 LOG_FILE="$LOG_DIR/error.log"
 mkdir -p "$LOG_DIR"
-PORT="${PORT:-5001}"
+PORT="${PORT:-5005}"
 HOST="${HOST:-127.0.0.1}"
 NODE_BIN="${NODE_BIN:-node}"
 

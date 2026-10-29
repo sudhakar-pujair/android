@@ -1,6 +1,6 @@
 /**
  * Entry point: resolve CLIENT_DIST, create the shared RunState, build the app,
- * and listen on HOST/PORT (defaults 127.0.0.1:5001, matching Flask).
+ * and listen on HOST/PORT (defaults 127.0.0.1:5005).
  */
 
 import path from 'node:path';
@@ -12,7 +12,7 @@ const CLIENT_DIST =
   process.env.CLIENT_DIST || path.join(PROJECT_ROOT, 'dashboard', 'client', 'dist');
 
 const HOST = process.env.HOST || '127.0.0.1';
-const PORT = Number.parseInt(process.env.PORT || '5001', 10);
+const PORT = Number.parseInt(process.env.PORT || '5005', 10);
 
 const app = buildApp({ state, deps: { clientDist: CLIENT_DIST } });
 

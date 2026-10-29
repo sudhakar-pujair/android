@@ -22,7 +22,7 @@
 #   PORT=9444 ./start-chrome-debug.sh             # custom port (match payment_remote_debugging_port)
 #   CHROME=/usr/bin/chromium ./start-chrome-debug.sh   # explicit browser path
 #
-# After it reports the port is live, open the launcher at http://127.0.0.1:5001
+# After it reports the port is live, open the launcher at http://127.0.0.1:5005
 # IN THAT CHROME WINDOW and run your booking. Checkout opens as a tab there.
 
 set -euo pipefail
@@ -80,7 +80,7 @@ find_chrome() {
 # Already up? Then there is nothing to do — reuse it.
 if curl -s --max-time 2 "$ENDPOINT" >/dev/null 2>&1; then
   log "A debuggable Chrome is already listening on port ${PORT}. Reusing it."
-  log "Open http://127.0.0.1:5001 in that window and run your booking."
+  log "Open http://127.0.0.1:5005 in that window and run your booking."
   exit 0
 fi
 
@@ -132,5 +132,5 @@ while ! curl -s --max-time 2 "$ENDPOINT" >/dev/null 2>&1; do
 done
 
 log "Chrome is live and debuggable on port ${PORT}."
-log "Now open http://127.0.0.1:5001 IN THIS CHROME WINDOW and run your booking;"
+log "Now open http://127.0.0.1:5005 IN THIS CHROME WINDOW and run your booking;"
 log "the payment checkout will open as a new tab in it."

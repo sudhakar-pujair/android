@@ -22,7 +22,7 @@
 # Safe to re-run: existing venvs are reused and configs are left untouched.
 #
 # After it finishes, start the web UI with:
-#   cd dashboard && npm start        # http://127.0.0.1:5001
+#   cd dashboard && npm start        # http://127.0.0.1:5005
 #
 # NOTE: the payment checkout step opens a VISIBLE browser and needs a graphical
 # display session. On a headless Ubuntu server, run it under a desktop, X
@@ -220,7 +220,7 @@ Start the web UI:
   APP_USERNAME=admin APP_PASSWORD=yourpass \\
     APP_SECRET_KEY=\$($PYTHON -c 'import secrets;print(secrets.token_hex(32))') \\
     npm start
-  # then open http://127.0.0.1:5001
+  # then open http://127.0.0.1:5005
 
 Generate an APP_SECRET_KEY (signs session cookies so logins survive restarts):
   $SECRET_KEY_CMD

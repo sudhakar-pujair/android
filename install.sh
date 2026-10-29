@@ -11,7 +11,8 @@
 #
 # Target: Ubuntu (e.g. an EC2 server) or macOS. Installs everything needed to
 # run both the web UI and the booking engine:
-#   1. System prerequisites (git, Node.js 18+, npm) via apt on Ubuntu.
+#   1. System prerequisites (git, Node.js 20+, npm) via the NodeSource apt repo
+#      on Ubuntu/Debian or Homebrew on macOS.
 #   2. The dashboard/ web stack (Express + React) via npm.
 #   3. The js/ booking engine + its Playwright Chromium browser via npm.
 #   4. (Optional) The systemd service so the web UI starts on boot, via
@@ -42,7 +43,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-MIN_NODE_MAJOR=18
+MIN_NODE_MAJOR=20
+# Major version installed when Node is missing or too old (NodeSource / brew).
+NODE_INSTALL_MAJOR=20
 DASHBOARD_DIR="$ROOT_DIR/dashboard"
 ENGINE_DIR="$ROOT_DIR/js"
 
@@ -76,35 +79,105 @@ install_apt_packages() {
   run_as_root apt-get install -y "$@"
 }
 
+# Current major version of the installed Node, or 0 if Node is absent.
+node_major() {
+  if command -v node >/dev/null 2>&1; then
+    node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+# Install (or upgrade to) Node.js >= NODE_INSTALL_MAJOR.
+#   - Debian/Ubuntu: add the NodeSource repo for that major and apt-get install
+#     nodejs (which bundles npm). The distro's own nodejs is usually too old.
+#   - macOS: use Homebrew's versioned node@<major> formula.
+# Returns non-zero (without aborting the script) if it cannot install, so the
+# caller can print actionable guidance.
+install_node() {
+  local target="$NODE_INSTALL_MAJOR"
+
+  if command -v apt-get >/dev/null 2>&1; then
+    log "Installing Node.js ${target}.x from NodeSource (may prompt for sudo)..."
+    if ! command -v curl >/dev/null 2>&1; then
+      install_apt_packages curl ca-certificates gnupg
+    fi
+    # NodeSource setup script adds the repo for the requested major version.
+    run_as_root bash -c "curl -fsSL https://deb.nodesource.com/setup_${target}.x | bash -" || return 1
+    install_apt_packages nodejs || return 1
+    return 0
+  fi
+
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    if command -v brew >/dev/null 2>&1; then
+      log "Installing Node.js ${target} via Homebrew (brew install node@${target})..."
+      brew install "node@${target}" || return 1
+      # Versioned formulae are keg-only; expose this node on PATH for the rest
+      # of this run and tell the user how to make it permanent.
+      local brew_prefix
+      brew_prefix="$(brew --prefix "node@${target}" 2>/dev/null || true)"
+      if [[ -n "$brew_prefix" && -d "$brew_prefix/bin" ]]; then
+        export PATH="$brew_prefix/bin:$PATH"
+        warn "node@${target} is keg-only. To keep it on PATH in new shells, add:"
+        warn "  export PATH=\"$brew_prefix/bin:\$PATH\""
+      fi
+      return 0
+    fi
+    err "Homebrew not found. Install it from https://brew.sh then re-run,"
+    err "or install Node.js ${target}+ manually from https://nodejs.org/."
+    return 1
+  fi
+
+  err "Unsupported platform for automatic Node install."
+  err "Install Node.js ${target}+ manually from https://nodejs.org/ and re-run."
+  return 1
+}
+
 # ----------------------------------------------------------------------------
 # 1. System prerequisites (Ubuntu). On macOS this block is skipped; install
 #    Node.js 18+ and git via Homebrew yourself if the checks below fail.
 # ----------------------------------------------------------------------------
 if command -v apt-get >/dev/null 2>&1; then
   log "Installing system prerequisites via apt (may prompt for sudo)..."
-  # NOTE: do NOT add the distro "npm" package here. When Node.js comes from the
-  # NodeSource repo (deb.nodesource.com), its "nodejs" package bundles npm and
-  # declares "Conflicts: npm", so asking apt for the distro npm too produces
-  # "held broken packages" and aborts the install. NodeSource nodejs already
-  # provides the npm binary; a fallback below installs npm only if it's missing
-  # (e.g. when nodejs came from Ubuntu's own repo, which does not bundle npm).
-  install_apt_packages git nodejs
-  if ! command -v npm >/dev/null 2>&1; then
+  # git is always safe to install from the distro.
+  install_apt_packages git
+  # Install Node.js 20+ from NodeSource unless a new-enough one is already here.
+  # NodeSource's "nodejs" bundles npm and declares "Conflicts: npm", so never
+  # install the distro "npm" package alongside it.
+  if [[ "$(node_major)" -lt "$MIN_NODE_MAJOR" ]]; then
+    install_node || warn "Automatic Node.js install failed; the version check below will guide you."
+  else
+    log "Node.js $(node --version) already satisfies the >= ${MIN_NODE_MAJOR} requirement."
+  fi
+  if command -v node >/dev/null 2>&1 && ! command -v npm >/dev/null 2>&1; then
     warn "npm not found after installing nodejs; installing the distro npm package..."
     install_apt_packages npm
   fi
 else
-  warn "apt-get not found (not Ubuntu/Debian). Skipping system package install."
-  warn "Ensure Node.js ${MIN_NODE_MAJOR}+ and git are installed (macOS: brew install node git)."
+  warn "apt-get not found (not Ubuntu/Debian)."
+  # On macOS (or anywhere with Homebrew) install Node 20+ automatically if the
+  # current one is missing or too old; otherwise leave the existing one alone.
+  if [[ "$(node_major)" -lt "$MIN_NODE_MAJOR" ]]; then
+    install_node || warn "Automatic Node.js install failed; the version check below will guide you."
+  else
+    log "Node.js $(node --version) already satisfies the >= ${MIN_NODE_MAJOR} requirement."
+  fi
 fi
 
 # ----------------------------------------------------------------------------
 # 2. Node.js toolchain check (shared by the dashboard and the engine).
 # ----------------------------------------------------------------------------
+# If Node is still missing or too old after section 1, make one explicit
+# install attempt here, then fail with actionable guidance if it didn't take.
+if [[ "$(node_major)" -lt "$MIN_NODE_MAJOR" ]]; then
+  warn "Node.js ${MIN_NODE_MAJOR}+ not detected; attempting to install it..."
+  install_node || true
+fi
+
 if ! command -v node >/dev/null 2>&1; then
   err "Could not find Node.js. Install Node.js ${MIN_NODE_MAJOR}+ and re-run."
-  err "  Ubuntu:  sudo apt-get install -y nodejs"
-  err "  macOS:   brew install node"
+  err "  Ubuntu:  curl -fsSL https://deb.nodesource.com/setup_${NODE_INSTALL_MAJOR}.x | sudo bash - && sudo apt-get install -y nodejs"
+  err "  macOS:   brew install node@${NODE_INSTALL_MAJOR}"
   exit 1
 fi
 if ! command -v npm >/dev/null 2>&1; then
@@ -112,10 +185,12 @@ if ! command -v npm >/dev/null 2>&1; then
   exit 1
 fi
 
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+NODE_MAJOR="$(node_major)"
 if [[ "$NODE_MAJOR" -lt "$MIN_NODE_MAJOR" ]]; then
   err "Node.js ${MIN_NODE_MAJOR}+ is required, but found $(node --version)."
-  err "Upgrade Node.js and re-run. (Ubuntu via NodeSource, macOS via: brew upgrade node)"
+  err "Automatic upgrade did not take. Upgrade Node.js manually and re-run:"
+  err "  Ubuntu:  curl -fsSL https://deb.nodesource.com/setup_${NODE_INSTALL_MAJOR}.x | sudo bash - && sudo apt-get install -y nodejs"
+  err "  macOS:   brew install node@${NODE_INSTALL_MAJOR} && brew link --overwrite --force node@${NODE_INSTALL_MAJOR}"
   exit 1
 fi
 log "Using Node $(node --version) and npm $(npm --version)."

@@ -2349,9 +2349,15 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
         });
         await b.start();
       } else {
+        // UNION/ICICI (WLPG) now also attaches over CDP to the user's running
+        // debug Chrome and opens the checkout in a NEW TAB (never self-launches
+        // a separate window); start() establishes the attached context.
         const icici = await import('./iciciPayment.js');
         const CheckoutBrowser = icici.CheckoutBrowser;
-        b = CheckoutBrowser ? new CheckoutBrowser(config.payment_browser_channel) : null;
+        b = CheckoutBrowser
+          ? new CheckoutBrowser(config.payment_browser_channel, { remoteDebuggingPort: port })
+          : null;
+        if (b) await b.start();
       }
       if (b) {
         try {

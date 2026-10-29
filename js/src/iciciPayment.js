@@ -13,6 +13,12 @@ import { applyDnsCache } from './dns.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
 import { PaymentCompletion } from './paymentConfirmation.js';
 import { step, ok } from './log.js';
+// Reuse the CDP liveness probe from the Razorpay path rather than duplicating
+// it. razorpayPayment.js already imports payment_fields from this module; this
+// import only pulls the small, side-effect-free debuggerAlive helper and does
+// not create a problematic cycle (ESM resolves the already-initialised binding
+// lazily at call time inside start()).
+import { debuggerAlive } from './razorpayPayment.js';
 
 const BASE = 'https://tirupatibalaji.ap.gov.in';
 const PAYMENT_PATH = '/wlpgpayment/iciciPaymentDetails';
@@ -305,57 +311,94 @@ function _httpsPost(url, headers, body, timeoutMs) {
 // ---------------------------------------------------------------------------
 
 /**
- * Launch a visible browser after order creation, load the authenticated TTD
- * checkout, and keep it open for manual payment while observing the Paytm
- * gateway poll and the TTD acknowledgement redirect.
+ * Attach to the user's already-running debug Chrome after order creation, open
+ * the authenticated TTD checkout in a NEW TAB, and keep it open for manual
+ * payment while observing the Paytm gateway poll and the TTD acknowledgement
+ * redirect.
  *
- * Port of icici_payment.py's CheckoutBrowser for Node.js ESM using the
- * Playwright async API. The authenticated GET is confined to the exact TTD
- * checkout URL via route.fetch() with redirects disabled; session headers are
- * never attached to any other request (especially gateway requests).
+ * Mirrors RazorpayCheckoutBrowser's attach lifecycle: it connects over CDP to
+ * the user's Chrome (never self-launches a separate window/profile) and reuses
+ * the existing context so the checkout appears as a new tab. The user must
+ * start their browser with --remote-debugging-port=<port> (default 9333) before
+ * booking; if no debugger is reachable, start() fails with a clear, actionable
+ * error instead of launching a window.
+ *
+ * The authenticated GET is confined to the exact TTD checkout URL via
+ * route.fetch() with redirects disabled; session headers are never attached to
+ * any other request (especially gateway requests).
  *
  * open() resolves with the final PaymentCompletion snapshot (the object that
  * carries state + the confirmation block written to srivani-payment.json),
  * or null when no order/amount was supplied for observation.
  */
 export class CheckoutBrowser {
-  /** @param {string|null} [channel]  'chrome', 'msedge', or null */
-  constructor(channel = null) {
+  /**
+   * @param {string|null} [channel]  'chrome', 'msedge', or null
+   * @param {{ remoteDebuggingPort?: number }} [opts]
+   */
+  constructor(channel = null, { remoteDebuggingPort = 9333 } = {}) {
     if (![null, undefined, 'chrome', 'msedge'].includes(channel)) {
       throw new PaymentError('payment_browser_channel must be chrome, msedge, or null.');
     }
-    this.channel = channel ?? undefined;
+    this.channel = channel ?? null;
+    this.port = remoteDebuggingPort;
     this.playwright = null;
     this.browser = null;
     this.context = null;
     this.page = null;
   }
 
-  /** Launch Playwright chromium (headed). Mirrors Python __enter__. */
+  /**
+   * Attach over CDP to the user's running debug Chrome and open a NEW TAB in
+   * the existing context. Mirrors RazorpayCheckoutBrowser.start(): it probes
+   * the debugger for liveness, connects (never self-launches), and reuses the
+   * first existing context (creating one only if none exists).
+   */
   async start() {
     try {
       const { chromium } = await import('playwright');
-      this.browser = await chromium.launch({ headless: false, channel: this.channel });
-      this.context = await this.browser.newContext({ serviceWorkers: 'block' });
+      const endpoint = `http://127.0.0.1:${this.port}`;
+      if (!(await debuggerAlive(endpoint))) {
+        throw new PaymentError(
+          `No Chrome with remote debugging found on port ${this.port}. ` +
+            'Start your browser with remote debugging before booking, then ' +
+            'retry. The booking ORDER ALREADY EXISTS; payment has not run - ' +
+            'do NOT resubmit the booking.\n' +
+            "Example (macOS): '/Applications/Google Chrome.app/Contents/MacOS/" +
+            `Google Chrome' --remote-debugging-port=${this.port}\n` +
+            `(Linux)   google-chrome --remote-debugging-port=${this.port}\n` +
+            `(Windows) chrome.exe --remote-debugging-port=${this.port}`
+        );
+      }
+      this.browser = await chromium.connectOverCDP(endpoint);
+      const contexts = this.browser.contexts();
+      this.context = contexts.length ? contexts[0] : await this.browser.newContext();
       this.page = await this.context.newPage();
       return this;
-    } catch {
+    } catch (err) {
+      // Preserve an actionable PaymentError (e.g. the no-debugger message) as-is.
       await this.close();
+      if (err instanceof PaymentError) throw err;
       throw new PaymentError(
-        'Cannot start checkout browser. Install dependencies (npm install) and run ' +
-          "'npx playwright install chromium' in the same environment. A desktop display " +
-          'is required. The booking order already exists; payment initiation has not run. ' +
+        `Cannot open the checkout tab. Start your browser with ` +
+          `--remote-debugging-port=${this.port} before booking, then retry. ` +
+          'The booking order already exists; payment initiation has not run. ' +
           'Do not resubmit the booking.'
       );
     }
   }
 
-  /** Close the browser and stop Playwright. Mirrors Python __exit__. */
+  /**
+   * Release ONLY the Playwright client; never close the user's Chrome or tabs.
+   * We are attached over CDP (we own no browser process), so teardown is
+   * best-effort and leaves the payment tab open for manual payment. Mirrors
+   * RazorpayCheckoutBrowser.close().
+   */
   async close() {
     try {
       if (this.browser) await this.browser.close();
     } catch {
-      // best-effort teardown
+      // best-effort; the user owns their Chrome
     } finally {
       this.browser = null;
       this.context = null;
@@ -440,6 +483,21 @@ export class CheckoutBrowser {
     const onFinished = completion ? (req) => completion.finished(req) : null;
     if (onFinished) this.context.on('requestfinished', onFinished);
 
+    // We now attach to the user's EXISTING context, which may already hold
+    // unrelated tabs, so the pump can no longer wait on this.context.pages().
+    // Track only the tabs this checkout owns -- the page we opened plus any
+    // popup it spawns (e.g. the gateway window) -- so "pump until pages close"
+    // still means "until the user closes the checkout", not "until the user
+    // closes their whole browser".
+    const checkoutPages = new Set([this.page]);
+    const trackPopup = (popup) => {
+      checkoutPages.add(popup);
+      popup.on('popup', trackPopup);
+    };
+    this.page.on('popup', trackPopup);
+    const livePages = () =>
+      [...checkoutPages].filter((p) => !p.isClosed());
+
     try {
       await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
       if (errors.length || !loaded) {
@@ -452,9 +510,9 @@ export class CheckoutBrowser {
         ok('Close all checkout tabs when finished, then check payment in TTD history.');
       }
 
-      // Pump events until the browser disconnects or all pages close.
-      while (this.browser.isConnected() && this.context.pages().length > 0) {
-        const waitingPage = this.context.pages()[0];
+      // Pump events until the browser disconnects or all checkout tabs close.
+      while (this.browser.isConnected() && livePages().length > 0) {
+        const waitingPage = livePages()[0];
         try {
           await waitingPage.waitForTimeout(250);
         } catch {
@@ -463,7 +521,7 @@ export class CheckoutBrowser {
           // page that is still open.
           if (
             this.browser.isConnected() &&
-            this.context.pages().includes(waitingPage) &&
+            livePages().includes(waitingPage) &&
             !waitingPage.isClosed()
           ) {
             throw new PaymentError('Checkout browser page error.');

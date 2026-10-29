@@ -28,6 +28,9 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
   const runner = createRunner(state, {
     spawn: deps.spawn,
     ensureCheckoutBrowser: deps.ensureCheckoutBrowser,
+    appsScript: deps.appsScript,
+    lockState: deps.lockState,
+    webappUrlFor: deps.webappUrlFor,
   });
 
   // Serve the SPA shell (or a dev notice when the build is absent). Reused by
@@ -66,7 +69,17 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
 
   // API + stream routers, gated with JSON 401 when unauthenticated. This
   // includes /api/pilgrims (the one documented divergence from Flask).
-  app.use('/api', requireAuth, createApiRouter({ runner, state, sheet: deps.sheet }));
+  app.use(
+    '/api',
+    requireAuth,
+    createApiRouter({
+      runner,
+      state,
+      sheet: deps.sheet,
+      appsScript: deps.appsScript,
+      lockState: deps.lockState,
+    })
+  );
   app.use('/stream', requireAuth, createStreamRouter({ state }));
 
   // Static assets (does not intercept the routes mounted above).

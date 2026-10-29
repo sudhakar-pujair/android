@@ -24,6 +24,7 @@ export default function ConfigurationPanel({
   pilgrims,
   pilgrimsEmpty,
   running,
+  saving,
   onSave,
   onStop,
   onStart,
@@ -117,9 +118,11 @@ export default function ConfigurationPanel({
           id="save-settings"
           type="button"
           className="btn btn-ghost"
+          disabled={saving}
+          title={saving ? 'Reserving the username…' : ''}
           onClick={onSave}
         >
-          💾 Save
+          {saving ? '… Reserving' : '💾 Save'}
         </button>
         <button
           id="stop"

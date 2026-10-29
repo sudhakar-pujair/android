@@ -18,7 +18,7 @@ const CONFIG = {
 
 // Build a fetch mock that routes by URL/method. `authed` controls whether the
 // auth probe (GET /api/config/js) returns 200 or 401.
-function makeFetch({ authed = true, startResult, overrides = {} } = {}) {
+function makeFetch({ authed = true, startResult, lockResult, overrides = {} } = {}) {
   return vi.fn(async (url, opts = {}) => {
     const method = (opts.method || 'GET').toUpperCase();
     const json = (body, status = 200, ok = status < 400) => ({
@@ -39,6 +39,13 @@ function makeFetch({ authed = true, startResult, overrides = {} } = {}) {
     }
     if (url.startsWith('/api/pilgrims/js')) {
       return json({ pilgrims: overrides.pilgrims || [] });
+    }
+    if (url === '/api/lock' && method === 'POST') {
+      makeFetch.lastLockBody = JSON.parse(opts.body);
+      if (lockResult === 'already_locked') {
+        return json({ ok: false, error: 'already_locked' }, 409);
+      }
+      return json({ ok: true });
     }
     if (url === '/api/start' && method === 'POST') {
       makeFetch.lastStartBody = JSON.parse(opts.body);
@@ -187,6 +194,93 @@ describe('Dashboard panels and data', () => {
     expect('no_ntp' in body).toBe(false);
     expect(body.tab).toBe('A1');
     expect(body.username).toBe('user_a@x.com');
+  });
+
+  it('Save reserves the selected username via POST /api/lock and enables Start on success', async () => {
+    vi.stubGlobal('fetch', makeFetch());
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    fireEvent.change(document.getElementById('username'), {
+      target: { value: 'user_a@x.com' },
+    });
+
+    makeFetch.lastLockBody = undefined;
+    fireEvent.click(document.getElementById('save-settings'));
+
+    // Save POSTs /api/lock with the branch + selected username.
+    await waitFor(() => expect(makeFetch.lastLockBody).toBeTruthy());
+    expect(makeFetch.lastLockBody).toEqual({ branch: 'js', username: 'user_a@x.com' });
+
+    // On success, dirty clears so Start is enabled.
+    await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
+    expect(document.getElementById('status').textContent).toMatch(/configuration saved/i);
+  });
+
+  it('Save shows "just taken" and leaves Start disabled when /api/lock returns already_locked', async () => {
+    vi.stubGlobal('fetch', makeFetch({ lockResult: 'already_locked' }));
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    fireEvent.change(document.getElementById('username'), {
+      target: { value: 'user_a@x.com' },
+    });
+
+    fireEvent.click(document.getElementById('save-settings'));
+
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/just taken/i)
+    );
+    // Reservation failed, so the form stays dirty and Start stays disabled.
+    expect(document.getElementById('start').disabled).toBe(true);
+  });
+
+  it('Save with no username selected does not POST /api/lock and prompts to pick one', async () => {
+    vi.stubGlobal('fetch', makeFetch());
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    makeFetch.lastLockBody = undefined;
+    fireEvent.click(document.getElementById('save-settings'));
+
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/select a username/i)
+    );
+    expect(makeFetch.lastLockBody).toBeUndefined();
+  });
+
+  it('renders exactly the usernames from /api/usernames (locked ones are absent)', async () => {
+    // The server list hides locked usernames; the client renders exactly what
+    // it receives, so a non-listed username must not appear as an option.
+    vi.stubGlobal('fetch', makeFetch({ overrides: { usernames: ['free@x.com'] } }));
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'free@x.com' })).toBeInTheDocument()
+    );
+    expect(screen.queryByRole('option', { name: 'locked@x.com' })).toBeNull();
+  });
+
+  it('changing the username after a successful Save re-blocks Start until the next Save', async () => {
+    vi.stubGlobal('fetch', makeFetch());
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    fireEvent.change(document.getElementById('username'), {
+      target: { value: 'user_a@x.com' },
+    });
+    fireEvent.click(document.getElementById('save-settings'));
+    await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
+
+    // Switching username marks dirty again -> Start blocked until a fresh Save.
+    fireEvent.change(document.getElementById('username'), {
+      target: { value: 'user_b@x.com' },
+    });
+    await waitFor(() => expect(document.getElementById('start').disabled).toBe(true));
   });
 
   it('forces an explicit tab/username choice via placeholders', async () => {

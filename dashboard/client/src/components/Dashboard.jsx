@@ -29,6 +29,10 @@ export default function Dashboard() {
   const [gateway, setGateway] = useState('');
   const [usernames, setUsernames] = useState([]);
   const [username, setUsername] = useState('');
+  // The username this session has reserved (locked) on the server via Save.
+  const [lockedUsername, setLockedUsername] = useState('');
+  // True while the Save round-trip (POST /api/lock) is in flight.
+  const [saving, setSaving] = useState(false);
   const [upi, setUpi] = useState('');
   const [upiStatus, setUpiStatus] = useState('');
   const [pilgrims, setPilgrims] = useState([]);
@@ -84,6 +88,9 @@ export default function Dashboard() {
           ? { state: 'idle', text: 'Finished' }
           : { state: 'error', text: 'Exited ' + code }
       );
+      // The server/engine released the reservation on finish; reflect that so
+      // Start stays blocked until a fresh Save re-locks.
+      setLockedUsername('');
     },
     [setStatusMsg]
   );
@@ -300,6 +307,10 @@ export default function Dashboard() {
     (value) => {
       setUsername(value);
       markDirty();
+      // Changing the username invalidates any existing reservation; the server
+      // performs the atomic unlock-old/lock-new on the next Save. Clear the
+      // client's locked marker so Start stays blocked until that Save.
+      setLockedUsername('');
     },
     [markDirty]
   );
@@ -363,14 +374,37 @@ export default function Dashboard() {
   }, [upi]);
 
   // ---- Saves ----
-  const saveConfig = useCallback(() => {
-    const ok = saveConfigSettings({ branch, gateway });
-    markClean();
-    setStatusMsg(
-      ok ? 'Configuration saved.' : 'Could not save (storage unavailable).',
-      !ok
-    );
-  }, [branch, gateway, markClean, setStatusMsg]);
+  const saveConfig = useCallback(async () => {
+    // Save now reserves the username on the server (atomic lock). A username
+    // must be selected; the reservation can fail if it was just taken.
+    if (!username) {
+      setStatusMsg('Please select a username before saving.', true);
+      return;
+    }
+    setSaving(true);
+    try {
+      const { ok, status, data } = await postJson('/api/lock', { branch, username });
+      if (ok && data && data.ok) {
+        const saved = saveConfigSettings({ branch, gateway });
+        setLockedUsername(username);
+        markClean();
+        setStatusMsg(
+          saved ? 'Configuration saved.' : 'Reserved, but local save failed (storage unavailable).',
+          !saved
+        );
+        return;
+      }
+      if (status === 409 || (data && data.error === 'already_locked')) {
+        setStatusMsg('That username was just taken, pick another.', true);
+        return;
+      }
+      setStatusMsg('Could not reserve the username (try again).', true);
+    } catch {
+      setStatusMsg('Could not reserve the username (try again).', true);
+    } finally {
+      setSaving(false);
+    }
+  }, [branch, username, gateway, markClean, setStatusMsg]);
 
   const saveApp = useCallback(() => {
     const ok = saveAppSettings({
@@ -442,6 +476,8 @@ export default function Dashboard() {
         setStatusMsg((data && data.message) || 'failed to stop', true);
         return;
       }
+      // The server released the reservation on Stop; reflect it client-side.
+      setLockedUsername('');
       if (running) setStatusMsg('Stopping...');
     } catch (err) {
       if (running) setStatusMsg('failed to stop: ' + err, true);
@@ -522,6 +558,7 @@ export default function Dashboard() {
             pilgrims={pilgrims}
             pilgrimsEmpty={pilgrimsEmpty}
             running={running}
+            saving={saving}
             onSave={saveConfig}
             onStop={stop}
             onStart={start}

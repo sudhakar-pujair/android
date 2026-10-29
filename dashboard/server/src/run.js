@@ -20,6 +20,13 @@ import {
 } from './config.js';
 import { logger } from './logging.js';
 import { ensureCheckoutBrowser as realEnsureCheckoutBrowser } from './chrome.js';
+import * as realAppsScript from './appsScript.js';
+import * as realLockState from './lockState.js';
+import { webappUrlFor as realWebappUrlFor } from './branchConfig.js';
+
+// The engine prints this line only when payment completion is observed
+// (js/src/srivaniBooking.js). It is the dashboard's booking-success signal.
+const BOOKING_SUCCESS_MARKER = 'Payment completion observed.';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -169,12 +176,47 @@ function _toInt(value) {
 export function createRunner(state, deps = {}) {
   const spawn = deps.spawn || realSpawn;
   const ensureCheckoutBrowser = deps.ensureCheckoutBrowser || realEnsureCheckoutBrowser;
+  // Reservation wiring (all injectable for tests).
+  const appsScript = deps.appsScript || realAppsScript;
+  const lockState = deps.lockState || realLockState;
+  const webappUrlFor = deps.webappUrlFor || realWebappUrlFor;
+
+  // The branch of the run in progress, resolved at startRun so the booked/
+  // unlock hooks can look up the web app URL without re-parsing the body.
+  let currentBranch = null;
+
+  /** Resolve the web app URL for the current run, or null (best-effort). */
+  function currentWebappUrl() {
+    if (!currentBranch) return null;
+    try {
+      return webappUrlFor(currentBranch) || null;
+    } catch {
+      return null;
+    }
+  }
 
   /** Drain the child's combined output line-by-line into the transcript. */
   function attachReader(child, runId) {
+    let bookedFired = false; // guard so action=booked fires at most once per run
+
     const feed = (line) => {
       if (state.runId !== runId) return; // superseded run
-      state.append(line.replace(/\n$/, ''));
+      const clean = line.replace(/\n$/, '');
+      state.append(clean);
+
+      // Booking-success signal: when the engine reports payment completion and
+      // a username is locked, record the booking (clears the lock). Best-effort.
+      if (!bookedFired && clean.includes(BOOKING_SUCCESS_MARKER)) {
+        const locked = lockState.getLocked();
+        const webappUrl = currentWebappUrl();
+        if (locked && webappUrl) {
+          bookedFired = true;
+          lockState.clearLocked();
+          Promise.resolve()
+            .then(() => appsScript.booked(webappUrl, locked, 0, { timeout: 15 }))
+            .catch((exc) => logger.warning(`booked call failed: ${exc.message}`));
+        }
+      }
     };
     if (child.stdout) {
       readline.createInterface({ input: child.stdout }).on('line', feed);
@@ -190,6 +232,17 @@ export function createRunner(state, deps = {}) {
         logger.info(`run ${runId} finished with exit code 0`);
       } else {
         logger.warning(`run ${runId} exited with code ${exitCode}`);
+      }
+
+      // Release the reservation on run finish if it is still held (i.e. the run
+      // did not end in a confirmed booking). Best-effort, never throws.
+      const locked = lockState.getLocked();
+      const webappUrl = currentWebappUrl();
+      if (locked && webappUrl) {
+        lockState.clearLocked();
+        Promise.resolve()
+          .then(() => appsScript.unlock(webappUrl, locked, { timeout: 15 }))
+          .catch((exc) => logger.warning(`unlock on finish failed: ${exc.message}`));
       }
     };
     child.on('exit', onEnd);
@@ -214,6 +267,9 @@ export function createRunner(state, deps = {}) {
     env = null,
     continue_lead_ms = null
   ) {
+    // Remember the branch so the booked/unlock hooks can resolve its web app.
+    currentBranch = branch;
+
     // build_argv may throw BranchError; the caller maps it to 400.
     const argv = buildArgv(
       branch,

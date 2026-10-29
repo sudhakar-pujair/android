@@ -21,6 +21,9 @@ import {
 } from '../config.js';
 import { logger } from '../logging.js';
 import * as realSheet from '../sheet.js';
+import * as realAppsScript from '../appsScript.js';
+import * as realLockState from '../lockState.js';
+import { docIdFor, webappUrlFor } from '../branchConfig.js';
 
 /** Wrap an async handler so rejections reach the error-handling middleware. */
 function asyncHandler(fn) {
@@ -29,12 +32,12 @@ function asyncHandler(fn) {
 
 /** Read the sheet doc id fresh from a branch's srivani-config.json. */
 function _docId(branch) {
-  if (!(branch in BRANCHES)) {
-    throw new BranchError(`invalid branch: '${branch}'`);
-  }
-  const configPath = path.join(BRANCHES[branch], 'srivani-config.json');
-  const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  return (raw.sheet || {}).doc;
+  return docIdFor(branch);
+}
+
+/** Read the Apps Script /exec web app URL fresh (undefined when absent). */
+function _webappUrl(branch) {
+  return webappUrlFor(branch);
 }
 
 /** Read the raw config fresh (for resolveTabUrl). */
@@ -45,10 +48,12 @@ function _rawConfig(branch) {
 
 /**
  * @param {object} opts
- * @param {object} opts.runner     { startRun, stopRun }
- * @param {object} [opts.sheet]    overrides for sheet functions (tests)
+ * @param {object} opts.runner        { startRun, stopRun }
+ * @param {object} [opts.sheet]       overrides for sheet functions (tests)
+ * @param {object} [opts.appsScript]  overrides for Apps Script client (tests)
+ * @param {object} [opts.lockState]   overrides for the lock-state holder (tests)
  */
-export function createApiRouter({ runner, state = null, sheet = {} }) {
+export function createApiRouter({ runner, state = null, sheet = {}, appsScript = {}, lockState = {} }) {
   const router = express.Router();
 
   // ---- GET /status: the server's true current run state ----
@@ -71,6 +76,14 @@ export function createApiRouter({ runner, state = null, sheet = {} }) {
   const resolveTabUrl = sheet.resolveTabUrl || realSheet.resolveTabUrl;
   const extractUpi = sheet.extractUpi || realSheet.extractUpi;
   const parsePilgrims = sheet.parsePilgrims || realSheet.parsePilgrims;
+
+  // Apps Script reservation client + lock-state holder (injectable for tests).
+  const listUsernames = appsScript.list || realAppsScript.list;
+  const lockUsername = appsScript.lock || realAppsScript.lock;
+  const unlockUsername = appsScript.unlock || realAppsScript.unlock;
+  const getLocked = lockState.getLocked || realLockState.getLocked;
+  const setLocked = lockState.setLocked || realLockState.setLocked;
+  const clearLocked = lockState.clearLocked || realLockState.clearLocked;
 
   // get_json(silent=True) parity: parse any content type and never surface a
   // raw 400 for a malformed/empty/mistyped body. A body-parser SyntaxError is
@@ -114,6 +127,16 @@ export function createApiRouter({ runner, state = null, sheet = {} }) {
       }
 
       try {
+        const webappUrl = _webappUrl(branch);
+        if (webappUrl) {
+          // Preferred source: the Apps Script action=list already hides rows
+          // whose lock is active/expired, and the client module strips the
+          // password before it ever reaches this handler.
+          const rows = await listUsernames(webappUrl, { timeout: 15 });
+          const usernames = rows.map((r) => r.username).filter(Boolean);
+          return res.json({ usernames });
+        }
+        // Fallback when the web app is not configured: the public gviz CSV.
         const docId = _docId(branch);
         const data = await loadUsernames(docId, { timeout: 15 });
         const usernames = (data.accounts || []).map((a) => a.username);
@@ -205,6 +228,71 @@ export function createApiRouter({ runner, state = null, sheet = {} }) {
     })
   );
 
+  // ---- POST /api/lock (atomic reserve at Save) ----
+  router.post(
+    '/lock',
+    jsonBody,
+    asyncHandler(async (req, res) => {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const branch = body.branch;
+      try {
+        loadBranchConfig(branch);
+      } catch (exc) {
+        if (exc instanceof BranchError) {
+          logger.warning(`lock request rejected for '${branch}': ${exc.message}`);
+          return res.status(400).json({ ok: false, error: exc.message });
+        }
+        logger.error(`could not read config for '${branch}': ${exc.message}`, exc);
+        return res.status(400).json({ ok: false, error: `could not read config: ${exc.message}` });
+      }
+
+      let username = body.username;
+      if (typeof username !== 'string' || !username.trim()) {
+        logger.warning('lock request rejected: missing username');
+        return res.status(400).json({ ok: false, error: 'select a username' });
+      }
+      username = username.trim();
+
+      const webappUrl = _webappUrl(branch);
+      if (!webappUrl) {
+        logger.warning(`lock request rejected: no webapp configured for '${branch}'`);
+        return res.status(400).json({ ok: false, error: 'username reservation is not configured' });
+      }
+
+      // If a DIFFERENT username is currently locked by this session, release it
+      // first (best-effort) so the swap is atomic from the user's point of view.
+      const previous = getLocked();
+      if (previous && previous !== username) {
+        try {
+          await unlockUsername(webappUrl, previous, { timeout: 15 });
+        } catch (exc) {
+          logger.warning(`lock swap: could not unlock previous username: ${exc.message}`);
+        }
+        clearLocked();
+      }
+
+      let result;
+      try {
+        result = await lockUsername(webappUrl, username, { timeout: 15 });
+      } catch (exc) {
+        logger.warning(`lock request failed for branch=${branch}: ${exc.message}`);
+        return res.status(502).json({ ok: false, error: 'lock failed' });
+      }
+
+      if (result && result.ok) {
+        setLocked(username);
+        return res.json({ ok: true });
+      }
+      if (result && result.error === 'already_locked') {
+        // Do NOT set lock state; the client shows a "pick another" error.
+        return res.status(409).json({ ok: false, error: 'already_locked' });
+      }
+      // Any other failure shape: never echo raw error text that could leak.
+      logger.warning(`lock request not granted for branch=${branch}`);
+      return res.status(502).json({ ok: false, error: 'lock failed' });
+    })
+  );
+
   // ---- POST /api/start ----
   router.post(
     '/start',
@@ -236,6 +324,13 @@ export function createApiRouter({ runner, state = null, sheet = {} }) {
         return res.status(400).json({ ok: false, error: 'select a username' });
       }
       username = username.trim();
+
+      // Reservation guard: Start requires the selected username to be the one
+      // this session locked at Save. Save is the only place that locks.
+      if (_webappUrl(branch) && getLocked() !== username) {
+        logger.warning('start request rejected: username not locked by this session');
+        return res.status(400).json({ ok: false, error: 'lock the username first (click Save)' });
+      }
 
       let accountsData;
       try {
@@ -302,6 +397,21 @@ export function createApiRouter({ runner, state = null, sheet = {} }) {
     '/stop',
     asyncHandler(async (req, res) => {
       const { ok, message } = await runner.stopRun();
+
+      // Release the reservation on Stop (best-effort). The runner's onEnd
+      // unlock is idempotent with this: both guard on getLocked() being
+      // non-null, and clearLocked() makes the second call a no-op.
+      const locked = getLocked();
+      if (locked) {
+        try {
+          const webappUrl = _webappUrl('js');
+          if (webappUrl) await unlockUsername(webappUrl, locked, { timeout: 15 });
+        } catch (exc) {
+          logger.warning(`stop: could not unlock username: ${exc.message}`);
+        }
+        clearLocked();
+      }
+
       const status = ok ? 200 : 409;
       return res.status(status).json({ ok, message });
     })

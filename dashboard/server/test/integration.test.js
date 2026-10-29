@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import request from 'supertest';
 
 import { buildApp } from '../src/app.js';
@@ -29,13 +30,68 @@ class FakeChild extends EventEmitter {
   }
 }
 
+// A fake Apps Script client recording calls. `lockResult` controls whether the
+// next lock() succeeds or returns already_locked.
+function makeFakeAppsScript({ listUsernames, lockResult } = {}) {
+  const calls = [];
+  const fake = {
+    list: async () => {
+      calls.push({ action: 'list' });
+      // action=list already hides locked rows and strips passwords.
+      return (listUsernames || ['alice@x.com', 'bob@x.com']).map((u) => ({
+        username: u,
+        attempts: 0,
+      }));
+    },
+    lock: async (_url, username) => {
+      calls.push({ action: 'lock', username });
+      if (lockResult === 'already_locked') return { ok: false, error: 'already_locked' };
+      return { ok: true };
+    },
+    unlock: async (_url, username) => {
+      calls.push({ action: 'unlock', username });
+      return { ok: true };
+    },
+    booked: async (_url, username, tickets) => {
+      calls.push({ action: 'booked', username, tickets });
+      return { ok: true };
+    },
+  };
+  return { fake, calls };
+}
+
+// A fresh per-app lock-state holder so tests do not share the module global.
+function makeFakeLockState() {
+  const holder = { username: null };
+  return {
+    setLocked: (u) => {
+      holder.username = u;
+    },
+    getLocked: () => holder.username,
+    clearLocked: () => {
+      holder.username = null;
+    },
+    _holder: holder,
+  };
+}
+
 function makeDeps(overrides = {}) {
   const spawnCalls = [];
+  const { fake: appsScript, calls: appsScriptCalls } = makeFakeAppsScript(
+    overrides.appsScriptOptions
+  );
+  const lockState = makeFakeLockState();
+  // webappUrlFor is stubbed so the runner's booked/unlock hooks resolve a URL.
+  const webappUrlFor = () => 'https://script.test/exec';
   const deps = {
     ensureCheckoutBrowser: async () => ({ ok: true, error: null }),
     spawn: (cmd, args, opts) => {
       spawnCalls.push({ cmd, args, opts });
-      return new FakeChild();
+      const child = new FakeChild();
+      // Give the child a real readable stdout so the runner's readline-based
+      // transcript reader (and the booking-success detection) exercises.
+      child.stdout = new PassThrough();
+      return child;
     },
     sheet: {
       loadUsernames: async () => ({
@@ -46,16 +102,25 @@ function makeDeps(overrides = {}) {
       extractUpi: () => null,
       parsePilgrims: () => [],
     },
+    appsScript,
+    lockState,
+    webappUrlFor,
     ...overrides,
   };
-  return { deps, spawnCalls };
+  return { deps, spawnCalls, appsScriptCalls, lockState };
 }
 
 function freshApp(overrides) {
   const state = new RunState();
-  const { deps, spawnCalls } = makeDeps(overrides);
+  const { deps, spawnCalls, appsScriptCalls, lockState } = makeDeps(overrides);
   const app = buildApp({ state, deps });
-  return { app, state, spawnCalls };
+  return { app, state, spawnCalls, appsScriptCalls, lockState };
+}
+
+/** Log in and lock `username` so the start guard is satisfied. */
+async function lockUsername(agent, username = 'alice@x.com', branch = 'js') {
+  const res = await agent.post('/api/lock').send({ branch, username });
+  return res;
 }
 
 /** Log in and return a supertest agent carrying the session cookie. */
@@ -199,6 +264,7 @@ test('POST /api/start: invalid bank', async () => {
 test('POST /api/start: unknown username', async () => {
   const { app } = freshApp();
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'ghost@x.com');
   const res = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'ghost@x.com' });
   assert.equal(res.status, 400);
   assert.deepEqual(res.body, { ok: false, error: 'unknown username' });
@@ -215,6 +281,7 @@ test('POST /api/start: empty password', async () => {
     },
   });
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   const res = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
   assert.equal(res.status, 400);
   assert.match(res.body.error, /no password configured/);
@@ -223,6 +290,7 @@ test('POST /api/start: empty password', async () => {
 test('POST /api/start: bad race count -> 400 exact message', async () => {
   const { app } = freshApp();
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   const res = await agent
     .post('/api/start')
     .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', continue_race_count: 999 });
@@ -233,6 +301,7 @@ test('POST /api/start: bad race count -> 400 exact message', async () => {
 test('POST /api/start: bad lead -> 400 exact message', async () => {
   const { app } = freshApp();
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   const res = await agent
     .post('/api/start')
     .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', continue_lead_ms: -5 });
@@ -243,6 +312,7 @@ test('POST /api/start: bad lead -> 400 exact message', async () => {
 test('POST /api/start: success places TTD_* in env, never on argv', async () => {
   const { app, spawnCalls } = freshApp();
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   const res = await agent
     .post('/api/start')
     .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', gateway: 'HDFC' });
@@ -263,6 +333,7 @@ test('POST /api/start: success places TTD_* in env, never on argv', async () => 
 test('POST /api/start: 409 when a run is already in progress', async () => {
   const { app } = freshApp();
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   const first = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
   assert.equal(first.status, 200);
   const second = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
@@ -275,6 +346,7 @@ test('POST /api/start: browser-ensure failure -> 400, no spawn', async () => {
     ensureCheckoutBrowser: async () => ({ ok: false, error: 'no browser' }),
   });
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   const res = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
   assert.equal(res.status, 400);
   assert.deepEqual(res.body, { ok: false, error: 'no browser' });
@@ -294,6 +366,7 @@ test('POST /api/stop: 409 when nothing running', async () => {
 test('POST /api/stop: 200 after a run started', async () => {
   const { app, state } = freshApp();
   const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
   await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
   // The fake child exits on SIGINT: emit exit after kill is called.
   const child = state.process;
@@ -307,6 +380,129 @@ test('POST /api/stop: 200 after a run started', async () => {
   const res = await agent.post('/api/stop').send({});
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { ok: true, message: 'stopped' });
+});
+
+// ---------------- /api/usernames (reservation list) ----------------
+
+test('GET /api/usernames/js returns action=list usernames, no password field', async () => {
+  const { app } = freshApp({
+    appsScriptOptions: { listUsernames: ['alice@x.com', 'bob@x.com'] },
+  });
+  const agent = await authedAgent(app);
+  const res = await agent.get('/api/usernames/js');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.usernames, ['alice@x.com', 'bob@x.com']);
+  // No password field anywhere in the response.
+  assert.ok(!JSON.stringify(res.body).toLowerCase().includes('password'));
+  assert.ok(!JSON.stringify(res.body).includes('secret'));
+});
+
+// ---------------- /api/lock ----------------
+
+test('POST /api/lock: success sets lock and returns ok', async () => {
+  const { app, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(lockState.getLocked(), 'alice@x.com');
+  assert.ok(appsScriptCalls.some((c) => c.action === 'lock' && c.username === 'alice@x.com'));
+});
+
+test('POST /api/lock: missing username -> 400', async () => {
+  const { app } = freshApp();
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/lock').send({ branch: 'js' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { ok: false, error: 'select a username' });
+});
+
+test('POST /api/lock: already_locked -> 409 and does NOT set lock', async () => {
+  const { app, lockState } = freshApp({
+    appsScriptOptions: { lockResult: 'already_locked' },
+  });
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+  assert.equal(res.status, 409);
+  assert.deepEqual(res.body, { ok: false, error: 'already_locked' });
+  assert.equal(lockState.getLocked(), null);
+});
+
+test('POST /api/lock: a different username first unlocks the previous, then locks the new', async () => {
+  const { app, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+  appsScriptCalls.length = 0; // focus on the swap
+  const res = await agent.post('/api/lock').send({ branch: 'js', username: 'bob@x.com' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  // The fake saw unlock(alice) BEFORE lock(bob).
+  const unlockIdx = appsScriptCalls.findIndex(
+    (c) => c.action === 'unlock' && c.username === 'alice@x.com'
+  );
+  const lockIdx = appsScriptCalls.findIndex(
+    (c) => c.action === 'lock' && c.username === 'bob@x.com'
+  );
+  assert.ok(unlockIdx >= 0, 'unlock(alice) was called');
+  assert.ok(lockIdx >= 0, 'lock(bob) was called');
+  assert.ok(unlockIdx < lockIdx, 'unlock happened before lock');
+  assert.equal(lockState.getLocked(), 'bob@x.com');
+});
+
+// ---------------- /api/start reservation guard ----------------
+
+test('POST /api/start: 400 when the username is not the locked one', async () => {
+  const { app } = freshApp();
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  const res = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'bob@x.com' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { ok: false, error: 'lock the username first (click Save)' });
+});
+
+test('POST /api/start: 400 when no username is locked at all', async () => {
+  const { app } = freshApp();
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { ok: false, error: 'lock the username first (click Save)' });
+});
+
+// ---------------- runner booked / unlock ----------------
+
+test('booking-success line fires action=booked and clears the lock', async () => {
+  const { app, state, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
+  assert.equal(lockState.getLocked(), 'alice@x.com');
+
+  const child = state.process;
+  // The engine prints this line on confirmed payment; the runner detects it.
+  child.stdout.write('Payment completion observed.\n');
+  // Let readline deliver the line and the best-effort booked call settle.
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(lockState.getLocked(), null);
+  const bookedCall = appsScriptCalls.find((c) => c.action === 'booked');
+  assert.ok(bookedCall, 'booked was called');
+  assert.equal(bookedCall.username, 'alice@x.com');
+  assert.equal(bookedCall.tickets, 0);
+});
+
+test('run finish (exit) unlocks a still-held lock', async () => {
+  const { app, state, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  await agent.post('/api/start').send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
+  assert.equal(lockState.getLocked(), 'alice@x.com');
+
+  const child = state.process;
+  child.emit('exit', 2); // non-booking terminal state
+  // Allow the best-effort unlock microtask to run.
+  await new Promise((r) => setImmediate(r));
+  assert.equal(lockState.getLocked(), null);
+  assert.ok(appsScriptCalls.some((c) => c.action === 'unlock' && c.username === 'alice@x.com'));
 });
 
 // ---------------- /stream ----------------

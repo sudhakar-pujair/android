@@ -127,11 +127,8 @@ function Start-Dashboard {
     # inherits them (Start-Process has no per-process env override).
     $env:HOST = $HostVal
     $env:PORT = $Port
-    # Quote the entry path so a project path containing spaces (e.g.
-    # "D:\...\New folder\...") is passed to node as a single argument rather
-    # than being split on the space.
     $proc = Start-Process -FilePath $nodeCmd.Source `
-        -ArgumentList @("`"$Entry`"") `
+        -ArgumentList @($Entry) `
         -WorkingDirectory $ScriptDir `
         -WindowStyle Hidden `
         -RedirectStandardOutput $BootOut `

@@ -47,42 +47,15 @@ function Test-Command {
 }
 
 # Current major version of the installed Node, or 0 if Node is absent/unreadable.
-# Robust against ErrorActionPreference='Stop': native stderr is swallowed with
-# a redirect that cannot be promoted to a terminating error, the result is
-# trimmed and joined (node may emit more than one line), and the leading integer
-# is extracted with a regex so a present, working Node is never misread as 0.
 function Get-NodeMajor {
     if (-not (Test-Command 'node')) { return 0 }
-    $raw = $null
     try {
-        # Parse `node --version` (e.g. "v26.13.0") rather than `node -p ...`:
-        # fewer moving parts and no dependency on script execution inside node.
-        $raw = (& cmd /c 'node --version 2>nul')
+        $major = & node -p 'process.versions.node.split(".")[0]' 2>$null
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($major)) { return 0 }
+        return [int]$major
     } catch {
         return 0
     }
-    if ($null -eq $raw) { return 0 }
-    $text = ($raw -join "`n").Trim()
-    # Match the first run of digits after an optional leading "v".
-    $m = [regex]::Match($text, 'v?(\d+)')
-    if (-not $m.Success) { return 0 }
-    return [int]$m.Groups[1].Value
-}
-
-# Return $true if Google Chrome is installed. Chrome is usually NOT on PATH as a
-# command even when installed, so Test-Command 'chrome' gives false negatives;
-# check the real install locations instead (same paths start-chrome-debug.ps1
-# uses).
-function Test-ChromeInstalled {
-    $paths = @(
-        (Join-Path $env:ProgramFiles        'Google\Chrome\Application\chrome.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path $env:LOCALAPPDATA        'Google\Chrome\Application\chrome.exe')
-    )
-    foreach ($p in $paths) {
-        if ($p -and (Test-Path $p)) { return $true }
-    }
-    return $false
 }
 
 # Install a package via winget if the given command is not already present.
@@ -113,7 +86,7 @@ if ($nodeMajor -ge $MinNodeMajor) {
 
 $needsNode = $nodeMajor -lt $MinNodeMajor
 
-if ($needsNode -or -not (Test-Command 'git') -or -not (Test-ChromeInstalled)) {
+if ($needsNode -or -not (Test-Command 'git') -or -not (Test-Command 'chrome')) {
     if (-not (Test-Command 'winget')) {
         if ($needsNode) {
             Write-Err "winget is not available and Node.js $MinNodeMajor+ was not found."
@@ -137,16 +110,8 @@ if ($needsNode -or -not (Test-Command 'git') -or -not (Test-ChromeInstalled)) {
             }
         }
         # git and Chrome are needed for cloning and the payment checkout step.
-        Install-WithWinget -CommandName 'git' -WingetId 'Git.Git' -FriendlyName 'git'
-        if (Test-ChromeInstalled) {
-            Write-Log "Google Chrome already present; skipping."
-        } else {
-            Write-Log "Installing Google Chrome via winget (Google.Chrome)..."
-            & winget install --id Google.Chrome --exact --accept-source-agreements --accept-package-agreements
-            if ($LASTEXITCODE -ne 0) {
-                Write-Warn "winget install Google.Chrome exited with code $LASTEXITCODE; continuing (Chrome may already be installed)."
-            }
-        }
+        Install-WithWinget -CommandName 'git'    -WingetId 'Git.Git'      -FriendlyName 'git'
+        Install-WithWinget -CommandName 'chrome' -WingetId 'Google.Chrome' -FriendlyName 'Google Chrome'
     }
 }
 

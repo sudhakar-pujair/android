@@ -167,17 +167,42 @@ export default function Dashboard() {
     [branch]
   );
 
-  const refreshUsernames = useCallback(async () => {
-    // Username is always reset to the placeholder on load (never persisted).
-    setUsername('');
-    try {
-      const { data } = await getJson('/api/usernames/' + branch);
-      const list = data && Array.isArray(data.usernames) ? data.usernames : [];
-      setUsernames(list);
-    } catch {
-      setUsernames([]);
-    }
-  }, [branch]);
+  // Fetch the available-usernames list. On initial load (`resetSelection`) the
+  // username is reset to the placeholder (never persisted). On background
+  // refreshes we must NOT touch the current selection — a peer locking a name
+  // should silently drop it from the list, but this session's own locked /
+  // selected name must stay visible (action=list hides it from others, yet the
+  // reservation is ours), so we merge it back in if the server omits it.
+  const refreshUsernames = useCallback(
+    async ({ resetSelection = false } = {}) => {
+      if (resetSelection) setUsername('');
+      try {
+        const { data } = await getJson('/api/usernames/' + branch);
+        const list = data && Array.isArray(data.usernames) ? data.usernames : [];
+        setUsernames((prev) => {
+          // Keep this session's own locked/selected username selectable even
+          // when the server (correctly) hides it from the fresh list.
+          const keep = [];
+          if (!resetSelection) {
+            for (const name of [lockedUsername, username]) {
+              if (name && !list.includes(name) && !keep.includes(name)) keep.push(name);
+            }
+          }
+          const next = list.concat(keep);
+          // Avoid a pointless state write (and re-render) when nothing changed.
+          if (prev.length === next.length && prev.every((v, i) => v === next[i])) {
+            return prev;
+          }
+          return next;
+        });
+      } catch {
+        // Leave the existing list in place on a transient fetch error so a
+        // blip never blanks the dropdown or drops the user's selection.
+        if (resetSelection) setUsernames([]);
+      }
+    },
+    [branch, username, lockedUsername]
+  );
 
   // Load config, then restore saved settings on top (ported from
   // loadConfig + loadConfigAndRestore + applySettings). The sheet tab and
@@ -213,7 +238,7 @@ export default function Dashboard() {
         setStatusMsg('');
       }
 
-      await refreshUsernames();
+      await refreshUsernames({ resetSelection: true });
 
       // Apply saved settings on top of the freshly-loaded defaults.
       const saved = readSettings();
@@ -283,6 +308,27 @@ export default function Dashboard() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep the available-usernames dropdown fresh for peers: while the
+  // Configuration panel is mounted, poll /api/usernames on a modest interval so
+  // a lock made by another user becomes visible within a few seconds, no manual
+  // reload needed. The refresh preserves this session's own selection/lock (see
+  // refreshUsernames). Timer is cleared on unmount / when the panel hides.
+  const USERNAME_POLL_MS = 12000;
+  useEffect(() => {
+    if (panel !== 'configuration') return undefined;
+    const id = setInterval(() => {
+      refreshUsernames();
+    }, USERNAME_POLL_MS);
+    return () => clearInterval(id);
+  }, [panel, refreshUsernames]);
+
+  // Re-fetch the moment the user opens/focuses the username dropdown so the
+  // choice they are about to make reflects the latest peer locks, without
+  // waiting for the next poll tick.
+  const handleUsernameFocus = useCallback(() => {
+    refreshUsernames();
+  }, [refreshUsernames]);
 
   // ---- Field change handlers (mark dirty, mirror the per-tab refreshes) ----
   const handleTabChange = useCallback(
@@ -552,6 +598,7 @@ export default function Dashboard() {
             usernames={usernames}
             username={username}
             onUsernameChange={handleUsernameChange}
+            onUsernameFocus={handleUsernameFocus}
             upi={upi}
             upiStatus={upiStatus}
             onCopyUpi={copyUpi}

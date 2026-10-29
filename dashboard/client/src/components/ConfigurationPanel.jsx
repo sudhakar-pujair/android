@@ -18,6 +18,7 @@ export default function ConfigurationPanel({
   usernames,
   username,
   onUsernameChange,
+  onUsernameFocus,
   upi,
   upiStatus,
   onCopyUpi,
@@ -86,6 +87,7 @@ export default function ConfigurationPanel({
           id="username"
           value={username}
           onChange={(e) => onUsernameChange(e.target.value)}
+          onFocus={onUsernameFocus}
         >
           <option value="" disabled>
             Select username

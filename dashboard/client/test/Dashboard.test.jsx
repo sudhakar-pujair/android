@@ -32,6 +32,15 @@ function makeFetch({ authed = true, startResult, lockResult, overrides = {} } = 
       return json(overrides.config || CONFIG);
     }
     if (url.startsWith('/api/usernames/js')) {
+      // `usernamesSeq` (when provided) lets a test drive successive responses:
+      // the first fetch returns entry 0, each later fetch advances, and the
+      // last entry sticks. Falls back to the single `usernames` override.
+      if (Array.isArray(overrides.usernamesSeq)) {
+        const seq = overrides.usernamesSeq;
+        const i = Math.min(makeFetch.usernamesCalls, seq.length - 1);
+        makeFetch.usernamesCalls += 1;
+        return json({ usernames: seq[i] });
+      }
       return json({ usernames: overrides.usernames || ['user_a@x.com', 'user_b@x.com'] });
     }
     if (url.startsWith('/api/upi/js')) {
@@ -89,6 +98,7 @@ describe('Dashboard auth gate (App)', () => {
 describe('Dashboard panels and data', () => {
   beforeEach(() => {
     localStorage.clear();
+    makeFetch.usernamesCalls = 0;
     global.EventSource = class {
       constructor() {}
       close() {}
@@ -262,6 +272,75 @@ describe('Dashboard panels and data', () => {
       expect(screen.getByRole('option', { name: 'free@x.com' })).toBeInTheDocument()
     );
     expect(screen.queryByRole('option', { name: 'locked@x.com' })).toBeNull();
+  });
+
+  it('re-fetches the dropdown and drops a username a peer just locked', async () => {
+    // First fetch lists both users; a later refresh (triggered by focusing the
+    // username select) reflects a peer having locked user_b, so user_b is gone
+    // while the untouched user_a remains.
+    vi.stubGlobal(
+      'fetch',
+      makeFetch({
+        overrides: {
+          usernamesSeq: [
+            ['user_a@x.com', 'user_b@x.com'],
+            ['user_a@x.com'],
+          ],
+        },
+      })
+    );
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'user_b@x.com' })).toBeInTheDocument()
+    );
+
+    // Opening the dropdown re-fetches; user_b (now locked by a peer) drops out.
+    fireEvent.focus(document.getElementById('username'));
+    await waitFor(() =>
+      expect(screen.queryByRole('option', { name: 'user_b@x.com' })).toBeNull()
+    );
+    // The other, unaffected username is still offered.
+    expect(screen.getByRole('option', { name: 'user_a@x.com' })).toBeInTheDocument();
+  });
+
+  it('keeps this session\u2019s own locked username in its dropdown after a refresh drops it', async () => {
+    // user_a selects + Saves (locks) user_a@x.com. The server then hides it
+    // from action=list (as it does for peers), so the next refresh omits it —
+    // but it must remain visible/selected for THIS user and not wipe the lock.
+    vi.stubGlobal(
+      'fetch',
+      makeFetch({
+        overrides: {
+          usernamesSeq: [
+            ['user_a@x.com', 'user_b@x.com'], // initial load
+            ['user_b@x.com'], // after our own lock, server hides user_a
+          ],
+        },
+      })
+    );
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    fireEvent.change(document.getElementById('username'), {
+      target: { value: 'user_a@x.com' },
+    });
+    fireEvent.click(document.getElementById('save-settings'));
+    await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
+
+    // A refresh now returns a list without our locked username.
+    fireEvent.focus(document.getElementById('username'));
+
+    // Our own selection is preserved: the option stays, the select keeps it,
+    // and the saved/locked state (Start enabled) is not regressed.
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'user_a@x.com' })).toBeInTheDocument()
+    );
+    expect(document.getElementById('username').value).toBe('user_a@x.com');
+    expect(document.getElementById('start').disabled).toBe(false);
+    expect(document.getElementById('status').textContent).toMatch(/configuration saved/i);
   });
 
   it('changing the username after a successful Save re-blocks Start until the next Save', async () => {

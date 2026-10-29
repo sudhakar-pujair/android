@@ -2,24 +2,29 @@
 #
 # install.sh — one-shot installer for the whole Booking Automation project.
 #
+# This project is Node.js only. It has two parts:
+#   - dashboard/  the web UI: an Express server that serves a React SPA.
+#   - js/         the booking engine: a Node.js CLI that uses Playwright +
+#                 Chromium for the payment-checkout browser.
+# (An older Python/Flask web layer under server/ has been fully replaced by
+#  dashboard/, so no Python, pip or venv is required anymore.)
+#
 # Target: Ubuntu (e.g. an EC2 server) or macOS. Installs everything needed to
-# run both the web UI and the booking branches:
-#   1. System prerequisites (Python 3.10+, pip, venv, git, Node.js 18+) via apt
-#      on Ubuntu.
+# run both the web UI and the booking engine:
+#   1. System prerequisites (git, Node.js 18+, npm) via apt on Ubuntu.
 #   2. The dashboard/ web stack (Express + React) via npm.
-#   3. Each branch's capture venv (queue/.venv-capture) with Playwright +
-#      Chromium + the Linux system libs Chromium needs.
+#   3. The js/ booking engine + its Playwright Chromium browser via npm.
 #   4. (Optional) The systemd service so the web UI starts on boot, via
 #      deploy/install-service.sh — only with --deploy (or DEPLOY=1) on a
 #      systemd host, and it needs sudo/root.
 #
 # Usage, from the repo root:
 #   chmod +x install.sh
-#   ./install.sh                 # install venvs + browsers only
+#   ./install.sh                 # install deps + engine browser only
 #   ./install.sh --deploy        # also install + enable the systemd service
 #   sudo DEPLOY=1 ./install.sh   # same, via env var
 #
-# Safe to re-run: existing venvs are reused and configs are left untouched.
+# Safe to re-run: existing installs are reused and configs are left untouched.
 #
 # After it finishes, start the web UI with:
 #   cd dashboard && npm start        # http://127.0.0.1:5005
@@ -27,7 +32,7 @@
 # NOTE: the payment checkout step opens a VISIBLE browser and needs a graphical
 # display session. On a headless Ubuntu server, run it under a desktop, X
 # forwarding, or a virtual display (xvfb), or set "open_payment_page": false
-# in the branch config.
+# in js/srivani-config.json.
 
 set -euo pipefail
 
@@ -37,12 +42,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-MIN_PY_MAJOR=3
-MIN_PY_MINOR=10
+MIN_NODE_MAJOR=18
 DASHBOARD_DIR="$ROOT_DIR/dashboard"
-BRANCHES=(queue)
+ENGINE_DIR="$ROOT_DIR/js"
 
-# Opt-in deployment: install + enable the systemd service after the venvs are
+# Opt-in deployment: install + enable the systemd service after the app is
 # built. Enabled by --deploy / -d on the command line or DEPLOY=1 in the env.
 DEPLOY="${DEPLOY:-0}"
 for arg in "$@"; do
@@ -72,42 +76,52 @@ install_apt_packages() {
   run_as_root apt-get install -y "$@"
 }
 
-find_python() {
-  for candidate in python3.13 python3.12 python3.11 python3.10 python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      if "$candidate" -c "import sys; sys.exit(0 if sys.version_info[:2] >= ($MIN_PY_MAJOR, $MIN_PY_MINOR) else 1)" 2>/dev/null; then
-        echo "$candidate"
-        return 0
-      fi
-    fi
-  done
-  return 1
-}
-
 # ----------------------------------------------------------------------------
 # 1. System prerequisites (Ubuntu). On macOS this block is skipped; install
-#    Python 3.10+ via Homebrew yourself if the check below fails.
+#    Node.js 18+ and git via Homebrew yourself if the checks below fail.
 # ----------------------------------------------------------------------------
 if command -v apt-get >/dev/null 2>&1; then
   log "Installing system prerequisites via apt (may prompt for sudo)..."
-  install_apt_packages python3 python3-pip python3-venv git nodejs npm
+  # NOTE: do NOT add the distro "npm" package here. When Node.js comes from the
+  # NodeSource repo (deb.nodesource.com), its "nodejs" package bundles npm and
+  # declares "Conflicts: npm", so asking apt for the distro npm too produces
+  # "held broken packages" and aborts the install. NodeSource nodejs already
+  # provides the npm binary; a fallback below installs npm only if it's missing
+  # (e.g. when nodejs came from Ubuntu's own repo, which does not bundle npm).
+  install_apt_packages git nodejs
+  if ! command -v npm >/dev/null 2>&1; then
+    warn "npm not found after installing nodejs; installing the distro npm package..."
+    install_apt_packages npm
+  fi
 else
   warn "apt-get not found (not Ubuntu/Debian). Skipping system package install."
-  warn "Ensure Python ${MIN_PY_MAJOR}.${MIN_PY_MINOR}+, Node.js 18+ and git are installed (macOS: brew install python@3.12 node git)."
+  warn "Ensure Node.js ${MIN_NODE_MAJOR}+ and git are installed (macOS: brew install node git)."
 fi
-
-PYTHON="$(find_python || true)"
-if [[ -z "${PYTHON:-}" ]]; then
-  err "Could not find Python ${MIN_PY_MAJOR}.${MIN_PY_MINOR}+. Install it and re-run."
-  err "  Ubuntu:  sudo apt-get install -y python3 python3-pip python3-venv"
-  err "  macOS:   brew install python@3.12"
-  exit 1
-fi
-PY_VERSION="$("$PYTHON" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
-log "Using Python $PY_VERSION ($PYTHON)."
 
 # ----------------------------------------------------------------------------
-# 2. Dashboard web stack (Express + React) via npm.
+# 2. Node.js toolchain check (shared by the dashboard and the engine).
+# ----------------------------------------------------------------------------
+if ! command -v node >/dev/null 2>&1; then
+  err "Could not find Node.js. Install Node.js ${MIN_NODE_MAJOR}+ and re-run."
+  err "  Ubuntu:  sudo apt-get install -y nodejs"
+  err "  macOS:   brew install node"
+  exit 1
+fi
+if ! command -v npm >/dev/null 2>&1; then
+  err "Could not find npm. Install Node.js ${MIN_NODE_MAJOR}+ (which bundles npm) and re-run."
+  exit 1
+fi
+
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [[ "$NODE_MAJOR" -lt "$MIN_NODE_MAJOR" ]]; then
+  err "Node.js ${MIN_NODE_MAJOR}+ is required, but found $(node --version)."
+  err "Upgrade Node.js and re-run. (Ubuntu via NodeSource, macOS via: brew upgrade node)"
+  exit 1
+fi
+log "Using Node $(node --version) and npm $(npm --version)."
+
+# ----------------------------------------------------------------------------
+# 3. Dashboard web stack (Express + React) via npm.
 # ----------------------------------------------------------------------------
 log "Setting up the dashboard web stack in dashboard/ ..."
 if [[ ! -f "$DASHBOARD_DIR/package.json" ]]; then
@@ -115,44 +129,25 @@ if [[ ! -f "$DASHBOARD_DIR/package.json" ]]; then
   exit 1
 fi
 
-if ! command -v node >/dev/null 2>&1; then
-  err "Could not find Node.js. Install Node.js 18+ and re-run."
-  err "  Ubuntu:  sudo apt-get install -y nodejs npm"
-  err "  macOS:   brew install node"
-  exit 1
-fi
-if ! command -v npm >/dev/null 2>&1; then
-  err "Could not find npm. Install Node.js 18+ (which bundles npm) and re-run."
-  exit 1
-fi
-log "Using Node $(node --version) and npm $(npm --version)."
-
 # Install the server + client dependencies, then build the React client so the
 # single Express process can serve the production bundle.
 ( cd "$DASHBOARD_DIR" && npm run install:all && npm run build )
 log "Dashboard dependencies installed and client built (Express + React)."
 
 # ----------------------------------------------------------------------------
-# 3. Branch capture venvs (Playwright + Chromium + Linux deps) via each
-#    branch's own setup.sh, which already handles venv + browser + OS libs.
+# 4. Booking engine (Node CLI + Playwright Chromium) via js/'s own setup
+#    script, which runs: npm install && npx playwright install chromium.
 # ----------------------------------------------------------------------------
-for branch in "${BRANCHES[@]}"; do
-  branch_dir="$ROOT_DIR/$branch"
-  if [[ ! -d "$branch_dir" ]]; then
-    warn "Branch folder '$branch' not found; skipping."
-    continue
-  fi
-  if [[ ! -f "$branch_dir/setup.sh" ]]; then
-    warn "$branch/setup.sh not found; skipping branch '$branch'."
-    continue
-  fi
-  log "Setting up the '$branch' branch (Playwright + Chromium) ..."
-  ( cd "$branch_dir" && bash setup.sh )
-  log "Branch '$branch' ready."
-done
+log "Setting up the booking engine in js/ (Node deps + Playwright Chromium) ..."
+if [[ ! -f "$ENGINE_DIR/package.json" ]]; then
+  err "Missing $ENGINE_DIR/package.json — the booking engine (js/) is not present."
+  exit 1
+fi
+( cd "$ENGINE_DIR" && npm run setup )
+log "Booking engine ready (js/)."
 
 # ----------------------------------------------------------------------------
-# 4. (Optional) Deploy as a systemd service so the web UI starts on boot.
+# 5. (Optional) Deploy as a systemd service so the web UI starts on boot.
 #    Opt-in via --deploy / DEPLOY=1. Requires systemd and root/sudo; delegated
 #    to deploy/install-service.sh, which renders the unit, creates the env
 #    file, and enables + starts the service.
@@ -182,14 +177,15 @@ if [[ "$DEPLOY" == "1" ]]; then
 fi
 
 # ----------------------------------------------------------------------------
-# 5. Done — print how to run.
+# 6. Done — print how to run.
 # ----------------------------------------------------------------------------
 log "Installation complete."
 
 # Generate a ready-to-use session-signing key so the user can copy it straight
-# into APP_SECRET_KEY without having to run the one-liner themselves.
-SECRET_KEY_CMD="python3 -c 'import secrets; print(secrets.token_hex(32))'"
-GENERATED_SECRET_KEY="$("$PYTHON" -c 'import secrets; print(secrets.token_hex(32))' 2>/dev/null || true)"
+# into APP_SECRET_KEY without having to run the one-liner themselves. Uses Node
+# (already required above) so there is no Python dependency.
+SECRET_KEY_CMD='node -e "console.log(require('\''crypto'\'').randomBytes(32).toString('\''hex'\''))"'
+GENERATED_SECRET_KEY="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))" 2>/dev/null || true)"
 
 if [[ "$DEPLOYED" == "1" ]]; then
 cat <<EOF
@@ -218,7 +214,7 @@ Start the web UI:
   cd dashboard
   # with login protection (recommended):
   APP_USERNAME=admin APP_PASSWORD=yourpass \\
-    APP_SECRET_KEY=\$($PYTHON -c 'import secrets;print(secrets.token_hex(32))') \\
+    APP_SECRET_KEY=\$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))") \\
     npm start
   # then open http://127.0.0.1:5005
 
@@ -226,7 +222,7 @@ Generate an APP_SECRET_KEY (signs session cookies so logins survive restarts):
   $SECRET_KEY_CMD
   # ready to use now: $GENERATED_SECRET_KEY
 
-  # or plainly (uses the built-in default login admin/password):
+  # or plainly (uses the built-in default login admin/changeme):
   npm start
 
 Deploy as a boot-time service (Ubuntu/systemd):
@@ -239,5 +235,5 @@ cat <<EOF
 
 Reminder: the payment checkout opens a VISIBLE browser and needs a graphical
 display. On a headless server use a desktop session, X forwarding, or xvfb,
-or set "open_payment_page": false in the branch's srivani-config.json.
+or set "open_payment_page": false in js/srivani-config.json.
 EOF

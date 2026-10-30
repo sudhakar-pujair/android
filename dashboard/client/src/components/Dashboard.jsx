@@ -400,6 +400,9 @@ export default function Dashboard() {
         if (status === 409 || (data && data.error === 'already_locked')) {
           // Someone else grabbed it first: revert to the placeholder so the
           // user picks again, refresh the list, and surface a clear message.
+          // Bump the seq so any other in-flight lock response is treated as
+          // stale and cannot re-set lockedUsername after this revert.
+          lockSeqRef.current += 1;
           setUsername('');
           setLockedUsername('');
           setStatusMsg('That username was just taken, pick another.', true);
@@ -612,8 +615,15 @@ export default function Dashboard() {
   // Release is available only when this session actually holds a reservation
   // (or has a username selected) and no run is active.
   const releaseDisabled = running || !(lockedUsername || username);
-  const startTitle =
-    !running && startDisabled && username ? 'Lock a username before starting' : '';
+  // Explain WHY Start is blocked. Distinguish "selected but not locked" (click
+  // Lock) from "unsaved changes" (Save first) so the tooltip is never
+  // misleading, including mid-lock before lockedUsername catches up.
+  const startTitle = (() => {
+    if (running || !startDisabled) return '';
+    if (username && lockedUsername !== username) return 'Lock a username before starting';
+    if (dirty) return 'Save settings before starting';
+    return '';
+  })();
 
   return (
     <>

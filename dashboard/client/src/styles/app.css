@@ -241,11 +241,12 @@ body {
 
 /* UPI ID shown as plain selectable text (no input box) next to the Copy button. */
 .upi-row { display: flex; align-items: center; gap: 0.6rem; }
-/* Username row: the select grows to fill the row and the Release button
-   matches the select's height (align-items: stretch), so Release is exactly
-   as tall as the dropdown beside it. */
+/* Username row: the select grows to fill the row and the Lock / Release
+   buttons match the select's height (align-items: stretch), so each button is
+   exactly as tall as the dropdown beside it. */
 .username-row { align-items: stretch; }
 .username-row > #username { flex: 1; min-width: 0; }
+.username-row > #lock,
 .username-row > #release {
   flex: none;
   padding-top: 0;

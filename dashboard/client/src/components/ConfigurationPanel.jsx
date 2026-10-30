@@ -29,6 +29,8 @@ export default function ConfigurationPanel({
   onSave,
   onStop,
   onStart,
+  onLock,
+  lockDisabled,
   onRelease,
   releaseDisabled,
   startDisabled,
@@ -101,6 +103,15 @@ export default function ConfigurationPanel({
               </option>
             ))}
           </select>
+          <button
+            id="lock"
+            type="button"
+            className="btn-mini"
+            disabled={lockDisabled}
+            onClick={onLock}
+          >
+            🔒 Lock
+          </button>
           <button
             id="release"
             type="button"

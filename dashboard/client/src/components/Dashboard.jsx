@@ -30,10 +30,10 @@ export default function Dashboard() {
   const [usernames, setUsernames] = useState([]);
   const [username, setUsername] = useState('');
   // The username this session has reserved (locked) on the server. The lock is
-  // taken the moment a username is selected (handleUsernameChange).
+  // taken when the user clicks the Lock button (handleLock); selecting a
+  // username is passive and does not reserve.
   const [lockedUsername, setLockedUsername] = useState('');
-  // True while the Save round-trip persists config (the lock already happened
-  // on select, so Save no longer reserves).
+  // True while the Save round-trip persists config.
   const [saving, setSaving] = useState(false);
   const [upi, setUpi] = useState('');
   const [upiStatus, setUpiStatus] = useState('');
@@ -63,8 +63,8 @@ export default function Dashboard() {
   // value (ported from upiRequestSeq / pilgrimRequestSeq).
   const upiSeqRef = useRef(0);
   const pilgrimSeqRef = useRef(0);
-  // Guards the lock-on-select round-trip so a slow earlier selection's lock
-  // response cannot overwrite the state of a newer selection.
+  // Guards the manual lock round-trip so a slow earlier lock response cannot
+  // overwrite the state produced by a newer lock action.
   const lockSeqRef = useRef(0);
 
   const branch = 'js';
@@ -354,61 +354,65 @@ export default function Dashboard() {
     [markDirty]
   );
 
-  // Lock-on-select: the moment a username is chosen, message the server (POST
-  // /api/lock -> Apps Script) to reserve it so its E-column Status flips to
-  // "in use" and it drops out of peers' dropdowns immediately — no waiting for
-  // Save. A monotonic seq guards against out-of-order lock responses when the
-  // user switches selection quickly: only the newest selection's response is
-  // allowed to settle state. The form is still marked dirty so Start stays
-  // blocked until an explicit Save persists the config.
+  // Selecting a username is passive: it only updates local state. No server
+  // call is made here — reserving the name is an explicit action the user takes
+  // by clicking the Lock button (handleLock). Any prior reservation is
+  // invalidated by the new selection, and the form is marked dirty so Start
+  // stays blocked until the user Locks.
   const handleUsernameChange = useCallback(
     (value) => {
-      const mySeq = ++lockSeqRef.current;
       setUsername(value);
-      markDirty();
-      // Any prior reservation is superseded; clear the client marker until this
-      // selection's lock confirms. (Switching away lets the old lock expire via
-      // the Apps Script 10-minute stale-lock timeout — no explicit unlock.)
+      // A new selection supersedes any prior lock held by this session.
       setLockedUsername('');
-
-      // Selecting the placeholder is not a reservation.
-      if (!value) return;
-
-      (async () => {
-        try {
-          const { ok, status, data } = await postJson('/api/lock', {
-            branch,
-            username: value,
-          });
-          // A newer selection happened while this lock was in flight; ignore
-          // this stale response so it cannot clobber the newer state.
-          if (mySeq !== lockSeqRef.current) return;
-          if (ok && data && data.ok) {
-            setLockedUsername(value);
-            setStatusMsg('Reserved “' + value + '”. Save to start.', false);
-            return;
-          }
-          if (status === 409 || (data && data.error === 'already_locked')) {
-            // Someone else grabbed it first: revert to the placeholder so the
-            // user picks again, and surface a clear message.
-            setUsername('');
-            setLockedUsername('');
-            setStatusMsg('That username was just taken, pick another.', true);
-            return;
-          }
-          setUsername('');
-          setLockedUsername('');
-          setStatusMsg('Could not reserve the username (try again).', true);
-        } catch {
-          if (mySeq !== lockSeqRef.current) return;
-          setUsername('');
-          setLockedUsername('');
-          setStatusMsg('Could not reserve the username (try again).', true);
-        }
-      })();
+      markDirty();
     },
-    [branch, markDirty, setStatusMsg]
+    [markDirty]
   );
+
+  // Manual lock: the user clicks Lock to reserve the currently selected
+  // username. POST /api/lock -> Apps Script sets column F="yes" (a column-E
+  // formula renders that as "in use"); the name drops out of peers' dropdowns.
+  // A monotonic seq guards against out-of-order lock responses so a stale
+  // response can't overwrite the state of a newer action. On success the form
+  // is marked clean so Start is allowed.
+  const handleLock = useCallback(() => {
+    if (!username) {
+      setStatusMsg('Please select a username to lock.', true);
+      return;
+    }
+    const target = username;
+    const mySeq = ++lockSeqRef.current;
+    (async () => {
+      try {
+        const { ok, status, data } = await postJson('/api/lock', {
+          branch,
+          username: target,
+        });
+        // A newer lock action happened while this was in flight; ignore the
+        // stale response so it cannot clobber the newer state.
+        if (mySeq !== lockSeqRef.current) return;
+        if (ok && data && data.ok) {
+          setLockedUsername(target);
+          markClean();
+          setStatusMsg('Username locked.', false);
+          return;
+        }
+        if (status === 409 || (data && data.error === 'already_locked')) {
+          // Someone else grabbed it first: revert to the placeholder so the
+          // user picks again, refresh the list, and surface a clear message.
+          setUsername('');
+          setLockedUsername('');
+          setStatusMsg('That username was just taken, pick another.', true);
+          refreshUsernames();
+          return;
+        }
+        setStatusMsg('Could not lock the username (try again).', true);
+      } catch {
+        if (mySeq !== lockSeqRef.current) return;
+        setStatusMsg('Could not lock the username (try again).', true);
+      }
+    })();
+  }, [branch, username, markClean, refreshUsernames, setStatusMsg]);
 
   const handleShowAadhaarChange = useCallback(
     (value) => {
@@ -470,19 +474,11 @@ export default function Dashboard() {
 
   // ---- Saves ----
   const saveConfig = useCallback(async () => {
-    // The reservation now happens on select (handleUsernameChange), so by the
-    // time Save runs the selected username is already locked by this session.
-    // Save's job is to persist the config and clear the dirty flag; it must not
-    // re-lock (the server/Apps Script would report already_locked for a name we
-    // already hold). A username must still be selected and reserved.
+    // Save persists config and clears the dirty flag; it never locks. Reserving
+    // the username is an explicit action via the Lock button (handleLock). A
+    // username must still be selected to save a meaningful config.
     if (!username) {
       setStatusMsg('Please select a username before saving.', true);
-      return;
-    }
-    if (lockedUsername !== username) {
-      // The select-time lock has not confirmed (in flight, failed, or was taken
-      // by a peer). Don't persist a config whose username isn't reserved.
-      setStatusMsg('That username is not reserved — pick a username first.', true);
       return;
     }
     setSaving(true);
@@ -496,7 +492,7 @@ export default function Dashboard() {
     } finally {
       setSaving(false);
     }
-  }, [branch, username, lockedUsername, gateway, markClean, setStatusMsg]);
+  }, [branch, username, gateway, markClean, setStatusMsg]);
 
   const saveApp = useCallback(() => {
     const ok = saveAppSettings({
@@ -604,11 +600,20 @@ export default function Dashboard() {
 
   const handleClear = useCallback(() => clear(), [clear]);
 
-  const startDisabled = running || dirty;
+  // Start requires a locked username (reserved via the Lock button). Selecting
+  // a username marks dirty and clears the lock, so Start stays blocked until
+  // the user clicks Lock (which locks + marks clean). When a username IS
+  // selected, Start additionally requires that this session holds its lock, so
+  // a bare Save can never enable Start without an explicit Lock.
+  const startDisabled = running || dirty || (!!username && lockedUsername !== username);
+  // Lock is disabled with no selection, when the current selection is already
+  // locked by this session, or while a run is active.
+  const lockDisabled = running || !username || lockedUsername === username;
   // Release is available only when this session actually holds a reservation
   // (or has a username selected) and no run is active.
   const releaseDisabled = running || !(lockedUsername || username);
-  const startTitle = !running && dirty ? 'Save settings before starting' : '';
+  const startTitle =
+    !running && startDisabled && username ? 'Lock a username before starting' : '';
 
   return (
     <>
@@ -684,6 +689,8 @@ export default function Dashboard() {
             onSave={saveConfig}
             onStop={stop}
             onStart={start}
+            onLock={handleLock}
+            lockDisabled={lockDisabled}
             onRelease={handleRelease}
             releaseDisabled={releaseDisabled}
             startDisabled={startDisabled}

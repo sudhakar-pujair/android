@@ -85,7 +85,7 @@ export default function ConfigurationPanel({
 
       <div className="field">
         <label htmlFor="username">Username</label>
-        <div className="upi-row">
+        <div className="upi-row username-row">
           <select
             id="username"
             value={username}

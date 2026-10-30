@@ -85,21 +85,32 @@ export default function ConfigurationPanel({
 
       <div className="field">
         <label htmlFor="username">Username</label>
-        <select
-          id="username"
-          value={username}
-          onChange={(e) => onUsernameChange(e.target.value)}
-          onFocus={onUsernameFocus}
-        >
-          <option value="" disabled>
-            Select username
-          </option>
-          {usernames.map((name) => (
-            <option key={name} value={name}>
-              {name}
+        <div className="upi-row">
+          <select
+            id="username"
+            value={username}
+            onChange={(e) => onUsernameChange(e.target.value)}
+            onFocus={onUsernameFocus}
+          >
+            <option value="" disabled>
+              Select username
             </option>
-          ))}
-        </select>
+            {usernames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <button
+            id="release"
+            type="button"
+            className="btn-mini"
+            disabled={releaseDisabled}
+            onClick={onRelease}
+          >
+            🔓 Release
+          </button>
+        </div>
       </div>
 
       <div className="field">
@@ -127,15 +138,6 @@ export default function ConfigurationPanel({
           onClick={onSave}
         >
           {saving ? '… Saving' : '💾 Save'}
-        </button>
-        <button
-          id="release"
-          type="button"
-          className="btn btn-ghost"
-          disabled={releaseDisabled}
-          onClick={onRelease}
-        >
-          🔓 Release
         </button>
         <button
           id="stop"

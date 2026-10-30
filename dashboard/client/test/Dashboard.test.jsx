@@ -181,6 +181,10 @@ describe('Dashboard panels and data', () => {
       target: { value: 'user_a@x.com' },
     });
     expect(startBtn.disabled).toBe(true);
+    // The select-time reservation must land before Save can persist.
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/reserved/i)
+    );
 
     // Saving clears dirty -> Start enabled.
     fireEvent.click(document.getElementById('save-settings'));
@@ -206,29 +210,33 @@ describe('Dashboard panels and data', () => {
     expect(body.username).toBe('user_a@x.com');
   });
 
-  it('Save reserves the selected username via POST /api/lock and enables Start on success', async () => {
+  it('selecting a username reserves it immediately via POST /api/lock, and Save then enables Start', async () => {
     vi.stubGlobal('fetch', makeFetch());
     render(<Dashboard />);
     await screen.findByText('Booking Automation Launcher');
 
     fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+
+    makeFetch.lastLockBody = undefined;
     fireEvent.change(document.getElementById('username'), {
       target: { value: 'user_a@x.com' },
     });
 
-    makeFetch.lastLockBody = undefined;
-    fireEvent.click(document.getElementById('save-settings'));
-
-    // Save POSTs /api/lock with the branch + selected username.
+    // Selecting the username POSTs /api/lock with the branch + username — no
+    // Save click required. This is the lock-on-select contract.
     await waitFor(() => expect(makeFetch.lastLockBody).toBeTruthy());
     expect(makeFetch.lastLockBody).toEqual({ branch: 'js', username: 'user_a@x.com' });
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/reserved/i)
+    );
 
-    // On success, dirty clears so Start is enabled.
+    // The reservation leaves the form dirty; Save persists config and enables Start.
+    fireEvent.click(document.getElementById('save-settings'));
     await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
     expect(document.getElementById('status').textContent).toMatch(/configuration saved/i);
   });
 
-  it('Save shows "just taken" and leaves Start disabled when /api/lock returns already_locked', async () => {
+  it('selecting a username shows "just taken" and reverts to the placeholder when /api/lock returns already_locked', async () => {
     vi.stubGlobal('fetch', makeFetch({ lockResult: 'already_locked' }));
     render(<Dashboard />);
     await screen.findByText('Booking Automation Launcher');
@@ -238,12 +246,12 @@ describe('Dashboard panels and data', () => {
       target: { value: 'user_a@x.com' },
     });
 
-    fireEvent.click(document.getElementById('save-settings'));
-
     await waitFor(() =>
       expect(document.getElementById('status').textContent).toMatch(/just taken/i)
     );
-    // Reservation failed, so the form stays dirty and Start stays disabled.
+    // The selection reverts to the placeholder so the user picks again, and
+    // Start stays disabled because nothing is reserved.
+    expect(document.getElementById('username').value).toBe('');
     expect(document.getElementById('start').disabled).toBe(true);
   });
 
@@ -327,6 +335,10 @@ describe('Dashboard panels and data', () => {
     fireEvent.change(document.getElementById('username'), {
       target: { value: 'user_a@x.com' },
     });
+    // Selecting reserves the username; wait for that before Save persists.
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/reserved/i)
+    );
     fireEvent.click(document.getElementById('save-settings'));
     await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
 
@@ -352,6 +364,10 @@ describe('Dashboard panels and data', () => {
     fireEvent.change(document.getElementById('username'), {
       target: { value: 'user_a@x.com' },
     });
+    // Selecting reserves the username; wait for that before Save persists.
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/reserved/i)
+    );
     fireEvent.click(document.getElementById('save-settings'));
     await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
 

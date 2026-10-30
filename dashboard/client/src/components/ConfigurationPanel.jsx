@@ -121,10 +121,10 @@ export default function ConfigurationPanel({
           type="button"
           className="btn btn-ghost"
           disabled={saving}
-          title={saving ? 'Reserving the username…' : ''}
+          title={saving ? 'Saving…' : ''}
           onClick={onSave}
         >
-          {saving ? '… Reserving' : '💾 Save'}
+          {saving ? '… Saving' : '💾 Save'}
         </button>
         <button
           id="stop"

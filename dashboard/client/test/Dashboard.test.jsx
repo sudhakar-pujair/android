@@ -63,6 +63,10 @@ function makeFetch({ authed = true, startResult, lockResult, overrides = {} } = 
     if (url === '/api/stop' && method === 'POST') {
       return json({ ok: true, message: 'stopped' });
     }
+    if (url === '/api/unlock' && method === 'POST') {
+      makeFetch.lastUnlockBody = JSON.parse(opts.body);
+      return json({ ok: true });
+    }
     return json({}, 404);
   });
 }
@@ -376,6 +380,39 @@ describe('Dashboard panels and data', () => {
       target: { value: 'user_b@x.com' },
     });
     await waitFor(() => expect(document.getElementById('start').disabled).toBe(true));
+  });
+
+  it('Release POSTs /api/unlock and resets the username selection', async () => {
+    vi.stubGlobal('fetch', makeFetch());
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+
+    // Reserve a username first; Release is disabled until something is locked.
+    const releaseBtn = document.getElementById('release');
+    expect(releaseBtn.disabled).toBe(true);
+
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    fireEvent.change(document.getElementById('username'), {
+      target: { value: 'user_a@x.com' },
+    });
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/reserved/i)
+    );
+    await waitFor(() => expect(releaseBtn.disabled).toBe(false));
+
+    // Releasing POSTs /api/unlock with the branch + the reserved username.
+    makeFetch.lastUnlockBody = undefined;
+    fireEvent.click(releaseBtn);
+    await waitFor(() => expect(makeFetch.lastUnlockBody).toBeTruthy());
+    expect(makeFetch.lastUnlockBody).toEqual({ branch: 'js', username: 'user_a@x.com' });
+
+    // The selection resets to the placeholder, Start is re-blocked, and the
+    // status reports the release.
+    await waitFor(() => expect(document.getElementById('username').value).toBe(''));
+    expect(document.getElementById('start').disabled).toBe(true);
+    expect(document.getElementById('status').textContent).toMatch(/released/i);
+    // With nothing reserved, Release is disabled again.
+    expect(releaseBtn.disabled).toBe(true);
   });
 
   it('forces an explicit tab/username choice via placeholders', async () => {

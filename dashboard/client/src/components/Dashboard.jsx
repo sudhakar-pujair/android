@@ -576,9 +576,38 @@ export default function Dashboard() {
     }
   }, [running, setStatusMsg]);
 
+  // ---- Release (unlock) ----
+  // Explicitly release the username this session reserved so it becomes
+  // available to peers again, without waiting for the stale-lock timeout, Stop,
+  // or run-end. POST /api/unlock then reset the selection back to the
+  // placeholder, re-block Start (mark dirty), and refresh the dropdown so the
+  // freed name reappears.
+  const handleRelease = useCallback(async () => {
+    try {
+      const { ok, data } = await postJson('/api/unlock', {
+        branch,
+        username: lockedUsername || username,
+      });
+      if (!ok || !data || !data.ok) {
+        setStatusMsg((data && data.error) || 'Could not release the username.', true);
+        return;
+      }
+      setLockedUsername('');
+      setUsername('');
+      markDirty();
+      await refreshUsernames();
+      setStatusMsg('Username released.', false);
+    } catch (err) {
+      setStatusMsg('Could not release the username: ' + err, true);
+    }
+  }, [branch, lockedUsername, username, markDirty, refreshUsernames, setStatusMsg]);
+
   const handleClear = useCallback(() => clear(), [clear]);
 
   const startDisabled = running || dirty;
+  // Release is available only when this session actually holds a reservation
+  // (or has a username selected) and no run is active.
+  const releaseDisabled = running || !(lockedUsername || username);
   const startTitle = !running && dirty ? 'Save settings before starting' : '';
 
   return (
@@ -655,6 +684,8 @@ export default function Dashboard() {
             onSave={saveConfig}
             onStop={stop}
             onStart={start}
+            onRelease={handleRelease}
+            releaseDisabled={releaseDisabled}
             startDisabled={startDisabled}
             startTitle={startTitle}
           />

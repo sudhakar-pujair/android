@@ -293,6 +293,55 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
     })
   );
 
+  // ---- POST /api/unlock (release this session's reservation) ----
+  router.post(
+    '/unlock',
+    jsonBody,
+    asyncHandler(async (req, res) => {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const branch = body.branch;
+      try {
+        loadBranchConfig(branch);
+      } catch (exc) {
+        if (exc instanceof BranchError) {
+          logger.warning(`unlock request rejected for '${branch}': ${exc.message}`);
+          return res.status(400).json({ ok: false, error: exc.message });
+        }
+        logger.error(`could not read config for '${branch}': ${exc.message}`, exc);
+        return res.status(400).json({ ok: false, error: `could not read config: ${exc.message}` });
+      }
+
+      const webappUrl = _webappUrl(branch);
+      if (!webappUrl) {
+        logger.warning(`unlock request rejected: no webapp configured for '${branch}'`);
+        return res.status(400).json({ ok: false, error: 'username reservation is not configured' });
+      }
+
+      // Only this session's own locked username may be released. If the body
+      // names a username, it must match what this session holds — a session
+      // can never release someone else's lock.
+      const locked = getLocked();
+      if (!locked) {
+        // Nothing reserved: idempotent no-op.
+        return res.json({ ok: true });
+      }
+      const requested = body.username;
+      if (typeof requested === 'string' && requested.trim() && requested.trim() !== locked) {
+        logger.warning('unlock request rejected: username does not match this session\u2019s lock');
+        return res.status(400).json({ ok: false, error: 'not your reservation' });
+      }
+
+      try {
+        await unlockUsername(webappUrl, locked, { timeout: 15 });
+      } catch (exc) {
+        logger.warning(`unlock request failed for branch=${branch}: ${exc.message}`);
+        return res.status(502).json({ ok: false, error: 'unlock failed' });
+      }
+      clearLocked();
+      return res.json({ ok: true });
+    })
+  );
+
   // ---- POST /api/start ----
   router.post(
     '/start',

@@ -29,6 +29,8 @@ export default function ConfigurationPanel({
   onSave,
   onStop,
   onStart,
+  onRelease,
+  releaseDisabled,
   startDisabled,
   startTitle,
 }) {
@@ -125,6 +127,15 @@ export default function ConfigurationPanel({
           onClick={onSave}
         >
           {saving ? '… Saving' : '💾 Save'}
+        </button>
+        <button
+          id="release"
+          type="button"
+          className="btn btn-ghost"
+          disabled={releaseDisabled}
+          onClick={onRelease}
+        >
+          🔓 Release
         </button>
         <button
           id="stop"

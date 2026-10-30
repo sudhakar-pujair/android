@@ -449,6 +449,56 @@ test('POST /api/lock: a different username first unlocks the previous, then lock
   assert.equal(lockState.getLocked(), 'bob@x.com');
 });
 
+// ---------------- /api/unlock ----------------
+
+test('POST /api/unlock: releases the locked username via action=unlock and clears lock', async () => {
+  const { app, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+  assert.equal(lockState.getLocked(), 'alice@x.com');
+  appsScriptCalls.length = 0; // focus on the release
+
+  const res = await agent.post('/api/unlock').send({ branch: 'js' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(lockState.getLocked(), null);
+  assert.ok(
+    appsScriptCalls.some((c) => c.action === 'unlock' && c.username === 'alice@x.com'),
+    'unlock(alice) was called'
+  );
+});
+
+test('POST /api/unlock: no-op (idempotent) when nothing is locked, does not call Apps Script', async () => {
+  const { app, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/unlock').send({ branch: 'js' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(lockState.getLocked(), null);
+  assert.ok(!appsScriptCalls.some((c) => c.action === 'unlock'), 'no unlock call');
+});
+
+test('POST /api/unlock: 400 when the body names a different username than the lock', async () => {
+  const { app, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+  appsScriptCalls.length = 0;
+  const res = await agent.post('/api/unlock').send({ branch: 'js', username: 'bob@x.com' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { ok: false, error: 'not your reservation' });
+  // The session's lock is untouched and no unlock was issued.
+  assert.equal(lockState.getLocked(), 'alice@x.com');
+  assert.ok(!appsScriptCalls.some((c) => c.action === 'unlock'), 'no unlock call');
+});
+
+test('POST /api/unlock: invalid branch -> 400', async () => {
+  const { app } = freshApp();
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/unlock').send({ branch: 'bad' });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error, /invalid branch/);
+});
+
 // ---------------- /api/start reservation guard ----------------
 
 test('POST /api/start: 400 when the username is not the locked one', async () => {

@@ -257,6 +257,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.inline-status.info { color: var(--accent); font-weight: 600; }
 .inline-status.error { color: var(--red); font-weight: 600; }
 
 /* UPI ID shown as plain selectable text (no input box) next to the Copy button. */

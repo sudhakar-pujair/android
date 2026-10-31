@@ -91,7 +91,10 @@ export default function ConfigurationPanel({
           <label htmlFor="username">Username</label>
           <span
             id="username-status"
-            className={'inline-status' + (usernameStatus && usernameStatus.error ? ' error' : '')}
+            className={
+              'inline-status ' +
+              (usernameStatus && usernameStatus.tone === 'error' ? 'error' : 'info')
+            }
             role="status"
             aria-live="polite"
           >

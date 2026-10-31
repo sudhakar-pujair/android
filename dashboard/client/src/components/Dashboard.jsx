@@ -56,7 +56,9 @@ export default function Dashboard() {
   const [status, setStatus] = useState({ msg: '', error: false });
   // Inline status shown in the Username field header (next to the label), for
   // username-specific feedback: lock / release / "just taken" messages.
-  const [usernameStatus, setUsernameStatus] = useState({ msg: '', error: false });
+  // `tone` drives the color: 'info' (blue) for success/benign prompts,
+  // 'error' (red) for failures and blocking prompts.
+  const [usernameStatus, setUsernameStatus] = useState({ msg: '', tone: 'info' });
 
   // Dirty flag blocks Start until Save; programmatic loads suppress it.
   const [dirty, setDirty] = useState(false);
@@ -77,8 +79,9 @@ export default function Dashboard() {
   }, []);
 
   // Set the inline Username-field status (the message beside the label).
-  const setUsernameStatusMsg = useCallback((msg, error = false) => {
-    setUsernameStatus({ msg: msg || '', error: !!error });
+  // `tone` is 'info' (blue) or 'error' (red); defaults to blue.
+  const setUsernameStatusMsg = useCallback((msg, tone = 'info') => {
+    setUsernameStatus({ msg: msg || '', tone: tone === 'error' ? 'error' : 'info' });
   }, []);
 
   // Mark the form dirty (blocks Start) unless programmatic population is in
@@ -107,7 +110,7 @@ export default function Dashboard() {
       // Start stays blocked until the user clicks Lock again. Surface a hint in
       // the Username field so it's clear why Start is disabled right there.
       setLockedUsername('');
-      setUsernameStatusMsg('Reservation released — click Lock to run again.');
+      setUsernameStatusMsg('Reservation released — click Lock to run again.', 'error');
     },
     [setStatusMsg, setUsernameStatusMsg]
   );
@@ -391,7 +394,7 @@ export default function Dashboard() {
   // is marked clean so Start is allowed.
   const handleLock = useCallback(() => {
     if (!username) {
-      setUsernameStatusMsg('Please select a username to lock.', true);
+      setUsernameStatusMsg('Please select a username to lock.', 'info');
       return;
     }
     const target = username;
@@ -408,7 +411,7 @@ export default function Dashboard() {
         if (ok && data && data.ok) {
           setLockedUsername(target);
           markClean();
-          setUsernameStatusMsg('Username locked.', false);
+          setUsernameStatusMsg('Username locked.', 'info');
           return;
         }
         if (status === 409 || (data && data.error === 'already_locked')) {
@@ -419,14 +422,14 @@ export default function Dashboard() {
           lockSeqRef.current += 1;
           setUsername('');
           setLockedUsername('');
-          setUsernameStatusMsg('That username was just taken, pick another.', true);
+          setUsernameStatusMsg('That username was just taken, pick another.', 'error');
           refreshUsernames();
           return;
         }
-        setUsernameStatusMsg('Could not lock the username (try again).', true);
+        setUsernameStatusMsg('Could not lock the username (try again).', 'error');
       } catch {
         if (mySeq !== lockSeqRef.current) return;
-        setUsernameStatusMsg('Could not lock the username (try again).', true);
+        setUsernameStatusMsg('Could not lock the username (try again).', 'error');
       }
     })();
   }, [branch, username, markClean, refreshUsernames, setUsernameStatusMsg]);
@@ -495,7 +498,7 @@ export default function Dashboard() {
     // the username is an explicit action via the Lock button (handleLock). A
     // username must still be selected to save a meaningful config.
     if (!username) {
-      setUsernameStatusMsg('Please select a username before saving.', true);
+      setUsernameStatusMsg('Please select a username before saving.', 'error');
       return;
     }
     setSaving(true);
@@ -532,7 +535,7 @@ export default function Dashboard() {
       return;
     }
     if (!username) {
-      setUsernameStatusMsg('Please select a username before starting.', true);
+      setUsernameStatusMsg('Please select a username before starting.', 'error');
       return;
     }
     const body = {
@@ -603,16 +606,16 @@ export default function Dashboard() {
         username: lockedUsername || username,
       });
       if (!ok || !data || !data.ok) {
-        setUsernameStatusMsg((data && data.error) || 'Could not release the username.', true);
+        setUsernameStatusMsg((data && data.error) || 'Could not release the username.', 'error');
         return;
       }
       setLockedUsername('');
       setUsername('');
       markDirty();
       await refreshUsernames();
-      setUsernameStatusMsg('Username released.', false);
+      setUsernameStatusMsg('Username released.', 'info');
     } catch (err) {
-      setUsernameStatusMsg('Could not release the username: ' + err, true);
+      setUsernameStatusMsg('Could not release the username: ' + err, 'error');
     }
   }, [branch, lockedUsername, username, markDirty, refreshUsernames, setUsernameStatusMsg]);
 

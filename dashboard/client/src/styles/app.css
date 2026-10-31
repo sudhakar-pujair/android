@@ -239,6 +239,26 @@ body {
 
 .hint { display: block; margin-top: 0.35rem; font-size: 0.74rem; color: var(--muted); }
 
+/* Username field header: the label on the left and an inline status message to
+   its right (lock / release / "just taken"), occupying the space beside the
+   label. */
+.username-label-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.username-label-row > label { margin-bottom: 0; }
+.inline-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inline-status.error { color: var(--red); font-weight: 600; }
+
 /* UPI ID shown as plain selectable text (no input box) next to the Copy button. */
 .upi-row { display: flex; align-items: center; gap: 0.6rem; }
 /* Username row: the select grows to fill the row and the Lock / Release

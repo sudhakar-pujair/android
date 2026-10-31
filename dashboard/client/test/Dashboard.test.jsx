@@ -237,7 +237,7 @@ describe('Dashboard panels and data', () => {
     await waitFor(() => expect(makeFetch.lastLockBody).toBeTruthy());
     expect(makeFetch.lastLockBody).toEqual({ branch: 'js', username: 'user_a@x.com' });
     await waitFor(() =>
-      expect(document.getElementById('status').textContent).toMatch(/locked/i)
+      expect(document.getElementById('username-status').textContent).toMatch(/locked/i)
     );
     // The lock clears dirty -> Start enabled.
     await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
@@ -255,7 +255,7 @@ describe('Dashboard panels and data', () => {
     fireEvent.click(document.getElementById('lock'));
 
     await waitFor(() =>
-      expect(document.getElementById('status').textContent).toMatch(/just taken/i)
+      expect(document.getElementById('username-status').textContent).toMatch(/just taken/i)
     );
     // The selection reverts to the placeholder so the user picks again, and
     // Start stays disabled because nothing is reserved.
@@ -363,7 +363,7 @@ describe('Dashboard panels and data', () => {
     // Clicking Lock reserves the username and enables Start.
     fireEvent.click(document.getElementById('lock'));
     await waitFor(() =>
-      expect(document.getElementById('status').textContent).toMatch(/locked/i)
+      expect(document.getElementById('username-status').textContent).toMatch(/locked/i)
     );
     await waitFor(() => expect(document.getElementById('start').disabled).toBe(false));
 
@@ -416,7 +416,7 @@ describe('Dashboard panels and data', () => {
     // Selecting enables Release (a selection exists); locking reserves it.
     fireEvent.click(document.getElementById('lock'));
     await waitFor(() =>
-      expect(document.getElementById('status').textContent).toMatch(/locked/i)
+      expect(document.getElementById('username-status').textContent).toMatch(/locked/i)
     );
     await waitFor(() => expect(releaseBtn.disabled).toBe(false));
 
@@ -430,7 +430,7 @@ describe('Dashboard panels and data', () => {
     // status reports the release.
     await waitFor(() => expect(document.getElementById('username').value).toBe(''));
     expect(document.getElementById('start').disabled).toBe(true);
-    expect(document.getElementById('status').textContent).toMatch(/released/i);
+    expect(document.getElementById('username-status').textContent).toMatch(/released/i);
     // With nothing reserved, Release is disabled again.
     expect(releaseBtn.disabled).toBe(true);
   });

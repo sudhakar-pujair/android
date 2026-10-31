@@ -54,6 +54,9 @@ export default function Dashboard() {
   const [running, setRunning] = useState(false);
   const [pill, setPill] = useState({ state: 'idle', text: 'Idle' });
   const [status, setStatus] = useState({ msg: '', error: false });
+  // Inline status shown in the Username field header (next to the label), for
+  // username-specific feedback: lock / release / "just taken" messages.
+  const [usernameStatus, setUsernameStatus] = useState({ msg: '', error: false });
 
   // Dirty flag blocks Start until Save; programmatic loads suppress it.
   const [dirty, setDirty] = useState(false);
@@ -71,6 +74,11 @@ export default function Dashboard() {
 
   const setStatusMsg = useCallback((msg, error = false) => {
     setStatus({ msg: msg || '', error: !!error });
+  }, []);
+
+  // Set the inline Username-field status (the message beside the label).
+  const setUsernameStatusMsg = useCallback((msg, error = false) => {
+    setUsernameStatus({ msg: msg || '', error: !!error });
   }, []);
 
   // Mark the form dirty (blocks Start) unless programmatic population is in
@@ -364,9 +372,11 @@ export default function Dashboard() {
       setUsername(value);
       // A new selection supersedes any prior lock held by this session.
       setLockedUsername('');
+      // Clear any stale lock/release message so it doesn't linger on a new pick.
+      setUsernameStatusMsg('');
       markDirty();
     },
-    [markDirty]
+    [markDirty, setUsernameStatusMsg]
   );
 
   // Manual lock: the user clicks Lock to reserve the currently selected
@@ -377,7 +387,7 @@ export default function Dashboard() {
   // is marked clean so Start is allowed.
   const handleLock = useCallback(() => {
     if (!username) {
-      setStatusMsg('Please select a username to lock.', true);
+      setUsernameStatusMsg('Please select a username to lock.', true);
       return;
     }
     const target = username;
@@ -394,7 +404,7 @@ export default function Dashboard() {
         if (ok && data && data.ok) {
           setLockedUsername(target);
           markClean();
-          setStatusMsg('Username locked.', false);
+          setUsernameStatusMsg('Username locked.', false);
           return;
         }
         if (status === 409 || (data && data.error === 'already_locked')) {
@@ -405,17 +415,17 @@ export default function Dashboard() {
           lockSeqRef.current += 1;
           setUsername('');
           setLockedUsername('');
-          setStatusMsg('That username was just taken, pick another.', true);
+          setUsernameStatusMsg('That username was just taken, pick another.', true);
           refreshUsernames();
           return;
         }
-        setStatusMsg('Could not lock the username (try again).', true);
+        setUsernameStatusMsg('Could not lock the username (try again).', true);
       } catch {
         if (mySeq !== lockSeqRef.current) return;
-        setStatusMsg('Could not lock the username (try again).', true);
+        setUsernameStatusMsg('Could not lock the username (try again).', true);
       }
     })();
-  }, [branch, username, markClean, refreshUsernames, setStatusMsg]);
+  }, [branch, username, markClean, refreshUsernames, setUsernameStatusMsg]);
 
   const handleShowAadhaarChange = useCallback(
     (value) => {
@@ -588,18 +598,18 @@ export default function Dashboard() {
         username: lockedUsername || username,
       });
       if (!ok || !data || !data.ok) {
-        setStatusMsg((data && data.error) || 'Could not release the username.', true);
+        setUsernameStatusMsg((data && data.error) || 'Could not release the username.', true);
         return;
       }
       setLockedUsername('');
       setUsername('');
       markDirty();
       await refreshUsernames();
-      setStatusMsg('Username released.', false);
+      setUsernameStatusMsg('Username released.', false);
     } catch (err) {
-      setStatusMsg('Could not release the username: ' + err, true);
+      setUsernameStatusMsg('Could not release the username: ' + err, true);
     }
-  }, [branch, lockedUsername, username, markDirty, refreshUsernames, setStatusMsg]);
+  }, [branch, lockedUsername, username, markDirty, refreshUsernames, setUsernameStatusMsg]);
 
   const handleClear = useCallback(() => clear(), [clear]);
 
@@ -703,6 +713,7 @@ export default function Dashboard() {
             lockDisabled={lockDisabled}
             onRelease={handleRelease}
             releaseDisabled={releaseDisabled}
+            usernameStatus={usernameStatus}
             startDisabled={startDisabled}
             startTitle={startTitle}
           />

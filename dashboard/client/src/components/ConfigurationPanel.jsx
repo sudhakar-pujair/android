@@ -33,6 +33,7 @@ export default function ConfigurationPanel({
   lockDisabled,
   onRelease,
   releaseDisabled,
+  usernameStatus,
   startDisabled,
   startTitle,
 }) {
@@ -86,7 +87,17 @@ export default function ConfigurationPanel({
       </div>
 
       <div className="field">
-        <label htmlFor="username">Username</label>
+        <div className="username-label-row">
+          <label htmlFor="username">Username</label>
+          <span
+            id="username-status"
+            className={'inline-status' + (usernameStatus && usernameStatus.error ? ' error' : '')}
+            role="status"
+            aria-live="polite"
+          >
+            {usernameStatus ? usernameStatus.msg : ''}
+          </span>
+        </div>
         <div className="upi-row username-row">
           <select
             id="username"

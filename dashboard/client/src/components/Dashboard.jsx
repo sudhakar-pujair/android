@@ -94,7 +94,9 @@ export default function Dashboard() {
   // ---- SSE output stream ----
   const handleEnd = useCallback(
     (code) => {
-      setStatusMsg('Finished (exit code ' + code + ')');
+      setStatusMsg(
+        'Finished (exit code ' + code + '). Click Lock to run this username again.'
+      );
       setRunning(false);
       setPill(
         code === 0
@@ -102,10 +104,12 @@ export default function Dashboard() {
           : { state: 'error', text: 'Exited ' + code }
       );
       // The server/engine released the reservation on finish; reflect that so
-      // Start stays blocked until a fresh Save re-locks.
+      // Start stays blocked until the user clicks Lock again. Surface a hint in
+      // the Username field so it's clear why Start is disabled right there.
       setLockedUsername('');
+      setUsernameStatusMsg('Reservation released — click Lock to run again.');
     },
-    [setStatusMsg]
+    [setStatusMsg, setUsernameStatusMsg]
   );
   const { log, reconnecting, open, close, clear, setLog } = useEventStream({
     onEnd: handleEnd,

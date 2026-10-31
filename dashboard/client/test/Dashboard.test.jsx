@@ -289,7 +289,7 @@ describe('Dashboard panels and data', () => {
     fireEvent.click(document.getElementById('save-settings'));
 
     await waitFor(() =>
-      expect(document.getElementById('status').textContent).toMatch(/select a username/i)
+      expect(document.getElementById('username-status').textContent).toMatch(/select a username/i)
     );
     expect(makeFetch.lastLockBody).toBeUndefined();
   });

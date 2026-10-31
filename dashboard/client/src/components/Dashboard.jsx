@@ -495,7 +495,7 @@ export default function Dashboard() {
     // the username is an explicit action via the Lock button (handleLock). A
     // username must still be selected to save a meaningful config.
     if (!username) {
-      setStatusMsg('Please select a username before saving.', true);
+      setUsernameStatusMsg('Please select a username before saving.', true);
       return;
     }
     setSaving(true);
@@ -509,7 +509,7 @@ export default function Dashboard() {
     } finally {
       setSaving(false);
     }
-  }, [branch, username, gateway, markClean, setStatusMsg]);
+  }, [branch, username, gateway, markClean, setStatusMsg, setUsernameStatusMsg]);
 
   const saveApp = useCallback(() => {
     const ok = saveAppSettings({
@@ -532,7 +532,7 @@ export default function Dashboard() {
       return;
     }
     if (!username) {
-      setStatusMsg('Please select a username before starting.', true);
+      setUsernameStatusMsg('Please select a username before starting.', true);
       return;
     }
     const body = {
@@ -571,6 +571,7 @@ export default function Dashboard() {
     open,
     setLog,
     setStatusMsg,
+    setUsernameStatusMsg,
   ]);
 
   const stop = useCallback(async () => {

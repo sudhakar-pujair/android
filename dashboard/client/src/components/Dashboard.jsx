@@ -628,10 +628,13 @@ export default function Dashboard() {
       setUsernameStatusMsg('No username is selected or locked.', 'error');
       return;
     }
+    // Ticket count = number of pilgrims loaded for the current sheet tab.
+    const tickets = Array.isArray(pilgrims) ? pilgrims.length : 0;
     try {
       const { ok, data } = await postJson('/api/booked', {
         branch,
         username: target,
+        tickets,
       });
       if (!ok || !data || !data.ok) {
         setUsernameStatusMsg((data && data.error) || 'Could not mark as booked.', 'error');
@@ -645,7 +648,7 @@ export default function Dashboard() {
     } catch (err) {
       setUsernameStatusMsg('Could not mark as booked: ' + err, 'error');
     }
-  }, [branch, lockedUsername, username, markDirty, refreshUsernames, setUsernameStatusMsg]);
+  }, [branch, lockedUsername, username, pilgrims, markDirty, refreshUsernames, setUsernameStatusMsg]);
 
   const handleClear = useCallback(() => clear(), [clear]);
 

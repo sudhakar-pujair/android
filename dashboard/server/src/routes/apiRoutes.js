@@ -479,8 +479,9 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
       }
 
       const bookedFn = appsScript.booked || realAppsScript.booked;
+      const tickets = Number(body.tickets) || 0;
       try {
-        const result = await bookedFn(webappUrl, target, 0, { timeout: 15 });
+        const result = await bookedFn(webappUrl, target, tickets, { timeout: 15 });
         if (result && result.ok) {
           clearLocked();
           return res.json({ ok: true });

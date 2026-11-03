@@ -625,7 +625,7 @@ export default function Dashboard() {
   const handleBooked = useCallback(async () => {
     const target = lockedUsername || username;
     if (!target) {
-      setUsernameStatusMsg('No username is selected or locked.', 'error');
+      setUsernameStatusMsg('No username is selected.', 'error');
       return;
     }
     // Ticket count = number of pilgrims loaded for the current sheet tab.
@@ -667,8 +667,8 @@ export default function Dashboard() {
   // Release is available only when this session actually holds a reservation
   // (or has a username selected) and no run is active.
   const releaseDisabled = running || !(lockedUsername || username);
-  // Booked is available only when a username is locked and no run is active.
-  const bookedDisabled = running || !lockedUsername;
+  // Booked is available whenever a username is selected and no run is active.
+  const bookedDisabled = running || !username;
   // Explain WHY Start is blocked.
   const startTitle = (() => {
     if (running || !startDisabled) return '';

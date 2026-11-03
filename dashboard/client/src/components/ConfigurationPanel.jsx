@@ -145,7 +145,7 @@ export default function ConfigurationPanel({
             type="button"
             className="btn-mini btn-booked"
             disabled={bookedDisabled}
-            title={bookedDisabled ? 'Lock a username first' : 'Mark this username as Booked'}
+            title={bookedDisabled ? 'Select a username first' : 'Mark this username as Booked'}
             onClick={onBooked}
           >
             ✅ Booked

@@ -10,7 +10,7 @@
 // Column map (1-based):
 // A=1 Username, B=2 Password, C=3 BookingDate, D=4 BookedTickets,
 // E=5 Status (FORMULA-DRIVEN — script never writes here),
-// F=6 LockFlag, G=7 ?, H=8 Release_Date (lock timestamp), I=9 No.Attempts
+// F=6 LockFlag, G=7 BookedCount, H=8 Release_Date (lock timestamp), I=9 No.Attempts
 //
 // Column E is a sheet formula, e.g.:
 //   =IF(F2="yes","in use",IF(C2="","Available",IF(TODAY()>=C2+10,"Available","Booked")))
@@ -104,13 +104,20 @@ function doGet(e) {
         } else if (action === 'booked') {
           // Record the booking; clear the lock. E recomputes from the formula
           // (C just set within 10 days -> "Booked" cooldown).
-          sheet.getRange(row, 3).setValue(new Date());      // C = BookingDate
+          var now = new Date();
+          var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+          var bookingDate = Utilities.formatString('%02d-%s-%04d',
+            now.getDate(), months[now.getMonth()], now.getFullYear());
+          sheet.getRange(row, 3).setValue(bookingDate);     // C = BookingDate e.g. "27-Oct-2026"
           sheet.getRange(row, 4).setValue(Number(tickets)); // D = BookedTickets
           sheet.getRange(row, 6).setValue('');              // F clear lock
           sheet.getRange(row, 8).setValue('');              // H clear timestamp
+          // G = BookedCount: increment the cumulative booking counter.
+          var prevCount = Number(data[i][6]) || 0;
+          sheet.getRange(row, 7).setValue(prevCount + 1);  // G = BookedCount
           SpreadsheetApp.flush();
           autoSortUsernames();
-          return json({ ok: true, action: 'booked' });
+          return json({ ok: true, action: 'booked', bookedCount: prevCount + 1 });
 
         } else if (action === 'unlock') {
           // Clear the lock only; E recomputes (back to "Available" if no recent
@@ -206,7 +213,8 @@ function handleList() {
     available.push({
       username: username,
       password: data[i][1],
-      attempts: data[i][8]  // I = No.Attempts
+      attempts: data[i][8],       // I = No.Attempts
+      bookedCount: Number(data[i][6]) || 0  // G = BookedCount
     });
   }
   return json({ ok: true, count: available.length, usernames: available });

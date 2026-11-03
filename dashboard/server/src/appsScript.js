@@ -56,7 +56,7 @@ async function _getJson(webappUrl, params, action, timeout) {
 }
 
 /**
- * List available (non-locked) usernames. Returns [{username, attempts}] with
+ * List available (non-locked) usernames. Returns [{username, attempts, bookedCount}] with
  * the password field STRIPPED. Throws on transport/parse errors.
  */
 export async function list(webappUrl, { timeout = 15 } = {}) {
@@ -66,6 +66,7 @@ export async function list(webappUrl, { timeout = 15 } = {}) {
   return rows.map((r) => ({
     username: r.username,
     attempts: r.attempts,
+    bookedCount: typeof r.bookedCount === 'number' ? r.bookedCount : 0,
   }));
 }
 

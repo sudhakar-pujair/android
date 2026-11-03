@@ -134,7 +134,12 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
           // password before it ever reaches this handler.
           const rows = await listUsernames(webappUrl, { timeout: 15 });
           const usernames = rows.map((r) => r.username).filter(Boolean);
-          return res.json({ usernames });
+          // Also pass bookedCount per username so the UI can display Booked (N).
+          const bookedCounts = {};
+          for (const r of rows) {
+            if (r.username) bookedCounts[r.username] = r.bookedCount || 0;
+          }
+          return res.json({ usernames, bookedCounts });
         }
         // Fallback when the web app is not configured: the public gviz CSV.
         const docId = _docId(branch);
@@ -374,13 +379,6 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
       }
       username = username.trim();
 
-      // Reservation guard: Start requires the selected username to be the one
-      // this session locked at Save. Save is the only place that locks.
-      if (_webappUrl(branch) && getLocked() !== username) {
-        logger.warning('start request rejected: username not locked by this session');
-        return res.status(400).json({ ok: false, error: 'lock the username first (click Save)' });
-      }
-
       let accountsData;
       try {
         const docId = _docId(branch);
@@ -438,6 +436,60 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
         return res.status(status).json({ ok: false, error: result.error });
       }
       return res.json({ ok: true });
+    })
+  );
+
+  // ---- POST /api/booked (mark username as Booked and clear lock) ----
+  router.post(
+    '/booked',
+    jsonBody,
+    asyncHandler(async (req, res) => {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const branch = body.branch;
+      try {
+        loadBranchConfig(branch);
+      } catch (exc) {
+        if (exc instanceof BranchError) {
+          logger.warning(`booked request rejected for '${branch}': ${exc.message}`);
+          return res.status(400).json({ ok: false, error: exc.message });
+        }
+        logger.error(`could not read config for '${branch}': ${exc.message}`, exc);
+        return res.status(400).json({ ok: false, error: `could not read config: ${exc.message}` });
+      }
+
+      const webappUrl = _webappUrl(branch);
+      if (!webappUrl) {
+        logger.warning(`booked request rejected: no webapp configured for '${branch}'`);
+        return res.status(400).json({ ok: false, error: 'username reservation is not configured' });
+      }
+
+      // Only this session's own locked username may be marked booked.
+      const locked = getLocked();
+      const requestedUsername = typeof body.username === 'string' ? body.username.trim() : '';
+      const target = requestedUsername || locked;
+
+      if (!target) {
+        logger.warning('booked request rejected: no username locked by this session');
+        return res.status(400).json({ ok: false, error: 'no username is locked by this session' });
+      }
+
+      if (locked && requestedUsername && requestedUsername !== locked) {
+        logger.warning('booked request rejected: username does not match this session\'s lock');
+        return res.status(400).json({ ok: false, error: 'not your reservation' });
+      }
+
+      const bookedFn = appsScript.booked || realAppsScript.booked;
+      try {
+        const result = await bookedFn(webappUrl, target, 0, { timeout: 15 });
+        if (result && result.ok) {
+          clearLocked();
+          return res.json({ ok: true });
+        }
+        return res.status(502).json({ ok: false, error: 'booked action failed' });
+      } catch (exc) {
+        logger.warning(`booked request failed for branch=${branch}: ${exc.message}`);
+        return res.status(502).json({ ok: false, error: 'booked action failed' });
+      }
     })
   );
 

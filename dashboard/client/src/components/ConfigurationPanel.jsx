@@ -19,6 +19,7 @@ export default function ConfigurationPanel({
   username,
   onUsernameChange,
   onUsernameFocus,
+  bookedCounts,
   upi,
   upiStatus,
   onCopyUpi,
@@ -33,6 +34,8 @@ export default function ConfigurationPanel({
   lockDisabled,
   onRelease,
   releaseDisabled,
+  onBooked,
+  bookedDisabled,
   usernameStatus,
   startDisabled,
   startTitle,
@@ -113,7 +116,9 @@ export default function ConfigurationPanel({
             </option>
             {usernames.map((name) => (
               <option key={name} value={name}>
-                {name}
+                {bookedCounts && bookedCounts[name]
+                  ? `${name} (${bookedCounts[name]})`
+                  : name}
               </option>
             ))}
           </select>
@@ -134,6 +139,16 @@ export default function ConfigurationPanel({
             onClick={onRelease}
           >
             🔓 Release
+          </button>
+          <button
+            id="booked"
+            type="button"
+            className="btn-mini btn-booked"
+            disabled={bookedDisabled}
+            title={bookedDisabled ? 'Lock a username first' : 'Mark this username as Booked'}
+            onClick={onBooked}
+          >
+            ✅ Booked
           </button>
         </div>
       </div>

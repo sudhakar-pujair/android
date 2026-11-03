@@ -29,6 +29,8 @@ export default function Dashboard() {
   const [gateway, setGateway] = useState('');
   const [usernames, setUsernames] = useState([]);
   const [username, setUsername] = useState('');
+  // Booking counts per username (G column), keyed by username string.
+  const [bookedCounts, setBookedCounts] = useState({});
   // The username this session has reserved (locked) on the server. The lock is
   // taken when the user clicks the Lock button (handleLock); selecting a
   // username is passive and does not reserve.
@@ -106,11 +108,9 @@ export default function Dashboard() {
           ? { state: 'idle', text: 'Finished' }
           : { state: 'error', text: 'Exited ' + code }
       );
-      // The server/engine released the reservation on finish; reflect that so
-      // Start stays blocked until the user clicks Lock again. Surface a hint in
-      // the Username field so it's clear why Start is disabled right there.
+      // The server released the reservation on finish; reflect that client-side.
       setLockedUsername('');
-      setUsernameStatusMsg('Reservation released — click Lock to run again.', 'error');
+      setUsernameStatusMsg('Run finished — select a username to run again.', 'error');
     },
     [setStatusMsg, setUsernameStatusMsg]
   );
@@ -199,6 +199,10 @@ export default function Dashboard() {
       try {
         const { data } = await getJson('/api/usernames/' + branch);
         const list = data && Array.isArray(data.usernames) ? data.usernames : [];
+        // Update bookedCounts map from the server response.
+        if (data && data.bookedCounts && typeof data.bookedCounts === 'object') {
+          setBookedCounts((prev) => ({ ...prev, ...data.bookedCounts }));
+        }
         setUsernames((prev) => {
           // Keep this session's own locked/selected username selectable even
           // when the server (correctly) hides it from the fresh list.
@@ -369,11 +373,8 @@ export default function Dashboard() {
     [markDirty]
   );
 
-  // Selecting a username is passive: it only updates local state. No server
-  // call is made here — reserving the name is an explicit action the user takes
-  // by clicking the Lock button (handleLock). Any prior reservation is
-  // invalidated by the new selection, and the form is marked dirty so Start
-  // stays blocked until the user Locks.
+  // Selecting a username updates local state and clears any prior lock held
+  // by this session. Start does not require a lock — selecting + saving is enough.
   const handleUsernameChange = useCallback(
     (value) => {
       setUsername(value);
@@ -389,9 +390,7 @@ export default function Dashboard() {
   // Manual lock: the user clicks Lock to reserve the currently selected
   // username. POST /api/lock -> Apps Script sets column F="yes" (a column-E
   // formula renders that as "in use"); the name drops out of peers' dropdowns.
-  // A monotonic seq guards against out-of-order lock responses so a stale
-  // response can't overwrite the state of a newer action. On success the form
-  // is marked clean so Start is allowed.
+  // Locking is now independent of Start — it's a courtesy to other users.
   const handleLock = useCallback(() => {
     if (!username) {
       setUsernameStatusMsg('Please select a username to lock.', 'info');
@@ -410,7 +409,8 @@ export default function Dashboard() {
         if (mySeq !== lockSeqRef.current) return;
         if (ok && data && data.ok) {
           setLockedUsername(target);
-          markClean();
+          // Lock no longer gates Start, so don't markClean here —
+          // only Save clears the dirty flag.
           setUsernameStatusMsg('Username locked.', 'info');
           return;
         }
@@ -619,26 +619,51 @@ export default function Dashboard() {
     }
   }, [branch, lockedUsername, username, markDirty, refreshUsernames, setUsernameStatusMsg]);
 
+  // Mark the locked username as Booked: POST /api/booked -> Apps Script sets
+  // the status column to "Booked" and clears the lock. Resets the selection
+  // and re-fetches the username list so the booked name no longer appears.
+  const handleBooked = useCallback(async () => {
+    const target = lockedUsername || username;
+    if (!target) {
+      setUsernameStatusMsg('No username is selected or locked.', 'error');
+      return;
+    }
+    try {
+      const { ok, data } = await postJson('/api/booked', {
+        branch,
+        username: target,
+      });
+      if (!ok || !data || !data.ok) {
+        setUsernameStatusMsg((data && data.error) || 'Could not mark as booked.', 'error');
+        return;
+      }
+      setLockedUsername('');
+      setUsername('');
+      markDirty();
+      await refreshUsernames();
+      setUsernameStatusMsg('Username marked as Booked.', 'info');
+    } catch (err) {
+      setUsernameStatusMsg('Could not mark as booked: ' + err, 'error');
+    }
+  }, [branch, lockedUsername, username, markDirty, refreshUsernames, setUsernameStatusMsg]);
+
   const handleClear = useCallback(() => clear(), [clear]);
 
-  // Start requires a locked username (reserved via the Lock button). Selecting
-  // a username marks dirty and clears the lock, so Start stays blocked until
-  // the user clicks Lock (which locks + marks clean). When a username IS
-  // selected, Start additionally requires that this session holds its lock, so
-  // a bare Save can never enable Start without an explicit Lock.
-  const startDisabled = running || dirty || (!!username && lockedUsername !== username);
+  // Start only requires a tab selected, a username selected, and no unsaved
+  // changes. It no longer requires the username to be locked first.
+  const startDisabled = running || dirty || !username;
   // Lock is disabled with no selection, when the current selection is already
   // locked by this session, or while a run is active.
   const lockDisabled = running || !username || lockedUsername === username;
   // Release is available only when this session actually holds a reservation
   // (or has a username selected) and no run is active.
   const releaseDisabled = running || !(lockedUsername || username);
-  // Explain WHY Start is blocked. Distinguish "selected but not locked" (click
-  // Lock) from "unsaved changes" (Save first) so the tooltip is never
-  // misleading, including mid-lock before lockedUsername catches up.
+  // Booked is available only when a username is locked and no run is active.
+  const bookedDisabled = running || !lockedUsername;
+  // Explain WHY Start is blocked.
   const startTitle = (() => {
     if (running || !startDisabled) return '';
-    if (username && lockedUsername !== username) return 'Lock a username before starting';
+    if (!username) return 'Select a username before starting';
     if (dirty) return 'Save settings before starting';
     return '';
   })();
@@ -707,6 +732,7 @@ export default function Dashboard() {
             username={username}
             onUsernameChange={handleUsernameChange}
             onUsernameFocus={handleUsernameFocus}
+            bookedCounts={bookedCounts}
             upi={upi}
             upiStatus={upiStatus}
             onCopyUpi={copyUpi}
@@ -721,6 +747,8 @@ export default function Dashboard() {
             lockDisabled={lockDisabled}
             onRelease={handleRelease}
             releaseDisabled={releaseDisabled}
+            onBooked={handleBooked}
+            bookedDisabled={bookedDisabled}
             usernameStatus={usernameStatus}
             startDisabled={startDisabled}
             startTitle={startTitle}

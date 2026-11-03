@@ -630,6 +630,12 @@ export default function Dashboard() {
     }
     // Ticket count = number of pilgrims loaded for the current sheet tab.
     const tickets = Array.isArray(pilgrims) ? pilgrims.length : 0;
+    if (tickets === 0) {
+      const confirmed = window.confirm(
+        'No pilgrims are loaded (ticket count will be 0). Continue marking as Booked?'
+      );
+      if (!confirmed) return;
+    }
     try {
       const { ok, data } = await postJson('/api/booked', {
         branch,

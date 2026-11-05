@@ -189,6 +189,9 @@ function fakeBrowserStack({ handlerPayload }) {
     async route() {},
     async unroute() {},
     async newPage() { return page; },
+    // The code now reuses the first existing tab via context.pages()[0]
+    // instead of opening a new page, so the mock must expose it.
+    pages() { return [page]; },
   };
 
   const browser = {

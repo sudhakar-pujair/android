@@ -746,9 +746,46 @@ export class Client {
     // ---------- Non-2xx status handling ----------
     if (status < 200 || status >= 300) {
       if (booking) {
-        // Any non-2xx on the booking path is uncertain — the POST may have landed.
+        // Read the TTD response body so the real reason (e.g. quota exceeded,
+        // booking closed) is surfaced instead of a bare HTTP status.
+        let bodyText = '';
+        try {
+          bodyText = res.body ? res.body.toString('utf8').trim() : '';
+        } catch { bodyText = ''; }
+
+        // Print the raw TTD response in the same styled block as a success.
+        process.stdout.write('---------------------------------------------------------------\n\n');
+        process.stdout.write('BOOKING RESPONSE (srivani-response):\n\n');
+        if (bodyText) {
+          try {
+            process.stdout.write(JSON.stringify(JSON.parse(bodyText), null, 2) + '\n\n');
+          } catch {
+            process.stdout.write(bodyText + '\n\n');
+          }
+        } else {
+          process.stdout.write(`(no body; HTTP ${status})\n\n`);
+        }
+        process.stdout.write('---------------------------------------------------------------\n');
+
+        // If the body says the quota is exhausted / booking closed, surface a
+        // clear "cannot book" message. Otherwise keep the uncertain warning.
+        const lower = bodyText.toLowerCase();
+        if (
+          lower.includes('quota') ||
+          lower.includes('exceed') ||
+          lower.includes('sold out') ||
+          lower.includes('not available') ||
+          lower.includes('full')
+        ) {
+          throw new UncertainResult(
+            `Cannot book — quota exceeded / not available. TTD response: ${bodyText}`
+          );
+        }
+
+        // Any other non-2xx on the booking path is uncertain — the POST may have landed.
         throw new UncertainResult(
           `Booking returned HTTP ${status}; TTD may have processed the request. ` +
+            (bodyText ? `TTD response: ${bodyText}. ` : '') +
             'No automatic retry was sent. Check TTD transaction history before retrying.'
         );
       }

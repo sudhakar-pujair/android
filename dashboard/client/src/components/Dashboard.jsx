@@ -43,6 +43,9 @@ export default function Dashboard() {
   const [pilgrimsEmpty, setPilgrimsEmpty] = useState(
     'Select a sheet tab to see its pilgrims.'
   );
+  // The dashboard server machine's hostname, shown in the red box at the
+  // bottom of the Configuration panel. Fetched once on load.
+  const [hostname, setHostname] = useState('');
 
   // Settings fields.
   const [showAadhaar, setShowAadhaar] = useState(true);
@@ -304,6 +307,23 @@ export default function Dashboard() {
     applyThemeToBody(t);
     loadConfigAndRestore();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Fetch the server hostname once on mount for the red hostname box.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { ok, data } = await getJson('/api/hostname');
+        if (!active || !ok || !data) return;
+        if (typeof data.hostname === 'string') setHostname(data.hostname);
+      } catch {
+        // Best-effort; the box simply stays empty if this fails.
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Re-sync with the server's ACTUAL run state on mount. Without this, a page
@@ -802,6 +822,11 @@ export default function Dashboard() {
           <p id="status" className={'status' + (status.error ? ' error' : '')}>
             {status.msg}
           </p>
+
+          <div className="hostname-box" role="status" aria-live="polite">
+            <span className="hostname-label">Hostname:</span>{' '}
+            <span className="hostname-value">{hostname || '—'}</span>
+          </div>
         </section>
 
         <OutputConsole log={log} onClear={handleClear} onStatus={setStatusMsg} />

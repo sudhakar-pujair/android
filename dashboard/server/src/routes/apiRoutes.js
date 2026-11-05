@@ -10,6 +10,7 @@
 
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   BRANCHES,
@@ -94,6 +95,19 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
       if (err) req.body = {}; // malformed/invalid -> treat as empty, like get_json(silent=True)
       next();
     });
+
+  // ---- GET /api/hostname: the dashboard server machine's hostname ----
+  // Surfaced in the UI (red box) so the operator can see which host this
+  // dashboard is running on. Falls back to an empty string if unavailable.
+  router.get('/hostname', (req, res) => {
+    let hostname = '';
+    try {
+      hostname = os.hostname() || '';
+    } catch (exc) {
+      logger.warning(`could not read hostname: ${exc.message}`);
+    }
+    return res.json({ hostname });
+  });
 
   // ---- GET /api/config/:branch ----
   router.get('/config/:branch', (req, res) => {

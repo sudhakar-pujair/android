@@ -518,6 +518,84 @@ test('POST /api/start: 400 when no username is locked at all', async () => {
   assert.deepEqual(res.body, { ok: false, error: 'lock the username first (click Save)' });
 });
 
+// ---------------- POST /api/booked + Login Details append ----------------
+
+// A fake Login Details client recording the row it was asked to append.
+function makeFakeLoginDetails({ fail = false } = {}) {
+  const calls = [];
+  const fake = {
+    appendLoginDetails: async (url, row) => {
+      calls.push({ url, row });
+      if (fail) throw new Error('network down');
+      return { ok: true };
+    },
+  };
+  return { fake, calls };
+}
+
+test('POST /api/booked: appends Login Details with hostname/username/password/tickets', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
+  const { app } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => 'https://script.test/login-exec',
+  });
+  const agent = await authedAgent(app);
+  // Lock alice so the Booked target is this session's reservation.
+  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+
+  const res = await agent
+    .post('/api/booked')
+    .send({ branch: 'js', username: 'alice@x.com', tickets: 3 });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+
+  // The Login Details append was called once with the right row values.
+  assert.equal(loginCalls.length, 1);
+  const { row } = loginCalls[0];
+  assert.equal(row.username, 'alice@x.com');
+  // Password is looked up server-side from the Usernames fake (password:secret).
+  assert.equal(row.password, 'secret');
+  assert.equal(row.tickets, 3);
+  assert.equal(typeof row.hostname, 'string');
+  // The password never appears in the /api/booked response body.
+  assert.ok(!JSON.stringify(res.body).includes('secret'));
+});
+
+test('POST /api/booked: a Login Details write failure still returns ok:true (best-effort)', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails({ fail: true });
+  const { app } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => 'https://script.test/login-exec',
+  });
+  const agent = await authedAgent(app);
+  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+
+  const res = await agent
+    .post('/api/booked')
+    .send({ branch: 'js', username: 'alice@x.com', tickets: 2 });
+  // The sheet write threw, but Booked still succeeds.
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(loginCalls.length, 1); // it was attempted
+});
+
+test('POST /api/booked: skips Login Details append when the URL is not configured', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
+  const { app } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => undefined, // LOGIN_DETAILS_WEBAPP_URL unset
+  });
+  const agent = await authedAgent(app);
+  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
+
+  const res = await agent
+    .post('/api/booked')
+    .send({ branch: 'js', username: 'alice@x.com', tickets: 1 });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(loginCalls.length, 0); // no append attempted
+});
+
 // ---------------- runner booked / unlock ----------------
 
 test('booking-success line fires action=booked and clears the lock', async () => {

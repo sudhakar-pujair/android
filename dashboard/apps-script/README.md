@@ -1,8 +1,14 @@
 # Apps Script (reference copy)
 
-`Usernames.gs` is a **tracked reference copy** of the Google Apps Script web app
-that runs attached to the `Usernames` Google Sheet. It is **not** executed from
-this repository — Google runs it, not this server.
+This folder holds **tracked reference copies** of the Google Apps Script web
+apps the dashboard talks to. They are **not** executed from this repository —
+Google runs them, not this server.
+
+- `Usernames.gs` — bound to the `Usernames` Google Sheet (username reservation
+  contract: list / lock / unlock / booked).
+- `LoginDetails.gs` — a **separate, standalone** web app bound to the
+  **Login Details** Google Sheet. It appends one booking-login row on Booked.
+  See [Login Details web app](#login-details-web-app) below.
 
 ## Deploying changes
 
@@ -29,3 +35,43 @@ this repository — Google runs it, not this server.
 The Node server (`dashboard/server/src/appsScript.js`) calls this web app:
 `action=list` (dropdown), `action=lock` (manual Lock button), `action=unlock`
 (Release button), `action=booked`. No column-E writes happen on either side.
+
+## Login Details web app
+
+`LoginDetails.gs` is a **second, independent** Apps Script web app. It is bound
+to the **Login Details** Google Sheet
+(`1pNluuny7YoRZ2-uO1aprgmOsblCBVeWWApUSRSPwBZU`), NOT the Usernames sheet, and
+does not share code or a deployment with `Usernames.gs`. When the operator
+clicks **Booked**, the Node server (`dashboard/server/src/loginDetailsSheet.js`)
+calls it to append one row `[Hostname, Username, Password, Tickets Count]` to
+the sheet's "Login Details" tab (which already has that header row).
+
+### Deploying the Login Details web app
+
+1. Open the **Login Details** sheet → **Extensions → Apps Script** (make sure
+   you are in the Login Details spreadsheet, not Usernames).
+2. Paste the contents of `LoginDetails.gs` into the editor. Save.
+3. **Deploy → New deployment → Web app**:
+   - **Execute as:** Me
+   - **Who has access:** Anyone
+4. Copy the **/exec** URL it gives you.
+5. Later edits require **Deploy → Manage deployments → edit → New version →
+   Deploy** to go live (saving the editor alone does not update `/exec`).
+
+### Configuring the /exec URL on the server
+
+The `/exec` URL must **not** go in `js/srivani-config.json` (that engine config
+file is off-limits). Instead the dashboard server reads it from the
+**`LOGIN_DETAILS_WEBAPP_URL`** environment variable
+(`dashboard/server/src/config.js` → `loginDetailsWebappUrl()`), read fresh on
+each Booked action. Set it when launching the server, e.g.:
+
+```sh
+LOGIN_DETAILS_WEBAPP_URL="https://script.google.com/macros/s/XXX/exec" \
+  npm start --prefix dashboard/server
+```
+
+When the variable is unset, the Booked flow simply skips the Login Details
+append (it stays a no-op). The append is **best-effort**: if the sheet write
+fails, the Booked response still succeeds and only a warning is logged (never
+the password).

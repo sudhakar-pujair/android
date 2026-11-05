@@ -19,10 +19,12 @@ import {
   DEFAULT_GATEWAY,
   DEFAULT_INJECT_POSITION,
   loadBranchConfig,
+  loginDetailsWebappUrl,
 } from '../config.js';
 import { logger } from '../logging.js';
 import * as realSheet from '../sheet.js';
 import * as realAppsScript from '../appsScript.js';
+import * as realLoginDetails from '../loginDetailsSheet.js';
 import * as realLockState from '../lockState.js';
 import { docIdFor, webappUrlFor } from '../branchConfig.js';
 
@@ -53,8 +55,18 @@ function _rawConfig(branch) {
  * @param {object} [opts.sheet]       overrides for sheet functions (tests)
  * @param {object} [opts.appsScript]  overrides for Apps Script client (tests)
  * @param {object} [opts.lockState]   overrides for the lock-state holder (tests)
+ * @param {object} [opts.loginDetails] overrides for the Login Details client (tests)
+ * @param {function} [opts.getLoginDetailsUrl] override the web app URL source (tests)
  */
-export function createApiRouter({ runner, state = null, sheet = {}, appsScript = {}, lockState = {} }) {
+export function createApiRouter({
+  runner,
+  state = null,
+  sheet = {},
+  appsScript = {},
+  lockState = {},
+  loginDetails = {},
+  getLoginDetailsUrl = loginDetailsWebappUrl,
+}) {
   const router = express.Router();
 
   // ---- GET /status: the server's true current run state ----
@@ -85,6 +97,53 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
   const getLocked = lockState.getLocked || realLockState.getLocked;
   const setLocked = lockState.setLocked || realLockState.setLocked;
   const clearLocked = lockState.clearLocked || realLockState.clearLocked;
+
+  // Login Details sheet client (injectable for tests). Appends one row to the
+  // "Login Details" tab on a successful Booked action; see loginDetailsSheet.js.
+  const appendLoginDetails =
+    loginDetails.appendLoginDetails || realLoginDetails.appendLoginDetails;
+
+  /**
+   * Best-effort append of one row to the Login Details sheet after a Booked
+   * action. Collects the host's hostname, the booked username, the
+   * server-looked-up password for that username, and the tickets count. Any
+   * failure is swallowed with a warning (never the password) so it cannot fail
+   * the Booked response. Does nothing when LOGIN_DETAILS_WEBAPP_URL is unset.
+   */
+  async function appendLoginDetailsRow(branch, username, tickets) {
+    try {
+      const url = getLoginDetailsUrl();
+      if (!url) return; // Login Details web app not configured -> skip silently.
+
+      let hostname = '';
+      try {
+        hostname = os.hostname() || '';
+      } catch (exc) {
+        logger.warning(`login details: could not read hostname: ${exc.message}`);
+      }
+
+      // Look up the password server-side the same way /api/start does. Never
+      // log it, never put it in a response.
+      let password = '';
+      try {
+        const docId = _docId(branch);
+        const accountsData = await loadUsernames(docId, { timeout: 15 });
+        const account = (accountsData.accounts || []).find((a) => a.username === username);
+        password = (account && account.password) || '';
+      } catch (exc) {
+        logger.warning(`login details: could not read password for the booked username: ${exc.message}`);
+      }
+
+      await appendLoginDetails(
+        url,
+        { hostname, username, password, tickets },
+        { timeout: 15 }
+      );
+    } catch (exc) {
+      // Best-effort: log a warning only (no password) and swallow.
+      logger.warning(`login details: append failed for branch=${branch}: ${exc.message}`);
+    }
+  }
 
   // get_json(silent=True) parity: parse any content type and never surface a
   // raw 400 for a malformed/empty/mistyped body. A body-parser SyntaxError is
@@ -498,6 +557,11 @@ export function createApiRouter({ runner, state = null, sheet = {}, appsScript =
         const result = await bookedFn(webappUrl, target, tickets, { timeout: 15 });
         if (result && result.ok) {
           clearLocked();
+          // Best-effort: copy the booking login details to the Login Details
+          // sheet. A failure here must NOT fail the Booked response (same
+          // discipline as the runner's booked/unlock hooks). The password is
+          // looked up server-side and NEVER logged / returned.
+          await appendLoginDetailsRow(branch, target, tickets);
           return res.json({ ok: true });
         }
         return res.status(502).json({ ok: false, error: 'booked action failed' });

@@ -78,6 +78,8 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
       sheet: deps.sheet,
       appsScript: deps.appsScript,
       lockState: deps.lockState,
+      loginDetails: deps.loginDetails,
+      ...(deps.getLoginDetailsUrl ? { getLoginDetailsUrl: deps.getLoginDetailsUrl } : {}),
     })
   );
   app.use('/stream', requireAuth, createStreamRouter({ state }));

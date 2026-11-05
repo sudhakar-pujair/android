@@ -46,6 +46,20 @@ export const DEFAULT_PAYMENT_DEBUG_PORT = 9333;
 /** Resolve the Node executable. Honors NODE_BIN env override, else 'node'. */
 export const NODE_BIN = process.env.NODE_BIN || 'node';
 
+/**
+ * Resolve the "Login Details" Apps Script web app /exec URL.
+ *
+ * Read FRESH from the LOGIN_DETAILS_WEBAPP_URL environment variable on every
+ * call (same env-override style as JS_DIR / NODE_BIN above). This URL must NOT
+ * live in js/srivani-config.json — that engine config file is off-limits — so
+ * the dashboard reads it from the environment instead. Returns undefined (and
+ * the Booked flow skips the Login Details append) when it is not set.
+ */
+export function loginDetailsWebappUrl() {
+  const url = process.env.LOGIN_DETAILS_WEBAPP_URL;
+  return url && url.trim() ? url.trim() : undefined;
+}
+
 /** Raised for invalid branch / tab / flag combinations. */
 export class BranchError extends Error {
   constructor(message) {

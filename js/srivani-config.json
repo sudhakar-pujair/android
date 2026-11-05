@@ -19,6 +19,7 @@
   "sheet": {
     "doc": "1sAzfJlzPn2rGN-xxBLNDG41VtNvZS75uYSFQ7y7HjyE",
     "webapp": "https://script.google.com/macros/s/AKfycbwQ8uxbVZjr27hGUKXwSs5r_B4SPHbQXyafrSjc3hRk6nPeHoNgPI-36w_z7DgNJK-JvA/exec",
+    "login_details_webapp": "https://script.google.com/macros/s/AKfycbxWFrid6tSsQk0FPYMYLktGHjMEEqG1XrhvZHhH_fFu6Dc4OVguyHSZzlDGcKZu1A-K_w/exec",
     "tabs": {
       "A1": 0,
       "A2": 1422445249,

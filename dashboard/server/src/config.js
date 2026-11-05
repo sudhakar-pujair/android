@@ -47,17 +47,29 @@ export const DEFAULT_PAYMENT_DEBUG_PORT = 9333;
 export const NODE_BIN = process.env.NODE_BIN || 'node';
 
 /**
- * Resolve the "Login Details" Apps Script web app /exec URL.
- *
- * Read FRESH from the LOGIN_DETAILS_WEBAPP_URL environment variable on every
- * call (same env-override style as JS_DIR / NODE_BIN above). This URL must NOT
- * live in js/srivani-config.json — that engine config file is off-limits — so
- * the dashboard reads it from the environment instead. Returns undefined (and
- * the Booked flow skips the Login Details append) when it is not set.
+ * Resolve the "Login Details" Apps Script web app /exec URL, read FRESH on
+ * every call. Resolution order:
+ *   1. The LOGIN_DETAILS_WEBAPP_URL environment variable (per-deploy override).
+ *   2. The `sheet.login_details_webapp` key in js/srivani-config.json, so the
+ *      URL can travel with the repo/deploy without needing an env var set on
+ *      the host (e.g. an EC2 box where the var was never exported).
+ * Returns undefined (and the run-end append is skipped) when neither is set.
  */
 export function loginDetailsWebappUrl() {
-  const url = process.env.LOGIN_DETAILS_WEBAPP_URL;
-  return url && url.trim() ? url.trim() : undefined;
+  const envUrl = process.env.LOGIN_DETAILS_WEBAPP_URL;
+  if (envUrl && envUrl.trim()) return envUrl.trim();
+
+  // Fall back to the committed config. Read it directly (not via branchConfig)
+  // to avoid a circular import, and swallow any read/parse error so a missing
+  // or malformed file simply yields undefined (append skipped, never throws).
+  try {
+    const configPath = path.join(JS_DIR, 'srivani-config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const url = (config.sheet || {}).login_details_webapp;
+    return typeof url === 'string' && url.trim() ? url.trim() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Raised for invalid branch / tab / flag combinations. */

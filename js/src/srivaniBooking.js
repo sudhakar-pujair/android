@@ -127,6 +127,56 @@ function _isWholeNumber(value) {
 }
 
 /**
+ * Inspect the booking payload we are about to send (or just sent) and return a
+ * list of human-readable problems for any mandatory field that is missing,
+ * empty, null, or malformed. Used to explain TTD's generic "Mandatory fields
+ * are missing" rejection by pointing at the exact offending field(s).
+ * @param {object} p  the booking payload
+ * @returns {string[]} list of problems (empty when everything looks valid)
+ */
+function diagnoseBookingPayload(p) {
+  const problems = [];
+  const payload = p && typeof p === 'object' ? p : {};
+
+  const nonEmptyStr = (v) => typeof v === 'string' && v.trim().length > 0;
+  const positiveNum = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const positiveIntLike = (v) =>
+    (typeof v === 'number' && Number.isInteger(v) && v > 0) ||
+    (typeof v === 'string' && /^[0-9]+$/.test(v.trim()) && parseInt(v, 10) > 0);
+
+  if (!nonEmptyStr(payload.darshanDate)) problems.push('darshanDate is missing/empty.');
+  if (!nonEmptyStr(payload.userId) && !positiveNum(payload.userId)) problems.push('userId is missing/empty.');
+  if (!positiveNum(payload.darshanAmount)) problems.push('darshanAmount is missing or not a positive number.');
+  if (!positiveNum(payload.donationAmount)) problems.push('donationAmount is missing or not a positive number.');
+  if (!positiveNum(payload.totalAmount)) problems.push('totalAmount is missing or not a positive number.');
+  if (!positiveIntLike(payload.noOfPersons)) problems.push('noOfPersons is missing or not a positive whole number.');
+  if (!positiveNum(payload.slotId)) problems.push('slotId is missing or not a positive number.');
+  // slotName is the field most often null — call it out explicitly.
+  if (!nonEmptyStr(payload.slotName)) {
+    problems.push('slotName is missing/null — TTD requires a reporting time like "04:00 PM". Set slot_name in booking_parameters or ensure the live slottime is published.');
+  }
+  if (!positiveNum(payload.channelTypeId)) problems.push('channelTypeId is missing or not a positive number.');
+  if (!positiveNum(payload.darshanTypeId)) problems.push('darshanTypeId is missing or not a positive number.');
+
+  const list = payload.darshanBookingPilgrimList;
+  if (!Array.isArray(list) || list.length === 0) {
+    problems.push('darshanBookingPilgrimList is missing or empty.');
+  } else {
+    list.forEach((pil, i) => {
+      const n = i + 1;
+      if (!pil || typeof pil !== 'object') { problems.push(`pilgrim ${n} is not an object.`); return; }
+      if (!nonEmptyStr(pil.piligrimName)) problems.push(`pilgrim ${n}: piligrimName is missing/empty.`);
+      if (!positiveIntLike(pil.piligrimAge)) problems.push(`pilgrim ${n}: piligrimAge is missing or not a positive number.`);
+      if (!nonEmptyStr(pil.piligrimGender)) problems.push(`pilgrim ${n}: piligrimGender is missing/empty.`);
+      if (!positiveIntLike(pil.piligrimIdProofType)) problems.push(`pilgrim ${n}: piligrimIdProofType is missing/invalid.`);
+      if (!nonEmptyStr(pil.idProofNumber)) problems.push(`pilgrim ${n}: idProofNumber is missing/empty.`);
+    });
+  }
+
+  return problems;
+}
+
+/**
  * Validate and return a required non-placeholder text.
  * @param {*} value
  * @param {string} name
@@ -2317,6 +2367,22 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   process.stdout.write('BOOKING RESPONSE (srivani-response):\n\n');
   process.stdout.write(JSON.stringify(result, null, 2) + '\n\n');
   process.stdout.write('---------------------------------------------------------------\n');
+
+  // If TTD rejected the request for missing/invalid input, inspect the payload
+  // we sent and report exactly which mandatory fields look empty or wrong.
+  const respText = JSON.stringify(result || {}).toLowerCase();
+  if (respText.includes('mandatory') || respText.includes('invalid input') || respText.includes('missing')) {
+    const problems = diagnoseBookingPayload(payload);
+    process.stdout.write('\nPAYLOAD FIELD CHECK (what we sent):\n\n');
+    if (problems.length) {
+      for (const p of problems) process.stdout.write(`  ✗ ${p}\n`);
+    } else {
+      process.stdout.write('  All mandatory fields are present and well-formed on our side.\n');
+      process.stdout.write('  TTD rejected it anyway — likely an expired nonce/session or a\n');
+      process.stdout.write('  server-side value (slotId / channelTypeId / darshanTypeId) TTD no longer accepts.\n');
+    }
+    process.stdout.write('\n---------------------------------------------------------------\n');
+  }
 
   const outcome = booking_outcome(result);
   const record = { created_at: nowIstIso(), state: outcome };

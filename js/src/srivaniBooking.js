@@ -2255,7 +2255,22 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   }
   const nonce = contResult.paymentNonce;
   if (contResult.message !== 'SUCCESS' || typeof nonce !== 'string' || !nonce) {
-    throw new BookingError('Continue did not return SUCCESS and a fresh paymentNonce.');
+    // Print the raw TTD /dms/continue response so the real reason is visible
+    // (e.g. {"message":"INTERNAL_ERROR"} or a quota/closed message).
+    process.stdout.write('---------------------------------------------------------------\n\n');
+    process.stdout.write('CONTINUE RESPONSE (dms/continue):\n\n');
+    try {
+      process.stdout.write(JSON.stringify(contResult, null, 2) + '\n\n');
+    } catch {
+      process.stdout.write(String(contResult) + '\n\n');
+    }
+    process.stdout.write('---------------------------------------------------------------\n');
+
+    const ttdMsg = contResult && contResult.message ? String(contResult.message) : '';
+    throw new BookingError(
+      'Continue did not return SUCCESS and a fresh paymentNonce.' +
+        (ttdMsg ? ` TTD response message: ${ttdMsg}.` : '')
+    );
   }
 
   // ---- Measure the actual quota-open gap (observed, not a probe) ----

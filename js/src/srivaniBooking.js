@@ -2185,12 +2185,43 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     retryDeadline = serverNow() + retryGraceSeconds;
   }
 
-  const contResult = await client.continueNonceRace({
-    count: raceCount,
-    perRequestTimeout: raceTimeout,
-    retryDeadline: Number.isFinite(retryDeadline) ? retryDeadline : null,
-    serverNow,
-  });
+  let contResult;
+  try {
+    contResult = await client.continueNonceRace({
+      count: raceCount,
+      perRequestTimeout: raceTimeout,
+      retryDeadline: Number.isFinite(retryDeadline) ? retryDeadline : null,
+      serverNow,
+    });
+  } catch (err) {
+    // If the race failed due to "Too many hits", print each racer's TTD response
+    // in the same styled block as BOOKING RESPONSE so it's easy to read.
+    const msg = err && typeof err.message === 'string' ? err.message : '';
+    if (msg.toLowerCase().includes('too many hits')) {
+      process.stdout.write('---------------------------------------------------------------\n\n');
+      process.stdout.write('TTD RATE LIMIT RESPONSE (srivani-response):\n\n');
+      // Each racer line format: "  racer N: HTTP 200 after X ms — TTD response: <body>"
+      const racerPattern = /racer (\d+):.*?TTD response:\s*(.+?)(?=\n\s*racer |\s*$)/gs;
+      let match;
+      let found = false;
+      while ((match = racerPattern.exec(msg)) !== null) {
+        found = true;
+        const racerNum = match[1];
+        const raw = match[2].trim();
+        process.stdout.write(`Racer ${racerNum}:\n`);
+        try {
+          process.stdout.write(JSON.stringify(JSON.parse(raw), null, 2) + '\n\n');
+        } catch {
+          process.stdout.write(raw + '\n\n');
+        }
+      }
+      if (!found) {
+        process.stdout.write(msg + '\n');
+      }
+      process.stdout.write('---------------------------------------------------------------\n');
+    }
+    throw err;
+  }
   const nonce = contResult.paymentNonce;
   if (contResult.message !== 'SUCCESS' || typeof nonce !== 'string' || !nonce) {
     throw new BookingError('Continue did not return SUCCESS and a fresh paymentNonce.');

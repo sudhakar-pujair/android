@@ -1617,11 +1617,28 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
   ok('Trust list fetched.');
 
   step(`[prep 5/7] Donation entitlement (/dms/getnoOfPersons/${donation})...`);
-  const persons = object_response(
-    await client.call('POST', `/dms/getnoOfPersons/${donation}`),
-    'pilgrim count'
-  );
-  const entitled = integer(persons.NoOfPersons, 'server NoOfPersons', 1);
+  // TTD returns {"NoOfPersons":"null"} before the quota is published.
+  // Retry up to 10 times with a 2s gap before treating it as fatal.
+  let persons;
+  let entitled;
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    persons = object_response(
+      await client.call('POST', `/dms/getnoOfPersons/${donation}`),
+      'pilgrim count'
+    );
+    const raw = persons.NoOfPersons;
+    // TTD returns the string "null" before quota is published — retry.
+    if (raw === 'null' || raw === null || raw === undefined) {
+      ok(`Donation entitlement not yet published by TTD (attempt ${attempt}/10); retrying in 2s...`);
+      await new Promise((r) => setTimeout(r, 2000));
+      continue;
+    }
+    entitled = integer(raw, 'server NoOfPersons', 1);
+    break;
+  }
+  if (entitled === undefined) {
+    throw new BookingError('TTD did not publish donation entitlement after 10 attempts. Try again closer to quota release time.');
+  }
   if (entitled !== count) {
     throw new BookingError('The donation entitlement does not match the configured pilgrim count.');
   }
@@ -1815,13 +1832,27 @@ async function check_live(client, config, payload) {
   }
 
   step(`Checking donation entitlement (/dms/getnoOfPersons/${donation})...`);
-  const persons = object_response(
-    await client.call('POST', `/dms/getnoOfPersons/${donation}`),
-    'pilgrim count'
-  );
-  const entitled = integer(persons.NoOfPersons, 'server NoOfPersons', 1);
-  ok(`Donation entitles ${entitled} person(s); requested ${count}.`);
-  if (entitled !== count) {
+  let persons2;
+  let entitled2;
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    persons2 = object_response(
+      await client.call('POST', `/dms/getnoOfPersons/${donation}`),
+      'pilgrim count'
+    );
+    const raw = persons2.NoOfPersons;
+    if (raw === 'null' || raw === null || raw === undefined) {
+      ok(`Donation entitlement not yet published by TTD (attempt ${attempt}/10); retrying in 2s...`);
+      await new Promise((r) => setTimeout(r, 2000));
+      continue;
+    }
+    entitled2 = integer(raw, 'server NoOfPersons', 1);
+    break;
+  }
+  if (entitled2 === undefined) {
+    throw new BookingError('TTD did not publish donation entitlement after 10 attempts.');
+  }
+  ok(`Donation entitles ${entitled2} person(s); requested ${count}.`);
+  if (entitled2 !== count) {
     throw new BookingError('The donation entitlement does not match the configured pilgrim count.');
   }
 

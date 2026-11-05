@@ -20,9 +20,12 @@ import {
 } from './config.js';
 import { logger } from './logging.js';
 import { ensureCheckoutBrowser as realEnsureCheckoutBrowser } from './chrome.js';
+import os from 'node:os';
 import * as realAppsScript from './appsScript.js';
 import * as realLockState from './lockState.js';
+import * as realLoginDetails from './loginDetailsSheet.js';
 import { webappUrlFor as realWebappUrlFor } from './branchConfig.js';
+import { loginDetailsWebappUrl as realLoginDetailsWebappUrl } from './config.js';
 
 // The engine prints this line only when payment completion is observed
 // (js/src/srivaniBooking.js). It is the dashboard's booking-success signal.
@@ -180,10 +183,20 @@ export function createRunner(state, deps = {}) {
   const appsScript = deps.appsScript || realAppsScript;
   const lockState = deps.lockState || realLockState;
   const webappUrlFor = deps.webappUrlFor || realWebappUrlFor;
+  // Login Details sheet client + its web app URL source (both injectable for
+  // tests). The run-end hook appends exactly one row per run via these.
+  const loginDetails = deps.loginDetails || realLoginDetails;
+  const getLoginDetailsUrl = deps.getLoginDetailsUrl || realLoginDetailsWebappUrl;
 
   // The branch of the run in progress, resolved at startRun so the booked/
   // unlock hooks can look up the web app URL without re-parsing the body.
   let currentBranch = null;
+
+  // Login Details captured at startRun so the run-end hook can append one row
+  // [hostname, username, password, tickets] without re-reading the sheet. The
+  // password lives here and in the child's env only; it is NEVER logged, never
+  // put on argv, never returned in a response.
+  let currentLoginDetails = null;
 
   /** Resolve the web app URL for the current run, or null (best-effort). */
   function currentWebappUrl() {
@@ -195,9 +208,44 @@ export function createRunner(state, deps = {}) {
     }
   }
 
+  /**
+   * Best-effort append of one Login Details row at run end. Uses the username/
+   * password/tickets captured at startRun (currentLoginDetails) plus the host's
+   * hostname. Fires regardless of exit code / booking success. Any failure (or
+   * an unset LOGIN_DETAILS_WEBAPP_URL) only logs a warning (never the password)
+   * and never throws out of the exit handler.
+   */
+  async function appendLoginDetailsOnEnd() {
+    try {
+      const url = getLoginDetailsUrl();
+      if (!url) return; // Login Details web app not configured -> skip silently.
+      const details = currentLoginDetails || {};
+      let hostname = '';
+      try {
+        hostname = os.hostname() || '';
+      } catch (exc) {
+        logger.warning(`login details: could not read hostname: ${exc.message}`);
+      }
+      await loginDetails.appendLoginDetails(
+        url,
+        {
+          hostname,
+          username: details.username || '',
+          password: details.password || '',
+          tickets: details.tickets || 0,
+        },
+        { timeout: 15 }
+      );
+    } catch (exc) {
+      // Best-effort: log a warning only (no password) and swallow.
+      logger.warning(`login details: run-end append failed: ${exc.message}`);
+    }
+  }
+
   /** Drain the child's combined output line-by-line into the transcript. */
   function attachReader(child, runId) {
     let bookedFired = false; // guard so action=booked fires at most once per run
+    let loginDetailsFired = false; // guard so the run-end append fires at most once
 
     const feed = (line) => {
       if (state.runId !== runId) return; // superseded run
@@ -234,6 +282,15 @@ export function createRunner(state, deps = {}) {
         logger.warning(`run ${runId} exited with code ${exitCode}`);
       }
 
+      // Append exactly one Login Details row per run, regardless of booking
+      // success/failure or exit code. Guarded so it fires at most once.
+      if (!loginDetailsFired) {
+        loginDetailsFired = true;
+        Promise.resolve()
+          .then(() => appendLoginDetailsOnEnd())
+          .catch((exc) => logger.warning(`login details: run-end append failed: ${exc.message}`));
+      }
+
       // Release the reservation on run finish if it is still held (i.e. the run
       // did not end in a confirmed booking). Best-effort, never throws.
       const locked = lockState.getLocked();
@@ -265,10 +322,20 @@ export function createRunner(state, deps = {}) {
     continue_race_count = null,
     gateway = null,
     env = null,
-    continue_lead_ms = null
+    continue_lead_ms = null,
+    tickets = 0
   ) {
     // Remember the branch so the booked/unlock hooks can resolve its web app.
     currentBranch = branch;
+
+    // Capture the Login Details for the run-end append from what startRun was
+    // already given: username/password come from the child's env (never argv),
+    // tickets is passed by the caller. Re-using env avoids an extra sheet read.
+    currentLoginDetails = {
+      username: (env && env.TTD_USERNAME) || '',
+      password: (env && env.TTD_PASSWORD) || '',
+      tickets: Number(tickets) || 0,
+    };
 
     // build_argv may throw BranchError; the caller maps it to 400.
     const argv = buildArgv(

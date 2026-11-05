@@ -581,6 +581,10 @@ export default function Dashboard() {
       username,
       gateway,
       show_aadhaar: showAadhaar,
+      // Ticket count = number of pilgrims loaded for the current sheet tab,
+      // mirroring handleBooked. The server records it in the Login Details
+      // sheet once per run (at run end), so it must be sent at Start time.
+      tickets: Array.isArray(pilgrims) ? pilgrims.length : 0,
     };
     if (branch === 'js') {
       body.continue_race_count = parseInt(retryCount, 10);
@@ -608,6 +612,7 @@ export default function Dashboard() {
     showAadhaar,
     retryCount,
     continueLead,
+    pilgrims,
     open,
     setLog,
     setStatusMsg,

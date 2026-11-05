@@ -13,6 +13,7 @@ import request from 'supertest';
 
 import { buildApp } from '../src/app.js';
 import { RunState } from '../src/runState.js';
+import { logger } from '../src/logging.js';
 
 // A fake ChildProcess the fake spawn returns.
 class FakeChild extends EventEmitter {
@@ -518,7 +519,7 @@ test('POST /api/start: 400 when no username is locked at all', async () => {
   assert.deepEqual(res.body, { ok: false, error: 'lock the username first (click Save)' });
 });
 
-// ---------------- POST /api/booked + Login Details append ----------------
+// ---------------- run-end Login Details append ----------------
 
 // A fake Login Details client recording the row it was asked to append.
 function makeFakeLoginDetails({ fail = false } = {}) {
@@ -533,14 +534,155 @@ function makeFakeLoginDetails({ fail = false } = {}) {
   return { fake, calls };
 }
 
-test('POST /api/booked: appends Login Details with hostname/username/password/tickets', async () => {
+// Wait a couple of macrotask turns so the runner's exit handler and the
+// best-effort Login Details microtask have settled.
+async function settle() {
+  await new Promise((r) => setTimeout(r, 20));
+}
+
+test('run end: appends ONE Login Details row with hostname/username/tickets (exit 0)', async () => {
   const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
-  const { app } = freshApp({
+  const { app, state } = freshApp({
     loginDetails,
     getLoginDetailsUrl: () => 'https://script.test/login-exec',
   });
   const agent = await authedAgent(app);
-  // Lock alice so the Booked target is this session's reservation.
+  await lockUsername(agent, 'alice@x.com');
+  await agent
+    .post('/api/start')
+    .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', tickets: 4 });
+
+  const child = state.process;
+  child.emit('exit', 0);
+  await settle();
+
+  assert.equal(loginCalls.length, 1);
+  const { url, row } = loginCalls[0];
+  assert.equal(url, 'https://script.test/login-exec');
+  assert.equal(row.username, 'alice@x.com');
+  // Password comes from the child env the runner captured (Usernames fake).
+  assert.equal(row.password, 'secret');
+  assert.equal(row.tickets, 4);
+  assert.equal(typeof row.hostname, 'string');
+});
+
+test('run end: appends the row on a non-zero exit code too', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
+  const { app, state } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => 'https://script.test/login-exec',
+  });
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  await agent
+    .post('/api/start')
+    .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', tickets: 2 });
+
+  const child = state.process;
+  child.emit('exit', 2); // booking failure / rejected
+  await settle();
+
+  assert.equal(loginCalls.length, 1);
+  assert.equal(loginCalls[0].row.tickets, 2);
+  assert.equal(loginCalls[0].row.username, 'alice@x.com');
+});
+
+test('run end: fires at most once per run (a single exit = one row)', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
+  const { app, state } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => 'https://script.test/login-exec',
+  });
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  await agent
+    .post('/api/start')
+    .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', tickets: 1 });
+
+  const child = state.process;
+  // Emit exit twice; the runner's guard must coalesce to a single append.
+  child.emit('exit', 0);
+  child.emit('exit', 0);
+  await settle();
+
+  assert.equal(loginCalls.length, 1);
+});
+
+test('run end: a Login Details write failure does not throw out of the exit handler', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails({ fail: true });
+  const { app, state } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => 'https://script.test/login-exec',
+  });
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  await agent
+    .post('/api/start')
+    .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', tickets: 1 });
+
+  const child = state.process;
+  // If the best-effort append rethrew, emitting exit would surface here.
+  assert.doesNotThrow(() => child.emit('exit', 0));
+  await settle();
+  assert.equal(loginCalls.length, 1); // it was attempted
+});
+
+test('run end: skips the append when LOGIN_DETAILS_WEBAPP_URL is unset', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
+  const { app, state } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => undefined, // URL not configured
+  });
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  await agent
+    .post('/api/start')
+    .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', tickets: 1 });
+
+  const child = state.process;
+  child.emit('exit', 0);
+  await settle();
+
+  assert.equal(loginCalls.length, 0); // no append attempted
+});
+
+test('run end: the password never appears in a logged warning on append failure', async () => {
+  const { fake: loginDetails } = makeFakeLoginDetails({ fail: true });
+  const warnings = [];
+  const originalWarning = logger.warning;
+  logger.warning = (msg) => warnings.push(String(msg));
+  try {
+    const { app, state } = freshApp({
+      loginDetails,
+      getLoginDetailsUrl: () => 'https://script.test/login-exec',
+    });
+    const agent = await authedAgent(app);
+    await lockUsername(agent, 'alice@x.com');
+    await agent
+      .post('/api/start')
+      .send({ branch: 'js', tab: 'A1', username: 'alice@x.com', tickets: 1 });
+
+    const child = state.process;
+    child.emit('exit', 0);
+    await settle();
+
+    // A warning was logged for the failed append, but it carries no password.
+    assert.ok(warnings.some((w) => /login details/i.test(w)));
+    assert.ok(!warnings.some((w) => w.includes('secret')));
+  } finally {
+    logger.warning = originalWarning;
+  }
+});
+
+// Booked no longer writes a Login Details row (the append moved to run end):
+// the Booked button marks the username booked and clears the lock only.
+test('POST /api/booked: does NOT append a Login Details row (append moved to run end)', async () => {
+  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
+  const { app, appsScriptCalls } = freshApp({
+    loginDetails,
+    getLoginDetailsUrl: () => 'https://script.test/login-exec',
+  });
+  const agent = await authedAgent(app);
   await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
 
   const res = await agent
@@ -549,51 +691,10 @@ test('POST /api/booked: appends Login Details with hostname/username/password/ti
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { ok: true });
 
-  // The Login Details append was called once with the right row values.
-  assert.equal(loginCalls.length, 1);
-  const { row } = loginCalls[0];
-  assert.equal(row.username, 'alice@x.com');
-  // Password is looked up server-side from the Usernames fake (password:secret).
-  assert.equal(row.password, 'secret');
-  assert.equal(row.tickets, 3);
-  assert.equal(typeof row.hostname, 'string');
-  // The password never appears in the /api/booked response body.
-  assert.ok(!JSON.stringify(res.body).includes('secret'));
-});
-
-test('POST /api/booked: a Login Details write failure still returns ok:true (best-effort)', async () => {
-  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails({ fail: true });
-  const { app } = freshApp({
-    loginDetails,
-    getLoginDetailsUrl: () => 'https://script.test/login-exec',
-  });
-  const agent = await authedAgent(app);
-  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
-
-  const res = await agent
-    .post('/api/booked')
-    .send({ branch: 'js', username: 'alice@x.com', tickets: 2 });
-  // The sheet write threw, but Booked still succeeds.
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { ok: true });
-  assert.equal(loginCalls.length, 1); // it was attempted
-});
-
-test('POST /api/booked: skips Login Details append when the URL is not configured', async () => {
-  const { fake: loginDetails, calls: loginCalls } = makeFakeLoginDetails();
-  const { app } = freshApp({
-    loginDetails,
-    getLoginDetailsUrl: () => undefined, // LOGIN_DETAILS_WEBAPP_URL unset
-  });
-  const agent = await authedAgent(app);
-  await agent.post('/api/lock').send({ branch: 'js', username: 'alice@x.com' });
-
-  const res = await agent
-    .post('/api/booked')
-    .send({ branch: 'js', username: 'alice@x.com', tickets: 1 });
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { ok: true });
-  assert.equal(loginCalls.length, 0); // no append attempted
+  // Booked still marks the username booked via Apps Script...
+  assert.ok(appsScriptCalls.some((c) => c.action === 'booked' && c.username === 'alice@x.com'));
+  // ...but it no longer triggers any Login Details append.
+  assert.equal(loginCalls.length, 0);
 });
 
 // ---------------- runner booked / unlock ----------------

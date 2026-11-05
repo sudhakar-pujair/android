@@ -31,6 +31,10 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
     appsScript: deps.appsScript,
     lockState: deps.lockState,
     webappUrlFor: deps.webappUrlFor,
+    // Login Details append now fires at run end (inside the runner), not from
+    // the Booked button, so the client + URL source are wired here.
+    loginDetails: deps.loginDetails,
+    ...(deps.getLoginDetailsUrl ? { getLoginDetailsUrl: deps.getLoginDetailsUrl } : {}),
   });
 
   // Serve the SPA shell (or a dev notice when the build is absent). Reused by
@@ -78,8 +82,6 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
       sheet: deps.sheet,
       appsScript: deps.appsScript,
       lockState: deps.lockState,
-      loginDetails: deps.loginDetails,
-      ...(deps.getLoginDetailsUrl ? { getLoginDetailsUrl: deps.getLoginDetailsUrl } : {}),
     })
   );
   app.use('/stream', requireAuth, createStreamRouter({ state }));

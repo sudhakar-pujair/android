@@ -30,6 +30,8 @@ export default function ConfigurationPanel({
   onSave,
   onStop,
   onStart,
+  onLoadPilgrims,
+  onClearPilgrims,
   onLock,
   lockDisabled,
   onRelease,
@@ -180,6 +182,29 @@ export default function ConfigurationPanel({
           {saving ? '… Saving' : '💾 Save'}
         </button>
         <button
+          id="load-pilgrims"
+          type="button"
+          className="btn btn-ghost"
+          title="Reload pilgrims for the selected sheet tab"
+          onClick={onLoadPilgrims}
+        >
+          🔄 Load
+        </button>
+        <button
+          id="clear-pilgrims"
+          type="button"
+          className="btn btn-ghost"
+          title="Clear the pilgrims list"
+          onClick={onClearPilgrims}
+        >
+          🧹 Clear
+        </button>
+      </div>
+
+      <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
+
+      <div className="actions">
+        <button
           id="stop"
           type="button"
           className="btn btn-ghost"
@@ -199,8 +224,6 @@ export default function ConfigurationPanel({
           ▶ Start
         </button>
       </div>
-
-      <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
     </div>
   );
 }

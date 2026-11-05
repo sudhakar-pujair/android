@@ -365,6 +365,23 @@ export default function Dashboard() {
     [markDirty, refreshUpi, refreshPilgrims]
   );
 
+  // Load button: re-fetch the pilgrims for the currently selected sheet tab.
+  const handleLoadPilgrims = useCallback(() => {
+    if (!tab) {
+      setPilgrims([]);
+      setPilgrimsEmpty('Select a sheet tab first, then click Load.');
+      return;
+    }
+    refreshPilgrims(tab);
+  }, [tab, refreshPilgrims]);
+
+  // Clear button: empty the pilgrims list without changing the sheet tab.
+  const handleClearPilgrims = useCallback(() => {
+    pilgrimSeqRef.current += 1; // invalidate any in-flight load
+    setPilgrims([]);
+    setPilgrimsEmpty('Pilgrims cleared. Click Load to fetch them again.');
+  }, []);
+
   const handleGatewayChange = useCallback(
     (value) => {
       setGateway(value);
@@ -752,6 +769,8 @@ export default function Dashboard() {
             onSave={saveConfig}
             onStop={stop}
             onStart={start}
+            onLoadPilgrims={handleLoadPilgrims}
+            onClearPilgrims={handleClearPilgrims}
             onLock={handleLock}
             lockDisabled={lockDisabled}
             onRelease={handleRelease}

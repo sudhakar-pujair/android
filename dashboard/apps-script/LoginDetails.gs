@@ -11,7 +11,7 @@
 // Purpose: when the dashboard operator clicks "Booked", the Node server calls
 // this web app over HTTP and this script appends one row to the "Login Details"
 // tab. That tab already has a header row:
-//   A=Hostname, B=Username, C=Password, D=Tickets Count
+//   A=Hostname, B=Username, C=Password, D=Tickets Count, E=Date
 //
 // Deploy steps (do these on the Login Details spreadsheet, NOT Usernames):
 //   1. Open the Login Details sheet -> Extensions -> Apps Script.
@@ -38,15 +38,18 @@ function doPost(e) {
   return handleAppend(e);
 }
 
-// Appends [Hostname, Username, Password, Tickets Count] to the Login Details
-// tab. Returns {ok:true} on success, {ok:false, error} otherwise. A LockService
-// lock serializes concurrent appends so two bookings cannot clobber each other.
+// Appends [Hostname, Username, Password, Tickets Count, Date] to the Login
+// Details tab. Returns {ok:true} on success, {ok:false, error} otherwise. A
+// LockService lock serializes concurrent appends so two bookings cannot clobber
+// each other. The Date column (E) uses the date param when supplied, otherwise
+// the server stamps the current date so the column is never blank.
 function handleAppend(e) {
   var params = (e && e.parameter) || {};
   var hostname = (params.hostname || '').toString();
   var username = (params.username || '').toString();
   var password = (params.password || '').toString();
   var tickets  = params.tickets;
+  var date     = (params.date || '').toString();
 
   if (!hostname && !username) {
     return json({ ok: false, error: 'missing hostname and username' });
@@ -66,9 +69,18 @@ function handleAppend(e) {
     var ticketsCount = Number(tickets);
     if (isNaN(ticketsCount)) ticketsCount = 0;
 
+    // Date column (E): use the supplied value, or stamp the current date as
+    // "27-Oct-2026" so the column is never blank.
+    if (!date) {
+      var now = new Date();
+      var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      date = Utilities.formatString('%02d-%s-%04d',
+        now.getDate(), months[now.getMonth()], now.getFullYear());
+    }
+
     // appendRow writes a new row below the last non-empty row, after the
-    // existing header. Column order matches the header: A/B/C/D.
-    sheet.appendRow([hostname, username, password, ticketsCount]);
+    // existing header. Column order matches the header: A/B/C/D/E.
+    sheet.appendRow([hostname, username, password, ticketsCount, date]);
     SpreadsheetApp.flush();
     return json({ ok: true });
 

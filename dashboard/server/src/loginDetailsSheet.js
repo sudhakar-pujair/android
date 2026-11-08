@@ -2,9 +2,10 @@
  * Google Apps Script web app client for the "Login Details" sheet.
  *
  * The deployed /exec web app (see dashboard/apps-script/LoginDetails.gs) accepts
- * hostname/username/password/tickets params and appends one row
- * [Hostname, Username, Password, Tickets Count] to the "Login Details" tab,
- * returning a JSON {ok:true} / {ok:false, error}.
+ * hostname/username/password/tickets/date params and appends one row
+ * [Hostname, Username, Password, Tickets Count, Date] to the "Login Details"
+ * tab, returning a JSON {ok:true} / {ok:false, error}. When date is omitted the
+ * web app stamps the current date itself, so the column is never blank.
  *
  * This is a SEPARATE web app from the Usernames reservation contract in
  * appsScript.js, bound to a DIFFERENT spreadsheet.
@@ -32,15 +33,15 @@ function _buildUrl(webappUrl, params) {
  * error, non-2xx, or unparseable body.
  *
  * @param {string} webappUrl  the Login Details web app /exec URL
- * @param {object} row        { hostname, username, password, tickets }
+ * @param {object} row        { hostname, username, password, tickets, date }
  * @param {object} [opts]     { timeout } in seconds (default 15)
  */
 export async function appendLoginDetails(
   webappUrl,
-  { hostname = '', username = '', password = '', tickets = 0 } = {},
+  { hostname = '', username = '', password = '', tickets = 0, date = '' } = {},
   { timeout = 15 } = {}
 ) {
-  const url = _buildUrl(webappUrl, { hostname, username, password, tickets });
+  const url = _buildUrl(webappUrl, { hostname, username, password, tickets, date });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(0, timeout) * 1000);
   let resp;

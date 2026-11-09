@@ -36,6 +36,7 @@ import {
   RESULT_BINDING,
   RAZORPAY_BODY_KEYS,
   FINALIZE_BODY_KEYS,
+  resultHtml,
 } from '../src/razorpayPayment.js';
 import { BrowserCapture, captureBrowser } from '../src/collectPaymentApi.js';
 import { PaymentError } from '../src/errors.js';
@@ -78,7 +79,7 @@ function ackUrl() {
  * Install a fake node:https.request that answers the two TTD POST endpoints
  * from memory. Records every POSTed body keyed by path. Returns the recorder.
  */
-function mockHttps(t, { finalizeStatus = 200 } = {}) {
+function mockHttps(t, { finalizeStatus = 200, finalizeBodyJson = null } = {}) {
   const posted = {}; // path -> parsed JSON body
   t.mock.method(https, 'request', (options, cb) => {
     const chunks = [];
@@ -100,7 +101,9 @@ function mockHttps(t, { finalizeStatus = 200 } = {}) {
           payload = JSON.stringify({ orderid: RZP_ORDER, keyId: KEY_ID });
         } else if (options.path === '/wlpgpayment/getPaymentResponseRazor') {
           res.statusCode = finalizeStatus;
-          payload = JSON.stringify({ status: 'SUCCESS', redirectUrl: ackUrl() });
+          payload = finalizeBodyJson !== null
+            ? finalizeBodyJson
+            : JSON.stringify({ status: 'SUCCESS', redirectUrl: ackUrl() });
         } else {
           payload = '{}';
         }
@@ -146,11 +149,20 @@ function fakeBrowserStack({ handlerPayload }) {
 
   const page = {
     _closed: false,
+    _gotos: [],       // URLs navigated to via page.goto()
+    _contents: [],    // HTML set via page.setContent() (after the initial overlay)
+    _setContentCount: 0,
     async exposeBinding(name, fn) {
       assert.equal(name, RESULT_BINDING, 'the binding name must be the pinned constant');
       binding = fn;
     },
-    async setContent() {},
+    async setContent(html) {
+      this._setContentCount += 1;
+      // The first setContent is the Razorpay overlay; later ones are the
+      // local result screen.
+      if (this._setContentCount > 1) this._contents.push(html);
+    },
+    async goto(url) { this._gotos.push(url); },
     isClosed() { return this._closed; },
     async waitForTimeout() {
       step += 1;
@@ -196,7 +208,9 @@ function fakeBrowserStack({ handlerPayload }) {
 
   const browser = {
     _connected: true,
+    _closeCount: 0,
     isConnected() { return this._connected; },
+    async close() { this._closeCount += 1; this._connected = false; },
   };
 
   return { context, page, browser, listeners, offCalls, getBinding: () => binding };
@@ -400,6 +414,144 @@ test('captureBrowser returns null when capture is falsy, a BrowserCapture otherw
   const ctx = { on() {}, off() {} };
   assert.equal(captureBrowser(ctx, null), null, 'null capture -> null');
   assert.ok(captureBrowser(ctx, { safely() {} }) instanceof BrowserCapture, 'truthy capture -> BrowserCapture');
+});
+
+// ---------------------------------------------------------------------------
+// Visible result: confirmed SUCCESS navigates the checkout tab to TTD's
+// acknowledgement (mirrors the ICICI/Union experience).
+// ---------------------------------------------------------------------------
+
+test('on confirmed SUCCESS the opened page is navigated to the acknowledgement redirectUrl', async (t) => {
+  mockHttps(t);
+  const stack = fakeBrowserStack({
+    handlerPayload: {
+      razorpay_payment_id: RZP_PAYMENT,
+      razorpay_order_id: RZP_ORDER,
+      razorpay_signature: RZP_SIGNATURE,
+    },
+  });
+  const driver = attachedDriver(stack);
+
+  const snap = await driver.run(TOKEN, NONCE, { orderId: ORDER_ID, amount: RUPEES, fields: makeFields() });
+
+  // Verdict is still decided only by the completion observer.
+  assert.equal(snap.state, 'payment_completion_observed', 'observer promoted on SUCCESS');
+
+  // The single checkout tab was navigated to TTD's acknowledgement redirect.
+  assert.deepEqual(stack.page._gotos, [ackUrl()], 'navigated once to the acknowledgement redirectUrl');
+  // No local failure screen was rendered on success.
+  assert.equal(stack.page._contents.length, 0, 'no local result screen on confirmed success');
+  // The user's browser/tabs are never closed.
+  assert.equal(stack.browser._closeCount, 0, 'the operator browser is never closed');
+});
+
+// ---------------------------------------------------------------------------
+// Visible result: a non-SUCCESS finalize renders the local do-not-resubmit
+// screen with the orderId -- no acknowledgement navigation, no resubmit.
+// ---------------------------------------------------------------------------
+
+test('on a non-SUCCESS finalize a local do-not-resubmit screen is shown with the orderId and NO navigation occurs', async (t) => {
+  // getPaymentResponseRazor returns a non-SUCCESS body -> postGetPaymentResponseRazor
+  // throws PaymentUncertain -> run() must still render the failure screen, then re-raise.
+  const posted = mockHttps(t, { finalizeBodyJson: JSON.stringify({ status: 'FAILED' }) });
+  const stack = fakeBrowserStack({
+    handlerPayload: {
+      razorpay_payment_id: RZP_PAYMENT,
+      razorpay_order_id: RZP_ORDER,
+      razorpay_signature: RZP_SIGNATURE,
+    },
+  });
+  const driver = attachedDriver(stack);
+
+  await assert.rejects(
+    () => driver.run(TOKEN, NONCE, { orderId: ORDER_ID, amount: RUPEES, fields: makeFields() }),
+    (err) => {
+      assert.match(err.message, /do NOT resubmit|do not resubmit/i, 'actionable do-not-resubmit error');
+      return true;
+    }
+  );
+
+  // razorpaymentDetails ran once; finalize was attempted once. No resubmit.
+  assert.ok(posted['/wlpgpayment/razorpaymentDetails'], 'razorpaymentDetails POSTed once');
+  assert.ok(posted['/wlpgpayment/getPaymentResponseRazor'], 'finalize attempted once');
+
+  // No acknowledgement navigation on a non-SUCCESS outcome.
+  assert.deepEqual(stack.page._gotos, [], 'never navigated to an acknowledgement on failure');
+
+  // A local result screen was rendered with the do-not-resubmit messaging and orderId.
+  assert.equal(stack.page._contents.length, 1, 'the local result screen was rendered once');
+  const screen = stack.page._contents[0];
+  assert.match(screen, /NOT confirmed/i, 'states the booking is not confirmed');
+  assert.match(screen, /do NOT (pay again|resubmit)|do not resubmit/i, 'do-not-resubmit messaging');
+  assert.match(screen, new RegExp(ORDER_ID), 'shows the TTD orderId');
+
+  // The user's browser/tabs are never closed.
+  assert.equal(stack.browser._closeCount, 0, 'the operator browser is never closed');
+});
+
+// ---------------------------------------------------------------------------
+// Visible result: an uncertain/unpromoted outcome (handler captured, finalize
+// SUCCESS, but observer never promotes) renders the local screen, not a nav.
+// ---------------------------------------------------------------------------
+
+test('an unpromoted (uncertain) outcome renders the local screen and never navigates', async (t) => {
+  // Finalize returns SUCCESS + a valid-looking redirectUrl, but the completion
+  // observer never sees a matching finalize request (the fake page emits no
+  // requestfinished event here), so the snapshot stays null -> uncertain.
+  mockHttps(t);
+  const stack = fakeBrowserStack({
+    handlerPayload: {
+      razorpay_payment_id: RZP_PAYMENT,
+      razorpay_order_id: RZP_ORDER,
+      razorpay_signature: RZP_SIGNATURE,
+    },
+  });
+  // Deliver the handler payload on the first pump, but never emit the finalize
+  // requestfinished event (so the observer cannot promote).
+  let pumps = 0;
+  const getBinding = stack.getBinding;
+  stack.page.waitForTimeout = async () => {
+    pumps += 1;
+    if (pumps === 1) {
+      const fn = getBinding();
+      if (fn) fn({ frame: null }, {
+        razorpay_payment_id: RZP_PAYMENT,
+        razorpay_order_id: RZP_ORDER,
+        razorpay_signature: RZP_SIGNATURE,
+      });
+    }
+  };
+  const driver = attachedDriver(stack);
+
+  const snap = await driver.run(TOKEN, NONCE, { orderId: ORDER_ID, amount: RUPEES, fields: makeFields() });
+
+  // Observer never promoted -> uncertain.
+  assert.equal(snap, null, 'observer did not promote -> uncertain');
+  // No acknowledgement navigation when the verdict is not a confirmed success.
+  assert.deepEqual(stack.page._gotos, [], 'no navigation on an uncertain outcome');
+  // Local result screen shown with orderId.
+  assert.equal(stack.page._contents.length, 1, 'the local result screen was rendered once');
+  assert.match(stack.page._contents[0], new RegExp(ORDER_ID), 'shows the TTD orderId');
+  assert.equal(stack.browser._closeCount, 0, 'the operator browser is never closed');
+});
+
+// ---------------------------------------------------------------------------
+// resultHtml focused unit test: wording + orderId + HTML-escaping.
+// ---------------------------------------------------------------------------
+
+test('resultHtml carries the do-not-resubmit wording, the orderId, and escapes it', () => {
+  const html = resultHtml(ORDER_ID);
+  assert.match(html, /NOT confirmed/i);
+  assert.match(html, /do NOT pay again/i);
+  assert.match(html, /do NOT resubmit|do not resubmit/i);
+  assert.match(html, /NOT a (settlement|darshan)|not a darshan receipt/i);
+  assert.match(html, new RegExp(ORDER_ID));
+  // It must never offer or trigger a resubmit action.
+  assert.doesNotMatch(html, /<form|<button|resubmit now|pay again now/i);
+  // HTML special chars in the order id are escaped.
+  const escaped = resultHtml('<b>&"x');
+  assert.match(escaped, /&lt;b&gt;&amp;&quot;x/);
+  assert.doesNotMatch(escaped, /<b>&"x/);
 });
 
 test('BrowserCapture.detach removes all four listeners and is idempotent', () => {

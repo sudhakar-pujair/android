@@ -294,6 +294,45 @@ export function checkoutHtml(options) {
   );
 }
 
+/**
+ * Return a plain, unmistakable local result screen for a failed or uncertain
+ * Razorpay outcome. Shown in the SAME tab the script opened for checkout when
+ * getPaymentResponseRazor did not produce a confirmed SUCCESS (non-SUCCESS,
+ * timeout, error, or a redirectUrl that did not validate).
+ *
+ * The wording is calm and unambiguous: the payment MAY have been captured but
+ * the booking is NOT confirmed; do NOT pay again or resubmit; check with TTD /
+ * the bank; the TTD orderId is shown. This screen never offers a resubmit and
+ * never triggers one. It mirrors the printed caveat: an HTTP 200 or the overlay
+ * opening is NOT settlement / not a darshan receipt.
+ *
+ * @param {string} ttdOrderId
+ * @returns {string}
+ */
+export function resultHtml(ttdOrderId) {
+  // HTML-escape the order id so it renders literally (never as markup).
+  const order = String(ttdOrderId == null ? '' : ttdOrderId)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  return (
+    '<!doctype html><html><head><meta charset="utf-8">' +
+    '<title>TTD Srivani Payment - booking NOT confirmed</title></head>' +
+    '<body style="font-family: sans-serif; max-width: 640px; margin: 40px auto; line-height: 1.5;">' +
+    '<h1>Booking is NOT confirmed</h1>' +
+    '<p>Your payment may have been captured, but TTD did not confirm the ' +
+    'Srivani booking. An HTTP 200 or the payment overlay opening is NOT a ' +
+    'settlement and is NOT a darshan receipt.</p>' +
+    '<p><strong>Do NOT pay again and do NOT resubmit this booking.</strong> ' +
+    'Resubmitting could create a duplicate order or a duplicate charge.</p>' +
+    '<p>Check the status with TTD (their booking history) and with your bank ' +
+    'before taking any further action.</p>' +
+    `<p>TTD order id: <strong>${order}</strong></p>` +
+    '</body></html>'
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Network helpers (authenticated same-origin TTD POSTs)
 // ---------------------------------------------------------------------------
@@ -583,6 +622,52 @@ export class RazorpayCheckoutBrowser {
   }
 
   /**
+   * Make the already-decided payment verdict VISIBLE in the one page the
+   * script opened for checkout. This never decides the verdict: the
+   * RazorpayCompletion observer alone does, via the getPaymentResponseRazor
+   * validation (HTTP 200, status === 'SUCCESS', and a redirectUrl that
+   * validates as the Srivani acknowledgement for this order/amount).
+   *
+   * On CONFIRMED success (snapshot state === 'payment_completion_observed'
+   * AND a redirectUrl was returned) the page is navigated to TTD's own
+   * acknowledgement, so the operator sees the real result page the way the
+   * WLPG/ICICI path already shows it.
+   *
+   * Otherwise (failure, timeout, error, or an unpromoted/uncertain outcome) a
+   * plain local do-not-resubmit screen is rendered in the same page. This
+   * never navigates to an acknowledgement and never triggers or suggests a
+   * resubmit. The operator's browser and other tabs are left untouched.
+   *
+   * Best-effort: a browser that is closing / a page already gone must not turn
+   * a surfaced verdict into an exception.
+   *
+   * @param {object|null} page       the single checkout page (may be null)
+   * @param {object|null} snapshot   the completion observer's snapshot
+   * @param {string|null} redirectUrl the acknowledgement url finalize returned
+   * @param {string} ttdOrderId
+   * @private
+   */
+  async _renderResult(page, snapshot, redirectUrl, ttdOrderId) {
+    if (!page || (typeof page.isClosed === 'function' && page.isClosed())) return;
+    const confirmed =
+      snapshot !== null &&
+      snapshot.state === 'payment_completion_observed' &&
+      typeof redirectUrl === 'string' &&
+      redirectUrl;
+    try {
+      if (confirmed) {
+        // Navigate the SAME tab to TTD's acknowledgement (mirrors ICICI/Union).
+        await page.goto(redirectUrl, { waitUntil: 'load', timeout: 45000 });
+      } else {
+        // Failure/uncertain: show the local do-not-resubmit result screen.
+        await page.setContent(resultHtml(ttdOrderId), { waitUntil: 'load', timeout: 45000 });
+      }
+    } catch {
+      // Never let making the result visible throw; the verdict already stands.
+    }
+  }
+
+  /**
    * Drive the script-initiated Razorpay checkout for this order/amount.
    * Implements the Part 1.5 lifecycle. Returns the RazorpayCompletion snapshot
    * (or null if nothing was observed). Mirrors Python run().
@@ -657,6 +742,11 @@ export class RazorpayCheckoutBrowser {
 
     let page = null;
     let finalized = false;
+    // The acknowledgement redirect getPaymentResponseRazor returned on SUCCESS.
+    // Captured only so a CONFIRMED success (per the completion observer, which
+    // alone decides the verdict) can be made visible by navigating the page to
+    // TTD's own acknowledgement. It is never the success gate itself.
+    let finalizeRedirectUrl = null;
     try {
       // 1) Script issues razorpaymentDetails and parses orderid + keyId.
       const { orderid, keyId } = await postRazorpaymentDetails(token, nonce, body);
@@ -701,7 +791,8 @@ export class RazorpayCheckoutBrowser {
           captured.razorpay_payment_id,
           captured.razorpay_signature
         );
-        await postGetPaymentResponseRazor(token, nonce, finBody);
+        const finData = await postGetPaymentResponseRazor(token, nonce, finBody);
+        finalizeRedirectUrl = finData && typeof finData.redirectUrl === 'string' ? finData.redirectUrl : null;
         finalized = true;
         // Give the completion observer the finalize evidence to promote.
         for (let i = 0; i < 8; i++) {
@@ -721,7 +812,17 @@ export class RazorpayCheckoutBrowser {
             'dismissed). The order already exists; do NOT resubmit the booking.\n'
         );
       }
+
+      // Make the already-decided verdict VISIBLE in the checkout tab: navigate
+      // to TTD's acknowledgement on confirmed success, else show the local
+      // do-not-resubmit screen. The observer's snapshot is the sole gate.
+      await this._renderResult(page, completion.snapshot(), finalizeRedirectUrl, orderId);
     } catch (err) {
+      // The finalize/checkout step failed or was uncertain. Still surface a
+      // visible failure screen in the checkout tab (never a navigation to an
+      // acknowledgement, never a resubmit) before re-raising, so the operator
+      // is not left looking at the bare overlay.
+      await this._renderResult(page, null, null, orderId);
       // PaymentError / PaymentUncertain already carry an actionable message
       // (do not resubmit the booking); surface them unchanged.
       if (err instanceof PaymentError) throw err;

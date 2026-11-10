@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ConfigurationPanel from './ConfigurationPanel.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
 import OutputConsole from './OutputConsole.jsx';
+import LogViewer from './LogViewer.jsx';
 import { getJson, postJson, postEmpty } from '../api.js';
 import { useEventStream } from '../hooks/useEventStream.js';
 import {
@@ -833,7 +834,11 @@ export default function Dashboard() {
 
         </section>
 
-        <OutputConsole log={log} onClear={handleClear} onStatus={setStatusMsg} />
+        {panel === 'settings' ? (
+          <LogViewer />
+        ) : (
+          <OutputConsole log={log} onClear={handleClear} onStatus={setStatusMsg} />
+        )}
       </main>
     </>
   );

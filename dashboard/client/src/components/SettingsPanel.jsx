@@ -57,7 +57,7 @@ export default function SettingsPanel({
         </div>
 
         <div className="field" id="continue-lead-group" hidden={!supportsContinueLead}>
-          <label htmlFor="continue-lead">Continue lead (ms)</label>
+          <label htmlFor="continue-lead">Continue (ms)</label>
           <input
             type="number"
             id="continue-lead"
@@ -87,7 +87,7 @@ export default function SettingsPanel({
         <button
           id="save-app-settings"
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost btn-compact"
           onClick={onSave}
         >
           💾 Save
@@ -95,7 +95,7 @@ export default function SettingsPanel({
         <button
           id="kill-process"
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost btn-compact"
           onClick={onKill}
           disabled={!running}
           title={

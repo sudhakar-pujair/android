@@ -132,7 +132,7 @@ body {
 .layout {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 460px 1fr;
+  grid-template-columns: 360px 1fr;
   gap: 1.2rem;
   padding: 1.2rem 1.4rem;
   min-height: 0;            /* allow children to scroll instead of overflow */
@@ -262,17 +262,25 @@ body {
 
 /* UPI ID shown as plain selectable text (no input box) next to the Copy button. */
 .upi-row { display: flex; align-items: center; gap: 0.6rem; }
-/* Username row: the select grows to fill the row and the Lock / Release
-   buttons match the select's height (align-items: stretch), so each button is
-   exactly as tall as the dropdown beside it. */
-.username-row { align-items: stretch; }
-.username-row > #username { flex: 1; min-width: 0; }
-.username-row > #lock,
-.username-row > #release {
+/* Sheet tab, Bank and Username share one row: Sheet tab and Bank are narrow
+   fixed-width boxes and Username (email addresses) takes the remaining width.
+   The Lock / Release / Booked row follows below. */
+.select-row > .field { flex: 0 1 5rem; }
+.select-row > .select-username { flex: 0 1 11rem; min-width: 0; }
+
+/* Username action row: Lock / Release / Booked buttons, then the inline status
+   message filling the space to their right. */
+.username-row > .btn-mini { flex: none; white-space: nowrap; }
+.username-row > .inline-status { flex: 1; }
+
+/* "UPI ID:" label sits inline, just left of the value. */
+.upi-row > .upi-label {
   flex: none;
-  padding-top: 0;
-  padding-bottom: 0;
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
   white-space: nowrap;
+  color: var(--neu-fg, var(--fg));
 }
 
 .upi-value {
@@ -425,6 +433,43 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .btn-ghost:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
 
+/* Compact action buttons (Save / Load / Clear / Stop / Start): same size as
+   the Lock / Release / Booked mini buttons, but they keep their own colours. */
+.actions .btn.btn-compact {
+  flex: none;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.actions .btn-primary.btn-compact { box-shadow: 0 4px 10px rgba(79, 124, 255, 0.35); }
+
+/* Configuration panel buttons (Lock / Release / Booked / Copy and the
+   Save / Load / Clear / Stop / Start row) are one size smaller still, kept
+   identical to each other. The id selector beats the shared button rules. */
+#tab-configuration .btn-mini,
+#tab-configuration .actions .btn.btn-compact,
+#tab-settings .actions .btn.btn-compact {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.68rem;
+}
+#tab-settings .actions { gap: 0.5rem; }
+/* Dropdowns in the same panel: smaller text and less padding. */
+#tab-configuration select {
+  padding: 0.3rem 1.6rem 0.3rem 0.5rem;
+  font-size: 0.75rem;
+}
+#tab-configuration .actions { gap: 0.35rem; justify-content: flex-end; flex-wrap: wrap; }
+/* Copy (end of the UPI line) sits directly above Start (end of the button
+   row): same right edge, same width. */
+#tab-configuration #copy-upi,
+#tab-configuration #start {
+  min-width: 4rem;
+  text-align: center;
+}
+#tab-configuration .username-row { gap: 0.4rem; }
+
 .btn-mini {
   padding: 0.3rem 0.7rem;
   font-size: 0.75rem;
@@ -448,15 +493,15 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 }
 .status.error { color: var(--red); font-weight: 600; }
 
-/* Hostname line: plain black text pinned to the bottom of the controls
-   sidebar showing which host this dashboard server runs on. */
+/* Hostname: shown in the top bar, just before the status pill, showing which
+   host this dashboard server runs on. */
 .hostname-box {
-  margin-top: auto;
-  padding: 0.75rem 0;
+  margin: 0;
+  padding: 0;
+  white-space: nowrap;
   font-size: 0.84rem;
   min-height: 1.2em;
-  color: #000;
-  word-break: break-all;
+  color: var(--neu-fg, var(--fg));
 }
 .hostname-box .hostname-label { font-weight: 600; }
 .hostname-box .hostname-value { font-weight: 600; }
@@ -889,6 +934,25 @@ body.theme-light:not(.login-body) .btn-mini:hover {
 }
 body.theme-dark:not(.login-body) .btn-mini:active,
 body.theme-light:not(.login-body) .btn-mini:active {
+  box-shadow:
+    inset -3px -3px 6px var(--neu-shadow-light),
+    inset  3px  3px 6px var(--neu-shadow-dark);
+}
+
+/* Compact action buttons in the neumorphism themes: mini-pill shape and the
+   smaller shadow, matching Lock / Release / Booked. Placed after the .btn
+   rules and given higher specificity so it wins. */
+body.theme-dark:not(.login-body) .actions .btn.btn-compact,
+body.theme-light:not(.login-body) .actions .btn.btn-compact,
+body.theme-dark:not(.login-body) .actions .btn.btn-compact:disabled,
+body.theme-light:not(.login-body) .actions .btn.btn-compact:disabled {
+  border-radius: 999px;
+  box-shadow:
+    -4px -4px 8px var(--neu-shadow-light),
+     4px  4px 8px var(--neu-shadow-dark);
+}
+body.theme-dark:not(.login-body) .actions .btn.btn-compact:active:not(:disabled),
+body.theme-light:not(.login-body) .actions .btn.btn-compact:active:not(:disabled) {
   box-shadow:
     inset -3px -3px 6px var(--neu-shadow-light),
     inset  3px  3px 6px var(--neu-shadow-dark);

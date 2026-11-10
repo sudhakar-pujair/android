@@ -730,6 +730,10 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="topbar-actions">
+          <div className="hostname-box" role="status" aria-live="polite">
+            <span className="hostname-label">Hostname:</span>{' '}
+            <span className="hostname-value">{hostname || '—'}</span>
+          </div>
           <span id="pill" className={'pill ' + pill.state}>
             {pill.text}
           </span>
@@ -772,7 +776,6 @@ export default function Dashboard() {
 
           <ConfigurationPanel
             hidden={panel !== 'configuration'}
-            branch={branch}
             tabs={tabs}
             tab={tab}
             onTabChange={handleTabChange}
@@ -828,10 +831,6 @@ export default function Dashboard() {
             {status.msg}
           </p>
 
-          <div className="hostname-box" role="status" aria-live="polite">
-            <span className="hostname-label">Hostname:</span>{' '}
-            <span className="hostname-value">{hostname || '—'}</span>
-          </div>
         </section>
 
         <OutputConsole log={log} onClear={handleClear} onStatus={setStatusMsg} />

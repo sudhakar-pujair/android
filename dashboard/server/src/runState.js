@@ -12,6 +12,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { RunSummary } from './runSummary.js';
 
 export class RunState extends EventEmitter {
   constructor() {
@@ -22,10 +23,17 @@ export class RunState extends EventEmitter {
     this.finished = false; // true once the run has ended
     this.exitCode = null;
     this.runId = 0; // bumped each start so stale streams end
+    // Structured view of the same transcript (steps, quota, result) for the UI.
+    this.summary = new RunSummary();
   }
 
   append(line) {
     this.lines.push(line);
+    try {
+      this.summary.feed(line);
+    } catch {
+      /* the summary is a convenience; it must never break the raw transcript */
+    }
     this.emit('line');
   }
 
@@ -33,6 +41,11 @@ export class RunState extends EventEmitter {
     this.running = false;
     this.finished = true;
     this.exitCode = code;
+    try {
+      this.summary.finish(code);
+    } catch {
+      /* see append() */
+    }
     this.emit('end');
   }
 }

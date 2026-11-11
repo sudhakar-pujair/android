@@ -371,6 +371,7 @@ export function createRunner(state, deps = {}) {
     state.finished = false;
     state.exitCode = null;
     state.runId += 1;
+    if (state.summary) state.summary.start();
     const runId = state.runId;
 
     let child;
@@ -378,7 +379,11 @@ export function createRunner(state, deps = {}) {
       child = spawn(argv[0], argv.slice(1), {
         cwd: BRANCHES[branch],
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: env ? { ...process.env, ...env } : process.env,
+        // VERBOSE=1 makes the engine print its full numbered transcript, which
+        // the dashboard turns into the step bar. The engine's behaviour is the
+        // same; only how much it prints changes (the booking log is written
+        // either way).
+        env: { ...process.env, ...(env || {}), VERBOSE: '1' },
       });
     } catch (exc) {
       logger.error(`failed to start process ${JSON.stringify(argv)}: ${exc}`);

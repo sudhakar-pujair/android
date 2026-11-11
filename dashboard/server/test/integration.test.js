@@ -326,6 +326,9 @@ test('POST /api/start: success places TTD_* in env, never on argv', async () => 
   assert.ok(!argv.includes('alice@x.com'));
   assert.ok(!argv.some((a) => a === 'secret'));
   assert.ok(!argv.includes('--gateway') || argv[argv.indexOf('--gateway') + 1] === 'HDFC');
+  // The engine is started verbose so the dashboard can build the step bar from
+  // its numbered transcript (argv is unchanged; this is an env var).
+  assert.equal(opts.env.VERBOSE, '1');
   // Credentials present in child env.
   assert.equal(opts.env.TTD_USERNAME, 'alice@x.com');
   assert.equal(opts.env.TTD_PASSWORD, 'secret');

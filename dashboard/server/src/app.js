@@ -19,6 +19,7 @@ import { createAuthRouter } from './routes/authRoutes.js';
 import { createApiRouter } from './routes/apiRoutes.js';
 import { createStreamRouter } from './routes/streamRoutes.js';
 import { createLogRouter } from './routes/logRoutes.js';
+import { createRunRouter } from './routes/runRoutes.js';
 
 export function buildApp({ state = defaultState, deps = {} } = {}) {
   const app = express();
@@ -74,6 +75,9 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
 
   // Read-only log viewer for the Settings tab (debug logs + payment record).
   app.use('/api/logs', requireAuth, createLogRouter(deps.logs));
+
+  // Structured view of the current run (steps, quota, result) and recent runs.
+  app.use('/api', requireAuth, createRunRouter({ state, ...(deps.runs || {}) }));
 
   // API + stream routers, gated with JSON 401 when unauthenticated. This
   // includes /api/pilgrims (the one documented divergence from Flask).

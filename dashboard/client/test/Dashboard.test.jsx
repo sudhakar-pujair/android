@@ -138,25 +138,41 @@ describe('Dashboard panels and data', () => {
     );
   });
 
-  it('shows exactly one panel at a time with Configuration active on load', async () => {
+  it('shows the booking form on the page and Settings in a dialog', async () => {
     vi.stubGlobal('fetch', makeFetch());
     render(<Dashboard />);
     await screen.findByText('Booking Automation Launcher');
 
+    // The booking form is always on the page; there are no sidebar tabs.
     const configPanel = document.getElementById('tab-configuration');
     const settingsPanel = document.getElementById('tab-settings');
     expect(configPanel.hidden).toBe(false);
+    expect(screen.queryByRole('tab')).toBeNull();
+    // Settings stay in the page (so their values are readable) but the dialog
+    // is closed.
     expect(settingsPanel.hidden).toBe(true);
-    expect(screen.getByRole('tab', { name: 'Configuration' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    );
+    expect(screen.queryByRole('dialog')).toBeNull();
 
-    // There is no NTP control anywhere.
-    fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
-    expect(configPanel.hidden).toBe(true);
+    // Open it from the top bar.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(settingsPanel.hidden).toBe(false);
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    // There is no NTP control anywhere.
     expect(document.body.textContent.toLowerCase()).not.toContain('ntp');
+
+    // Esc closes it again.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(settingsPanel.hidden).toBe(true);
+  });
+
+  it('has no terminal-style output on the page', async () => {
+    vi.stubGlobal('fetch', makeFetch());
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+    expect(document.getElementById('log')).toBeNull();
+    expect(screen.queryByText('Live output')).toBeNull();
+    // The run status card is there instead, empty until the first run.
+    expect(await screen.findByText(/No run yet/)).toBeInTheDocument();
   });
 
   it('prefills retry/lead from the config values (10 and 100), not the static 5/0', async () => {

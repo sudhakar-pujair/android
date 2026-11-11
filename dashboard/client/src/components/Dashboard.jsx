@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ConfigurationPanel from './ConfigurationPanel.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
-import OutputConsole from './OutputConsole.jsx';
-import LogViewer from './LogViewer.jsx';
+import Modal from './Modal.jsx';
+import RunStatus from './RunStatus.jsx';
+import LogsPage from './LogsPage.jsx';
+import NavLink from './NavLink.jsx';
 import { getJson, postJson, postEmpty } from '../api.js';
 import { useEventStream } from '../hooks/useEventStream.js';
+import { useRunSummary } from '../hooks/useRunSummary.js';
+import { usePath, isLogsPath, HOME_PATH, LOGS_PATH } from '../router.js';
 import {
   applyThemeToBody,
   readSettings,
@@ -16,12 +20,17 @@ import {
 
 const DEFAULT_GATEWAYS = ['UNION', 'ICICI', 'HDFC'];
 
+// How long a "saved" confirmation stays on the status line.
+const SAVED_MESSAGE_MS = 3000;
+
 // The dashboard reproduces server/templates/index.html control-for-control.
 // It owns all form state and ports the template's loadConfig/refresh*/start/
 // stop/save and dirty-state logic to React.
 export default function Dashboard() {
-  // Panel tablist: 'configuration' (active on load) or 'settings'.
-  const [panel, setPanel] = useState('configuration');
+  // Settings opens as a dialog. Home and Logs are separate pages; the Dashboard
+  // stays mounted across both so a form in progress (or a run) is not lost.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const onLogs = isLogsPath(usePath());
 
   // Configuration fields.
   const [tabs, setTabs] = useState([]);
@@ -44,8 +53,8 @@ export default function Dashboard() {
   const [pilgrimsEmpty, setPilgrimsEmpty] = useState(
     'Select a sheet tab to see its pilgrims.'
   );
-  // The dashboard server machine's hostname, shown in the red box at the
-  // bottom of the Configuration panel. Fetched once on load.
+  // The dashboard server machine's hostname, shown under the title in the top
+  // bar. Fetched once on load.
   const [hostname, setHostname] = useState('');
 
   // Settings fields.
@@ -80,9 +89,30 @@ export default function Dashboard() {
 
   const branch = 'js';
 
-  const setStatusMsg = useCallback((msg, error = false) => {
+  // Show a message on the status line. With `clearAfterMs`, the message removes
+  // itself after that long (used for "saved" confirmations, which have no reason
+  // to stay on screen). Any later message cancels a pending clear, so an old
+  // timer can never wipe a newer message.
+  const statusTimerRef = useRef(null);
+  const setStatusMsg = useCallback((msg, error = false, clearAfterMs = 0) => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
     setStatus({ msg: msg || '', error: !!error });
+    if (msg && clearAfterMs > 0) {
+      statusTimerRef.current = setTimeout(() => {
+        statusTimerRef.current = null;
+        setStatus({ msg: '', error: false });
+      }, clearAfterMs);
+    }
   }, []);
+  useEffect(
+    () => () => {
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    },
+    []
+  );
 
   // Set the inline Username-field status (the message beside the label).
   // `tone` is 'info' (blue) or 'error' (red); defaults to blue.
@@ -118,7 +148,9 @@ export default function Dashboard() {
     },
     [setStatusMsg, setUsernameStatusMsg]
   );
-  const { log, reconnecting, open, close, clear, setLog } = useEventStream({
+  // The raw stream still drives "run ended" and reconnect handling; what the
+  // page SHOWS comes from the structured summary below, not from this text.
+  const { reconnecting, open, close, setLog } = useEventStream({
     onEnd: handleEnd,
   });
 
@@ -310,7 +342,7 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fetch the server hostname once on mount for the red hostname box.
+  // Fetch the server hostname once on mount for the top bar.
   useEffect(() => {
     let active = true;
     (async () => {
@@ -354,19 +386,18 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep the available-usernames dropdown fresh for peers: while the
-  // Configuration panel is mounted, poll /api/usernames on a modest interval so
-  // a lock made by another user becomes visible within a few seconds, no manual
-  // reload needed. The refresh preserves this session's own selection/lock (see
-  // refreshUsernames). Timer is cleared on unmount / when the panel hides.
+  // Keep the available-usernames dropdown fresh for peers: poll /api/usernames
+  // on a modest interval so a lock made by another user becomes visible within
+  // a few seconds, no manual reload needed. The refresh preserves this
+  // session's own selection/lock (see refreshUsernames). The booking form is
+  // always on the page now, so the timer runs for as long as the page is open.
   const USERNAME_POLL_MS = 12000;
   useEffect(() => {
-    if (panel !== 'configuration') return undefined;
     const id = setInterval(() => {
       refreshUsernames();
     }, USERNAME_POLL_MS);
     return () => clearInterval(id);
-  }, [panel, refreshUsernames]);
+  }, [refreshUsernames]);
 
   // Re-fetch the moment the user opens/focuses the username dropdown so the
   // choice they are about to make reflects the latest peer locks, without
@@ -386,21 +417,29 @@ export default function Dashboard() {
     [markDirty, refreshUpi, refreshPilgrims]
   );
 
-  // Load button: re-fetch the pilgrims for the currently selected sheet tab.
+  // Load button: re-fetch the pilgrims AND the UPI ID for the currently
+  // selected sheet tab.
   const handleLoadPilgrims = useCallback(() => {
     if (!tab) {
       setPilgrims([]);
       setPilgrimsEmpty('Select a sheet tab first, then click Load.');
+      refreshUpi(''); // no tab: clears the UPI ID and its message
       return;
     }
     refreshPilgrims(tab);
-  }, [tab, refreshPilgrims]);
+    refreshUpi(tab);
+  }, [tab, refreshPilgrims, refreshUpi]);
 
-  // Clear button: empty the pilgrims list without changing the sheet tab.
+  // Clear button: empty the pilgrims list and the UPI ID without changing the
+  // sheet tab. This only clears what the page shows; a run still reads the UPI
+  // ID and pilgrims from the sheet itself.
   const handleClearPilgrims = useCallback(() => {
-    pilgrimSeqRef.current += 1; // invalidate any in-flight load
+    pilgrimSeqRef.current += 1; // invalidate any in-flight pilgrims load
+    upiSeqRef.current += 1; // invalidate any in-flight UPI load
     setPilgrims([]);
     setPilgrimsEmpty('Pilgrims cleared. Click Load to fetch them again.');
+    setUpi('');
+    setUpiStatus('UPI ID cleared. Click Load to fetch it again.');
   }, []);
 
   const handleGatewayChange = useCallback(
@@ -543,9 +582,11 @@ export default function Dashboard() {
     try {
       const saved = saveConfigSettings({ branch, gateway });
       markClean();
+      // The confirmation clears itself after 3 seconds; a failure stays up.
       setStatusMsg(
         saved ? 'Configuration saved.' : 'Saved locally failed (storage unavailable).',
-        !saved
+        !saved,
+        saved ? SAVED_MESSAGE_MS : 0
       );
     } finally {
       setSaving(false);
@@ -559,7 +600,11 @@ export default function Dashboard() {
       continue_lead_ms: continueLead,
     });
     markClean();
-    setStatusMsg(ok ? 'Settings saved.' : 'Could not save (storage unavailable).', !ok);
+    setStatusMsg(
+      ok ? 'Settings saved.' : 'Could not save (storage unavailable).',
+      !ok,
+      ok ? SAVED_MESSAGE_MS : 0
+    );
   }, [showAadhaar, retryCount, continueLead, markClean, setStatusMsg]);
 
   // ---- Start / Stop ----
@@ -583,7 +628,7 @@ export default function Dashboard() {
       gateway,
       show_aadhaar: showAadhaar,
       // Ticket count = number of pilgrims loaded for the current sheet tab,
-      // mirroring handleBooked. The server records it in the Login Details
+      // one ticket per pilgrim. The server records it in the Login Details
       // sheet once per run (at run end), so it must be sent at Start time.
       tickets: Array.isArray(pilgrims) ? pilgrims.length : 0,
     };
@@ -662,44 +707,19 @@ export default function Dashboard() {
     }
   }, [branch, lockedUsername, username, markDirty, refreshUsernames, setUsernameStatusMsg]);
 
-  // Mark the locked username as Booked: POST /api/booked -> Apps Script sets
-  // the status column to "Booked" and clears the lock. Resets the selection
-  // and re-fetches the username list so the booked name no longer appears.
-  const handleBooked = useCallback(async () => {
-    const target = lockedUsername || username;
-    if (!target) {
-      setUsernameStatusMsg('No username is selected.', 'error');
-      return;
-    }
-    // Ticket count = number of pilgrims loaded for the current sheet tab.
-    const tickets = Array.isArray(pilgrims) ? pilgrims.length : 0;
-    if (tickets === 0) {
-      const confirmed = window.confirm(
-        'No pilgrims are loaded (ticket count will be 0). Continue marking as Booked?'
-      );
-      if (!confirmed) return;
-    }
-    try {
-      const { ok, data } = await postJson('/api/booked', {
-        branch,
-        username: target,
-        tickets,
-      });
-      if (!ok || !data || !data.ok) {
-        setUsernameStatusMsg((data && data.error) || 'Could not mark as booked.', 'error');
-        return;
-      }
-      setLockedUsername('');
-      setUsername('');
-      markDirty();
-      await refreshUsernames();
-      setUsernameStatusMsg('Username marked as Booked.', 'info');
-    } catch (err) {
-      setUsernameStatusMsg('Could not mark as booked: ' + err, 'error');
-    }
-  }, [branch, lockedUsername, username, pilgrims, markDirty, refreshUsernames, setUsernameStatusMsg]);
+  // ---- Run status + history (structured, from the server's parser) ----
+  const { run } = useRunSummary(running);
 
-  const handleClear = useCallback(() => clear(), [clear]);
+  // When a run starts, bring the Run status card into view.
+  useEffect(() => {
+    if (!running) return;
+    const el = document.getElementById('run-status');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [running]);
+
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   // Start only requires a tab selected, a username selected, and no unsaved
   // changes. It no longer requires the username to be locked first.
@@ -710,8 +730,6 @@ export default function Dashboard() {
   // Release is available only when this session actually holds a reservation
   // (or has a username selected) and no run is active.
   const releaseDisabled = running || !(lockedUsername || username);
-  // Booked is available whenever a username is selected and no run is active.
-  const bookedDisabled = running || !username;
   // Explain WHY Start is blocked.
   const startTitle = (() => {
     if (running || !startDisabled) return '';
@@ -727,17 +745,33 @@ export default function Dashboard() {
           <img className="logo-img" src="/logo.png" alt="BAL" />
           <div>
             <h1>Booking Automation Launcher</h1>
-            <p className="subtitle">Select a branch, pick a sheet, and launch a run</p>
+            <p className="subtitle hostname-box" role="status" aria-live="polite">
+              <span className="hostname-label">Hostname:</span>{' '}
+              <span className="hostname-value">{hostname || '—'}</span>
+            </p>
           </div>
         </div>
         <div className="topbar-actions">
-          <div className="hostname-box" role="status" aria-live="polite">
-            <span className="hostname-label">Hostname:</span>{' '}
-            <span className="hostname-value">{hostname || '—'}</span>
-          </div>
           <span id="pill" className={'pill ' + pill.state}>
             {pill.text}
           </span>
+          <nav className="page-nav" aria-label="Pages">
+            <NavLink to={HOME_PATH} current={!onLogs} id="nav-home">
+              Home
+            </NavLink>
+            <NavLink to={LOGS_PATH} current={onLogs} id="nav-logs">
+              Logs
+            </NavLink>
+          </nav>
+          <button
+            type="button"
+            id="open-settings"
+            className="btn-mini"
+            aria-haspopup="dialog"
+            onClick={() => setSettingsOpen(true)}
+          >
+            Settings
+          </button>
           <form method="post" action="/logout" className="logout-form">
             <button type="submit" className="btn-mini">
               Log out
@@ -746,37 +780,14 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="layout">
-        <section className="controls card">
-          <div className="tabs" role="tablist" aria-label="Panels">
-            <button
-              type="button"
-              className={'tab' + (panel === 'configuration' ? ' active' : '')}
-              id="tabbtn-configuration"
-              role="tab"
-              aria-selected={panel === 'configuration'}
-              aria-controls="tab-configuration"
-              data-panel="configuration"
-              onClick={() => setPanel('configuration')}
-            >
-              Configuration
-            </button>
-            <button
-              type="button"
-              className={'tab' + (panel === 'settings' ? ' active' : '')}
-              id="tabbtn-settings"
-              role="tab"
-              aria-selected={panel === 'settings'}
-              aria-controls="tab-settings"
-              data-panel="settings"
-              onClick={() => setPanel('settings')}
-            >
-              Settings
-            </button>
+      <main className="home" hidden={onLogs}>
+        <section className="card booking-card" aria-labelledby="booking-title">
+          <div className="card-head">
+            <h2 className="card-title" id="booking-title">
+              New booking
+            </h2>
           </div>
-
           <ConfigurationPanel
-            hidden={panel !== 'configuration'}
             tabs={tabs}
             tab={tab}
             onTabChange={handleTabChange}
@@ -804,42 +815,39 @@ export default function Dashboard() {
             lockDisabled={lockDisabled}
             onRelease={handleRelease}
             releaseDisabled={releaseDisabled}
-            onBooked={handleBooked}
-            bookedDisabled={bookedDisabled}
             usernameStatus={usernameStatus}
             startDisabled={startDisabled}
             startTitle={startTitle}
+            status={status}
           />
-
-          <SettingsPanel
-            hidden={panel !== 'settings'}
-            showAadhaar={showAadhaar}
-            onShowAadhaarChange={handleShowAadhaarChange}
-            supportsRetryCount={supportsRetryCount}
-            retryCount={retryCount}
-            onRetryCountChange={handleRetryCountChange}
-            supportsContinueLead={supportsContinueLead}
-            continueLead={continueLead}
-            onContinueLeadChange={handleContinueLeadChange}
-            theme={theme}
-            onThemeChange={handleThemeChange}
-            onSave={saveApp}
-            onKill={stop}
-            running={running}
-          />
-
-          <p id="status" className={'status' + (status.error ? ' error' : '')}>
-            {status.msg}
-          </p>
-
         </section>
 
-        {panel === 'settings' ? (
-          <LogViewer />
-        ) : (
-          <OutputConsole log={log} onClear={handleClear} onStatus={setStatusMsg} />
-        )}
+        <RunStatus run={run} />
       </main>
+
+      {/* Logs is its own page; it loads fresh each time it is opened. */}
+      {onLogs ? <LogsPage running={running} /> : null}
+
+      {/* Settings stay mounted (just hidden) so their values are always
+          available to the rest of the page. */}
+      <Modal open={settingsOpen} title="Settings" onClose={closeSettings} keepMounted>
+        <SettingsPanel
+          hidden={!settingsOpen}
+          showAadhaar={showAadhaar}
+          onShowAadhaarChange={handleShowAadhaarChange}
+          supportsRetryCount={supportsRetryCount}
+          retryCount={retryCount}
+          onRetryCountChange={handleRetryCountChange}
+          supportsContinueLead={supportsContinueLead}
+          continueLead={continueLead}
+          onContinueLeadChange={handleContinueLeadChange}
+          theme={theme}
+          onThemeChange={handleThemeChange}
+          onSave={saveApp}
+          onKill={stop}
+          running={running}
+        />
+      </Modal>
     </>
   );
 }

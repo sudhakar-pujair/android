@@ -1,0 +1,551 @@
+import React from 'react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react';
+import RunStatus from '../src/components/RunStatus.jsx';
+import RecentRuns from '../src/components/RecentRuns.jsx';
+import Modal from '../src/components/Modal.jsx';
+import Dashboard from '../src/components/Dashboard.jsx';
+
+// jsdom has no scrolling; page changes call window.scrollTo.
+window.scrollTo = () => {};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.pushState({}, '', '/'); // tests visit /logs
+});
+
+const STEP_IDS = ['signin', 'account', 'quota', 'release', 'reserve', 'book', 'payment'];
+const LABELS = ['Sign in', 'Account', 'Quota', 'Release', 'Reserve slot', 'Book', 'Payment'];
+
+function snapshot(statuses, extra = {}) {
+  return {
+    running: false,
+    startedAt: Date.UTC(2026, 10, 11, 10, 5),
+    username: 'anand091987@gmail.com',
+    bank: { name: 'ICICI', pgId: 11 },
+    orderId: null,
+    quota: { available: '0', releaseTime: '09:03:00', reporting: null, pending: '0', success: '691' },
+    countdown: null,
+    latest: '',
+    steps: STEP_IDS.map((id, i) => ({ id, label: LABELS[i], status: statuses[i], detail: '' })),
+    result: { status: 'running', title: 'Running', message: '' },
+    ...extra,
+  };
+}
+
+describe('RunStatus', () => {
+  it('shows an empty state before any run', () => {
+    render(<RunStatus run={null} />);
+    expect(screen.getByText(/No run yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  it('renders the seven steps with their state, and the rejection banner', () => {
+    const run = snapshot(['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'], {
+      steps: STEP_IDS.map((id, i) => ({
+        id,
+        label: LABELS[i],
+        status: ['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'][i],
+        detail: id === 'reserve' ? 'Won in 182 ms' : id === 'book' ? 'Rejected' : '',
+      })),
+      result: {
+        status: 'failed',
+        title: 'Booking not completed',
+        message: 'TTD says: "Cannot book as quota exceeded". No payment was started.',
+      },
+    });
+    render(<RunStatus run={run} />);
+
+    const items = within(screen.getByRole('list', { name: 'Booking progress' })).getAllByRole('listitem');
+    expect(items).toHaveLength(7);
+    expect(items[4]).toHaveTextContent('Reserve slot');
+    expect(items[4]).toHaveTextContent('Won in 182 ms');
+    expect(items[5]).toHaveTextContent('Book');
+    expect(items[5]).toHaveTextContent('(failed)');
+    expect(items[6]).toHaveTextContent('(skipped)');
+
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent('Booking not completed');
+    expect(banner).toHaveTextContent('Cannot book as quota exceeded');
+    expect(banner).toHaveTextContent('Quota 0 · release 09:03:00 · success 691');
+    expect(screen.getByText('Not booked')).toBeInTheDocument();
+
+    // The full log lives on the Logs page; the banner has no button for it.
+    expect(screen.queryByRole('button', { name: /view full log/i })).toBeNull();
+  });
+
+  it('shows the countdown and the latest message while running, with no result banner', () => {
+    const run = snapshot(['done', 'done', 'done', 'active', 'pending', 'pending', 'pending'], {
+      running: true,
+      countdown: '00:12:03',
+      latest: 'Waiting for release',
+    });
+    render(<RunStatus run={run} />);
+    expect(screen.getByRole('timer')).toHaveTextContent('00:12:03');
+    expect(screen.getByText('Now: Waiting for release')).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'View full log' })).toBeNull();
+    // the active step is marked for assistive tech
+    expect(screen.getAllByRole('listitem')[3]).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('shows the order id on success', () => {
+    const run = snapshot(['done', 'done', 'done', 'done', 'done', 'done', 'done'], {
+      orderId: 'DNI123456',
+      result: { status: 'success', title: 'Payment completed', message: 'Payment completion observed.' },
+    });
+    render(<RunStatus run={run} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Order ID: DNI123456');
+    expect(screen.getByText('Completed')).toBeInTheDocument();
+  });
+
+  it('warns (alert) when the outcome is unknown', () => {
+    const run = snapshot(['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'], {
+      result: { status: 'uncertain', title: 'Result unknown. Check TTD history', message: 'Check TTD transaction history.' },
+    });
+    render(<RunStatus run={run} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Check TTD history');
+  });
+});
+
+describe('RecentRuns', () => {
+  const runs = [
+    {
+      name: 'run-20261111-153545-218.log',
+      startedAt: '2026-11-11T15:35:45.218+05:30',
+      username: 'anand091987@gmail.com',
+      bank: 'ICICI',
+      result: { status: 'failed', title: 'Booking not completed', message: '' },
+    },
+    {
+      name: 'run-20261110-090000-001.log',
+      startedAt: '2026-11-10T09:00:00.001+05:30',
+      username: null,
+      bank: null,
+      result: { status: 'incomplete', title: 'Incomplete', message: '' },
+    },
+  ];
+
+  it('lists runs and opens the chosen log', () => {
+    const onViewLog = vi.fn();
+    render(<RecentRuns runs={runs} loading={false} onRefresh={() => {}} onViewLog={onViewLog} />);
+    const rows = screen.getAllByRole('row');
+    expect(rows).toHaveLength(3); // header + 2
+    expect(rows[1]).toHaveTextContent('anand091987@gmail.com');
+    expect(rows[1]).toHaveTextContent('ICICI');
+    expect(rows[1]).toHaveTextContent('Booking not completed');
+    expect(rows[2]).toHaveTextContent('—');
+    fireEvent.click(within(rows[2]).getByRole('button', { name: 'View log' }));
+    expect(onViewLog).toHaveBeenCalledWith('run-20261110-090000-001.log');
+  });
+
+  it('has an empty state and a Refresh button', () => {
+    const onRefresh = vi.fn();
+    render(<RecentRuns runs={[]} loading={false} onRefresh={onRefresh} onViewLog={() => {}} />);
+    expect(screen.getByText(/No runs yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(onRefresh).toHaveBeenCalled();
+  });
+});
+
+describe('Modal', () => {
+  it('renders nothing while closed (unless kept mounted), closes on Esc and backdrop', () => {
+    const onClose = vi.fn();
+    const { rerender, container } = render(
+      <Modal open={false} title="Logs" onClose={onClose}>
+        <p>inside</p>
+      </Modal>
+    );
+    expect(screen.queryByText('inside')).toBeNull();
+
+    rerender(
+      <Modal open title="Logs" onClose={onClose}>
+        <p>inside</p>
+      </Modal>
+    );
+    expect(screen.getByRole('dialog', { name: 'Logs' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.mouseDown(container.querySelector('.modal-backdrop'));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    // a click inside the dialog does not close it
+    fireEvent.mouseDown(screen.getByText('inside'));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts actions and the red X in one header row, and the X closes it', () => {
+    const onClose = vi.fn();
+    render(
+      <Modal open title="Logs" onClose={onClose} wide actions={<button type="button">Refresh</button>}>
+        <p>inside</p>
+      </Modal>
+    );
+    const head = document.querySelector('.modal-head');
+    expect([...head.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Refresh', '✕']);
+    expect(document.querySelector('.modal.wide')).not.toBeNull();
+    expect(document.querySelector('.modal-backdrop.wide')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Logs' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keepMounted keeps children in the page, hidden', () => {
+    render(
+      <Modal open={false} title="Settings" onClose={() => {}} keepMounted>
+        <p>kept</p>
+      </Modal>
+    );
+    expect(screen.getByText('kept', { hidden: true })).toBeInTheDocument();
+    expect(document.querySelector('.modal-backdrop').hidden).toBe(true);
+  });
+});
+
+describe('Dashboard home page', () => {
+  const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+
+  function fetchWith(runBody, runsBody) {
+    return vi.fn(async (url) => {
+      if (url.startsWith('/api/config/js')) {
+        return json({ tabs: ['A1'], gateways: ['ICICI'], payment_gateway: 'ICICI', supports_retry_count: true, supports_continue_lead: true });
+      }
+      if (url.startsWith('/api/usernames/js')) return json({ usernames: [] });
+      if (url.startsWith('/api/hostname')) return json({ hostname: 'Mac' });
+      if (url === '/api/run') return json(runBody);
+      if (url === '/api/runs') return json(runsBody);
+      if (url === '/api/logs') {
+        return json({
+          booking: [{ name: 'run-1.log', size: 5, mtimeMs: 1 }],
+          debug: [{ name: 'run-20261111-153545-218.log', size: 2048, mtimeMs: 2 }],
+          payment: [{ name: 'srivani-payment.json', size: 300, mtimeMs: 3 }],
+        });
+      }
+      const logFile = /^\/api\/logs\/(booking|debug|payment)\/(.+)$/.exec(url);
+      if (logFile) {
+        const [, kind, name] = logFile;
+        const text = kind === 'booking' ? 'FULL LOG TEXT' : `${kind.toUpperCase()} CONTENTS of ${decodeURIComponent(name)}`;
+        return json({ name: decodeURIComponent(name), kind, size: 5, mtimeMs: 1, truncated: false, text });
+      }
+      return json({});
+    });
+  }
+
+  const failedRun = () =>
+    snapshot(['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'], {
+      result: {
+        status: 'failed',
+        title: 'Booking not completed',
+        message: 'TTD says: "Cannot book as quota exceeded". No payment was started.',
+      },
+    });
+  const oneRun = {
+    runs: [
+      {
+        name: 'run-1.log',
+        startedAt: '2026-11-11T15:35:45.218+05:30',
+        username: 'anand091987@gmail.com',
+        bank: 'ICICI',
+        result: { status: 'failed', title: 'Booking not completed', message: '' },
+      },
+    ],
+  };
+
+  it('home shows the last run, with no Recent runs and no View full log', async () => {
+    vi.stubGlobal('fetch', fetchWith(failedRun(), oneRun));
+    render(<Dashboard />);
+
+    expect(await screen.findByRole('list', { name: 'Booking progress' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot book as quota exceeded');
+    expect(document.getElementById('log')).toBeNull();
+    expect(screen.queryByRole('button', { name: /view full log/i })).toBeNull();
+    // Recent runs moved to the Logs page.
+    expect(screen.queryByText('Recent runs')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The page links are in the top bar, Home is current.
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/logs');
+  });
+
+  it('shows the hostname under the title, in place of the old tagline', async () => {
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+
+    expect(screen.queryByText(/Set up a booking, press Start/)).toBeNull();
+    await waitFor(() => expect(document.querySelector('.brand')).toHaveTextContent('Hostname: Mac'));
+    // shown once, under the title, and no longer among the buttons on the right
+    expect(document.querySelectorAll('.hostname-box')).toHaveLength(1);
+    expect(document.querySelector('.topbar-actions').textContent).not.toContain('Hostname');
+  });
+
+  it('keeps the dropdowns, Lock/Release and Save/Stop/Start in one controls row, with no Booked button', async () => {
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+
+    expect(document.getElementById('booked')).toBeNull();
+    expect(screen.queryByRole('button', { name: /booked/i })).toBeNull();
+
+    const row = document.querySelector('.booking-controls');
+    for (const id of ['tab', 'gateway', 'username', 'lock', 'release', 'save-settings', 'stop', 'start']) {
+      expect(row.contains(document.getElementById(id)), id).toBe(true);
+    }
+    // Lock / Release come before Save / Stop / Start, right beside each other.
+    const order = [...row.querySelectorAll('select, button')].map((el) => el.id);
+    expect(order).toEqual(['tab', 'gateway', 'username', 'lock', 'release', 'save-settings', 'stop', 'start']);
+  });
+
+  // A fetch stub for the Load / Clear tests. `upi()` is read on every request so
+  // a test can change what the sheet returns; `beforeUpi(n)` can delay the nth
+  // UPI request.
+  function stubLoadClear({ upi, beforeUpi = async () => {}, usernames = [] }) {
+    const calls = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        calls.push(url);
+        if (url.startsWith('/api/config/js')) {
+          return json({ tabs: ['A1'], gateways: ['ICICI', 'HDFC'], payment_gateway: 'ICICI', supports_retry_count: true, supports_continue_lead: true });
+        }
+        if (url.startsWith('/api/usernames/js')) return json({ usernames });
+        if (url.startsWith('/api/upi/js')) {
+          const n = calls.filter((u) => u.startsWith('/api/upi/js')).length;
+          await beforeUpi(n);
+          return json({ upi_vpa: upi() });
+        }
+        if (url.startsWith('/api/pilgrims/js')) {
+          return json({ pilgrims: [{ name: 'S RAJESWARI', gender: 'F', age: 57, id_proof_number: '1' }] });
+        }
+        if (url === '/api/run') return json({ steps: [], result: { status: 'idle' } });
+        if (url === '/api/runs') return json({ runs: [] });
+        return json({});
+      })
+    );
+    return { upiRequests: () => calls.filter((u) => u.startsWith('/api/upi/js')).length };
+  }
+
+  it('Load and Clear work on the UPI ID as well as the pilgrims', async () => {
+    let upiValue = 'first@upi';
+    const { upiRequests } = stubLoadClear({ upi: () => upiValue });
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    const upiEl = () => document.getElementById('upi');
+
+    // No tab yet: Load asks for a tab, shows no UPI ID and sends no UPI request.
+    fireEvent.click(document.getElementById('load-pilgrims'));
+    expect(upiEl().textContent).toBe('-----');
+    expect(screen.getByText(/Select a sheet tab first/)).toBeInTheDocument();
+    expect(upiRequests()).toBe(0);
+
+    // Choosing a tab loads both, as before.
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    await waitFor(() => expect(upiEl().textContent).toBe('first@upi'));
+    await screen.findByText('S RAJESWARI');
+    expect(upiRequests()).toBe(1);
+
+    // Clear empties both.
+    fireEvent.click(document.getElementById('clear-pilgrims'));
+    expect(upiEl().textContent).toBe('-----');
+    expect(screen.queryByText('S RAJESWARI')).toBeNull();
+    expect(document.getElementById('upi-status').textContent).toMatch(/UPI ID cleared/);
+
+    // Load fetches both again and picks up the latest value from the sheet.
+    upiValue = 'second@upi';
+    fireEvent.click(document.getElementById('load-pilgrims'));
+    await waitFor(() => expect(upiEl().textContent).toBe('second@upi'));
+    await screen.findByText('S RAJESWARI');
+    expect(upiRequests()).toBe(2);
+    expect(document.getElementById('upi-status').textContent).toBe('');
+  });
+
+  it('a slow UPI load that finishes after Clear does not bring the UPI ID back', async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { upiRequests } = stubLoadClear({
+      upi: () => 'late@upi',
+      beforeUpi: async (n) => {
+        if (n === 2) await gate; // hold the second request (the Load click)
+      },
+    });
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    await waitFor(() => expect(document.getElementById('upi').textContent).toBe('late@upi'));
+
+    fireEvent.click(document.getElementById('load-pilgrims'));
+    await waitFor(() => expect(upiRequests()).toBe(2));
+    fireEvent.click(document.getElementById('clear-pilgrims'));
+    release(); // the old request now finishes
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(document.getElementById('upi').textContent).toBe('-----');
+    expect(document.getElementById('upi-status').textContent).toMatch(/UPI ID cleared/);
+  });
+
+  // Select a tab and username so Save is allowed. Uses real timers; the tests
+  // switch to fake ones only for the part that is about time.
+  async function readyToSave() {
+    stubLoadClear({ upi: () => 'u@upi', usernames: ['a@x.com'] });
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'a@x.com' })).toBeInTheDocument());
+    fireEvent.change(document.getElementById('username'), { target: { value: 'a@x.com' } });
+  }
+
+  it('"Configuration saved." disappears after 3 seconds', async () => {
+    await readyToSave();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(document.getElementById('save-settings'));
+      const status = document.getElementById('status');
+      expect(status.textContent).toBe('Configuration saved.');
+      act(() => {
+        vi.advanceTimersByTime(2900);
+      });
+      expect(status.textContent).toBe('Configuration saved.'); // still showing
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(status.textContent).toBe(''); // gone after 3 s
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('"Settings saved." clears itself the same way', async () => {
+    await readyToSave();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(document.getElementById('save-app-settings'));
+      const status = document.getElementById('status');
+      expect(status.textContent).toBe('Settings saved.');
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(status.textContent).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an old 3-second timer never wipes a newer message', async () => {
+    await readyToSave();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(document.getElementById('save-settings'));
+      expect(document.getElementById('status').textContent).toBe('Configuration saved.');
+      // Edit something right away: the "unsaved changes" warning replaces it.
+      fireEvent.change(document.getElementById('gateway'), { target: { value: 'HDFC' } });
+      const warning = document.getElementById('status').textContent;
+      expect(warning).toMatch(/Unsaved changes/);
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(document.getElementById('status').textContent).toBe(warning); // not cleared
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failed save stays on screen (only confirmations clear themselves)', async () => {
+    await readyToSave();
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage unavailable');
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(document.getElementById('save-settings'));
+      const status = document.getElementById('status');
+      expect(status.textContent).toMatch(/storage unavailable/);
+      expect(status.className).toMatch(/error/);
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(status.textContent).toMatch(/storage unavailable/);
+    } finally {
+      vi.useRealTimers();
+      spy.mockRestore();
+    }
+  });
+
+  it('Logs is its own page: three panels, each log opens in a popup, and a way back home', async () => {
+    vi.stubGlobal('fetch', fetchWith(failedRun(), oneRun));
+    render(<Dashboard />);
+    await screen.findByRole('list', { name: 'Booking progress' });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Logs' }));
+    expect(window.location.pathname).toBe('/logs');
+    expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+
+    // Recent runs, Debug logs and the Payment log are panels in the same style.
+    expect(await screen.findByText('Recent runs')).toBeInTheDocument();
+    expect(screen.getByText('Debug logs')).toBeInTheDocument();
+    expect(screen.getByText('Payment log')).toBeInTheDocument();
+    // No viewer card on the page, and nothing is open until you ask for it.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('pre.log-view')).toBeNull();
+
+    // The home form is hidden, not destroyed, so a form in progress survives.
+    const form = document.getElementById('tab-configuration');
+    expect(form.closest('main').hidden).toBe(true);
+
+    // A recent run's "View log" opens its log in a popup.
+    const runRow = screen.getByText('anand091987@gmail.com').closest('tr');
+    fireEvent.click(within(runRow).getByRole('button', { name: 'View log' }));
+    let dialog = await screen.findByRole('dialog', { name: 'run-1.log' });
+    await waitFor(() => expect(within(dialog).getByLabelText('Contents of run-1.log')).toHaveTextContent('FULL LOG TEXT'));
+
+    // Refresh and the red X share one header row: Refresh first, X last.
+    const headButtons = within(dialog.querySelector('.modal-head')).getAllByRole('button');
+    expect(headButtons.map((b) => b.textContent)).toEqual(['Refresh', '✕']);
+    expect(headButtons[1]).toHaveAttribute('aria-label', 'Close run-1.log');
+    expect(within(dialog).queryByText('Close')).toBeNull(); // no text "Close" button any more
+    // Refresh re-reads the file.
+    const reads = () =>
+      globalThis.fetch.mock.calls.filter(([u]) => u === '/api/logs/booking/run-1.log').length;
+    const before = reads();
+    fireEvent.click(headButtons[0]);
+    await waitFor(() => expect(reads()).toBe(before + 1));
+
+    // The X closes the popup.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close run-1.log' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Debug logs: a table of files; "View log" opens that file.
+    const debugRow = (await screen.findByText('run-20261111-153545-218.log')).closest('tr');
+    expect(debugRow).toHaveTextContent('2.0 KB');
+    fireEvent.click(within(debugRow).getByRole('button', { name: 'View log' }));
+    dialog = await screen.findByRole('dialog', { name: 'run-20261111-153545-218.log' });
+    await waitFor(() => expect(dialog).toHaveTextContent('DEBUG CONTENTS of run-20261111-153545-218.log'));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Payment log: same.
+    const payRow = screen.getByText('srivani-payment.json').closest('tr');
+    fireEvent.click(within(payRow).getByRole('button', { name: 'View log' }));
+    dialog = await screen.findByRole('dialog', { name: 'srivani-payment.json' });
+    await waitFor(() => expect(dialog).toHaveTextContent('PAYMENT CONTENTS of srivani-payment.json'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close srivani-payment.json' }));
+
+    // Back home.
+    fireEvent.click(screen.getByRole('link', { name: 'Home' }));
+    expect(window.location.pathname).toBe('/');
+    expect(screen.queryByText('Recent runs')).toBeNull();
+    expect(form.closest('main').hidden).toBe(false);
+  });
+
+  it('opens straight on the Logs page for a direct visit to /logs', async () => {
+    window.history.pushState({}, '', '/logs');
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    expect(await screen.findByText('Recent runs')).toBeInTheDocument();
+    expect(screen.getByText(/No runs yet/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+    // (the stub lists one debug and one payment file, so those panels have rows)
+    expect(await screen.findByText('srivani-payment.json')).toBeInTheDocument();
+  });
+});

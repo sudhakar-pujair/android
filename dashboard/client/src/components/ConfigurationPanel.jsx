@@ -1,13 +1,13 @@
 import React from 'react';
 import PilgrimList from './PilgrimList.jsx';
 
-// Configuration panel mirroring #tab-configuration in index.html:
-// Sheet tab / Bank / Username selects, a read-only UPI display with a
-// Copy button and status hint, the Save / Stop / Start actions, and the
-// pilgrims list. All state is lifted into Dashboard; this component is the
-// presentation + wiring layer.
+// The "New booking" form on the home page. One controls row holds the three
+// dropdowns, Lock / Release, and Save / Stop / Start booking, all the same
+// height and sitting on one baseline (they wrap onto a second row on a narrow
+// screen). Messages, the UPI ID and the pilgrims follow underneath.
+// All state is lifted into Dashboard; this component is the presentation +
+// wiring layer. Element ids are unchanged from the earlier layouts.
 export default function ConfigurationPanel({
-  hidden,
   tabs,
   tab,
   onTabChange,
@@ -35,28 +35,19 @@ export default function ConfigurationPanel({
   lockDisabled,
   onRelease,
   releaseDisabled,
-  onBooked,
-  bookedDisabled,
   usernameStatus,
   startDisabled,
   startTitle,
+  status,
 }) {
+  const pilgrimCount = Array.isArray(pilgrims) ? pilgrims.length : 0;
+
   return (
-    <div
-      className={'tab-panel' + (hidden ? '' : ' active')}
-      id="tab-configuration"
-      role="tabpanel"
-      aria-labelledby="tabbtn-configuration"
-      hidden={hidden}
-    >
-      <div className="field-row select-row">
-        <div className="field">
+    <div id="tab-configuration" className="booking-form">
+      <div className="booking-controls">
+        <div className="field field-tab">
           <label htmlFor="tab">Sheet tab</label>
-          <select
-            id="tab"
-            value={tab}
-            onChange={(e) => onTabChange(e.target.value)}
-          >
+          <select id="tab" value={tab} onChange={(e) => onTabChange(e.target.value)}>
             <option value="" disabled>
               Select sheet
             </option>
@@ -67,7 +58,8 @@ export default function ConfigurationPanel({
             ))}
           </select>
         </div>
-        <div className="field select-bank">
+
+        <div className="field field-bank">
           <label htmlFor="gateway">Bank</label>
           <select
             id="gateway"
@@ -81,7 +73,8 @@ export default function ConfigurationPanel({
             ))}
           </select>
         </div>
-        <div className="field select-username">
+
+        <div className="field field-username">
           <label htmlFor="username">Username</label>
           <select
             id="username"
@@ -101,10 +94,8 @@ export default function ConfigurationPanel({
             ))}
           </select>
         </div>
-      </div>
 
-      <div className="field">
-        <div className="upi-row username-row">
+        <div className="control-group account-actions">
           <button
             id="lock"
             type="button"
@@ -123,33 +114,61 @@ export default function ConfigurationPanel({
           >
             🔓 Release
           </button>
+        </div>
+
+        <div className="control-group run-actions">
           <button
-            id="booked"
+            id="save-settings"
             type="button"
-            className="btn-mini btn-booked"
-            disabled={bookedDisabled}
-            title={bookedDisabled ? 'Select a username first' : 'Mark this username as Booked'}
-            onClick={onBooked}
+            className="btn btn-ghost"
+            disabled={saving}
+            title={saving ? 'Saving…' : ''}
+            onClick={onSave}
           >
-            ✅ Booked
+            {saving ? '… Saving' : '💾 Save'}
           </button>
-          <span
-            id="username-status"
-            className={
-              'inline-status ' +
-              (usernameStatus && usernameStatus.tone === 'error' ? 'error' : 'info')
-            }
-            role="status"
-            aria-live="polite"
+          <button
+            id="stop"
+            type="button"
+            className="btn btn-ghost"
+            disabled={!running}
+            onClick={onStop}
           >
-            {usernameStatus ? usernameStatus.msg : ''}
-          </span>
+            ■ Stop
+          </button>
+          <button
+            id="start"
+            type="button"
+            className="btn btn-primary btn-start"
+            disabled={startDisabled}
+            title={startTitle}
+            onClick={onStart}
+          >
+            ▶ Start booking
+          </button>
         </div>
       </div>
 
-      <div className="field">
+      <div className="booking-messages">
+        <span
+          id="username-status"
+          className={
+            'inline-status ' +
+            (usernameStatus && usernameStatus.tone === 'error' ? 'error' : 'info')
+          }
+          role="status"
+          aria-live="polite"
+        >
+          {usernameStatus ? usernameStatus.msg : ''}
+        </span>
+        <p id="status" className={'status' + (status && status.error ? ' error' : '')}>
+          {status ? status.msg : ''}
+        </p>
+      </div>
+
+      <div className="upi-line">
         <div className="upi-row">
-          <label className="upi-label">UPI ID:</label>
+          <span className="upi-label">UPI ID:</span>
           <span id="upi" className="upi-value">
             {upi || '-----'}
           </span>
@@ -162,57 +181,36 @@ export default function ConfigurationPanel({
         </small>
       </div>
 
-      <div className="actions">
-        <button
-          id="save-settings"
-          type="button"
-          className="btn btn-ghost btn-compact"
-          disabled={saving}
-          title={saving ? 'Saving…' : ''}
-          onClick={onSave}
-        >
-          {saving ? '… Saving' : '💾 Save'}
-        </button>
-        <button
-          id="load-pilgrims"
-          type="button"
-          className="btn btn-ghost btn-compact"
-          title="Reload pilgrims for the selected sheet tab"
-          onClick={onLoadPilgrims}
-        >
-          🔄 Load
-        </button>
-        <button
-          id="clear-pilgrims"
-          type="button"
-          className="btn btn-ghost btn-compact"
-          title="Clear the pilgrims list"
-          onClick={onClearPilgrims}
-        >
-          🧹 Clear
-        </button>
-        <button
-          id="stop"
-          type="button"
-          className="btn btn-ghost btn-compact"
-          disabled={!running}
-          onClick={onStop}
-        >
-          ■ Stop
-        </button>
-        <button
-          id="start"
-          type="button"
-          className="btn btn-primary btn-compact"
-          disabled={startDisabled}
-          title={startTitle}
-          onClick={onStart}
-        >
-          ▶ Start
-        </button>
-      </div>
-
-      <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
+      <section className="pilgrims-box" aria-labelledby="pilgrims-title">
+        <div className="pilgrims-head">
+          <h3 className="group-title" id="pilgrims-title">
+            Pilgrims
+            <span className="pilgrim-count" id="pilgrim-count">
+              {pilgrimCount > 0 ? ` (${pilgrimCount})` : ''}
+            </span>
+          </h3>
+          <span className="spacer" />
+          <button
+            id="load-pilgrims"
+            type="button"
+            className="btn-mini"
+            title="Reload the pilgrims and the UPI ID for the selected sheet tab"
+            onClick={onLoadPilgrims}
+          >
+            🔄 Load
+          </button>
+          <button
+            id="clear-pilgrims"
+            type="button"
+            className="btn-mini"
+            title="Clear the pilgrims list and the UPI ID"
+            onClick={onClearPilgrims}
+          >
+            🧹 Clear
+          </button>
+        </div>
+        <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
+      </section>
     </div>
   );
 }

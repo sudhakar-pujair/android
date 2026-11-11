@@ -50,6 +50,10 @@ export class RunSummary {
     this.clockOffsetMs = null;
     this.quotaOpenGapMs = null;
     this.countdown = null;
+    // "Remaining Time" as the TTD page shows it: the live countdown while
+    // waiting, and N/A whenever there is nothing to count down (the release
+    // time has passed, or the server gave none).
+    this.remaining = null;
     this.latest = '';
     this.running = false;
     this.exitCode = null;
@@ -131,6 +135,7 @@ export class RunSummary {
     const tick = /^Remaining Time (\d\d:\d\d:\d\d)\b/.exec(trimmed);
     if (tick) {
       this.countdown = tick[1];
+      this.remaining = tick[1];
       this._advance('release');
       this._set('release', 'active', `Opens in ${tick[1]}`);
       return;
@@ -249,18 +254,22 @@ export class RunSummary {
       if (!this.quota.releaseTime) this.quota.releaseTime = m[1];
       if (m[2]) {
         this.countdown = m[2];
+        this.remaining = m[2];
         this._set('release', 'active', `Opens in ${m[2]}`);
       } else {
+        this.remaining = 'N/A';
         this._set('release', 'active', `Opened ${m[3]} ago`);
       }
       return undefined;
     }
     if (/^Scheduled \/dms\/continue start has already arrived/.test(body)) {
       this.countdown = null;
+      this.remaining = 'N/A';
       this._set('release', 'done', 'Already open');
       return undefined;
     }
     if (/^Remaining Time N\/A/.test(body)) {
+      this.remaining = 'N/A';
       this._advance('release');
       this._set('release', 'active', 'Waiting for quota to open');
       return undefined;
@@ -276,6 +285,7 @@ export class RunSummary {
     }
     if (/^Fetching fresh quota snapshot at release time/.test(body)) {
       this.countdown = null;
+      this.remaining = 'N/A';
       const r = this._step('release');
       if (r.status !== 'failed') {
         r.status = 'done';
@@ -514,6 +524,7 @@ export class RunSummary {
       clockOffsetMs: this.clockOffsetMs,
       quotaOpenGapMs: this.quotaOpenGapMs,
       countdown: this.countdown,
+      remaining: this.remaining,
       latest: this.latest,
       steps: this.steps.map((s) => ({ ...s })),
       result: { ...this.result },

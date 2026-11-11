@@ -336,3 +336,44 @@ test('GET /api/run and /api/runs', async () => {
   empty.use('/api', createRunRouter({ state, logRoot: () => '/nonexistent/zz' }));
   assert.deepEqual((await request(empty).get('/api/runs')).body, { runs: [] });
 });
+
+test('a later quota snapshot (the one fetched 30 s before release) replaces the earlier numbers', () => {
+  const s = new RunSummary();
+  const feed = (text) => text.split('\n').forEach((line) => s.feed(line));
+  feed(
+    '[03] 10:00:01.000 [prep 3/7] Available quota check...\n' +
+      'Available Quota (Current Day): 0 | Quota Release Time: 09:03:00 | Reporting Time: N/A | Payment Pending: 0 | Success: 691'
+  );
+  assert.equal(s.snapshot().quota.available, '0');
+  feed(
+    '     30 s to release: fetching live quota snapshot from server...\n' +
+      'Available Quota (Current Day): 5 | Quota Release Time: 09:03:00 | Reporting Time: 09:00 | Payment Pending: 2 | Success: 700'
+  );
+  assert.deepEqual(s.snapshot().quota, {
+    available: '5',
+    releaseTime: '09:03:00',
+    reporting: '09:00',
+    pending: '2',
+    success: '700',
+  });
+});
+
+test('remaining time follows the countdown, then is N/A once the release has passed or when the server gives no release time', () => {
+  const feed = (s, text) => text.split('\n').forEach((line) => s.feed(line));
+  const a = new RunSummary();
+  feed(a, '     Remaining Time 00:00:41 (release 09:03:00 IST)');
+  assert.equal(a.snapshot().remaining, '00:00:41');
+  feed(a, '     Remaining Time 00:00:40 (release 09:03:00 IST)');
+  assert.equal(a.snapshot().remaining, '00:00:40');
+  feed(a, 'Fetching fresh quota snapshot at release time...');
+  assert.equal(a.snapshot().remaining, 'N/A');
+  assert.equal(a.snapshot().countdown, null);
+  // a run that starts after the release time has already passed
+  const c = new RunSummary();
+  feed(c, 'Scheduled /dms/continue start has already arrived; firing now.');
+  assert.equal(c.snapshot().remaining, 'N/A');
+  const b = new RunSummary();
+  assert.equal(b.snapshot().remaining, null); // nothing reported yet
+  feed(b, 'Remaining Time N/A (server did not report a quota release time); not waiting.');
+  assert.equal(b.snapshot().remaining, 'N/A');
+});

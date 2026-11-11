@@ -74,7 +74,7 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
   app.use(createAuthRouter({ serveShell }));
 
   // Read-only log viewer for the Settings tab (debug logs + payment record).
-  app.use('/api/logs', requireAuth, createLogRouter(deps.logs));
+  app.use('/api/logs', requireAuth, createLogRouter({ isRunning: () => !!state.running, ...(deps.logs || {}) }));
 
   // Structured view of the current run (steps, quota, result) and recent runs.
   app.use('/api', requireAuth, createRunRouter({ state, ...(deps.runs || {}) }));

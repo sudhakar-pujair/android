@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getJson } from '../api.js';
 
 // Read-only log viewer. Shown in the main (right-hand) card while the Settings
-// tab is open, in place of Live output. Two sources, both served by /api/logs
+// tab is open, in place of Live output. Three sources, all served by /api/logs
 // (secrets are masked server-side):
+//   booking  per-run booking transcript (logs/booking/run-<timestamp>.log)
 //   debug    per-run network debug logs (logs/debug/run-<timestamp>.log)
 //   payment  the srivani-payment record (live marker + archived copies)
 const KINDS = [
+  { value: 'booking', label: 'Booking logs', empty: 'No booking logs yet. They appear after a run.' },
   { value: 'debug', label: 'Debug logs', empty: 'No debug logs yet. They appear after a run.' },
   { value: 'payment', label: 'Payment log', empty: 'No payment record yet. It appears once a payment starts.' },
 ];
@@ -30,8 +32,8 @@ function formatWhen(ms) {
 // Loads the file lists once on mount (the card only exists while Settings is
 // showing) and again on Refresh.
 export default function LogViewer() {
-  const [kind, setKind] = useState('debug');
-  const [lists, setLists] = useState({ debug: [], payment: [] });
+  const [kind, setKind] = useState('booking');
+  const [lists, setLists] = useState({ booking: [], debug: [], payment: [] });
   const [file, setFile] = useState('');
   const [content, setContent] = useState(EMPTY);
   const [msg, setMsg] = useState('');
@@ -77,7 +79,11 @@ export default function LogViewer() {
         setMsg((data && data.error) || 'Could not load the log list.');
         return;
       }
-      setLists({ debug: data.debug || [], payment: data.payment || [] });
+      setLists({
+        booking: data.booking || [],
+        debug: data.debug || [],
+        payment: data.payment || [],
+      });
       const files = data[nextKind] || [];
       const name =
         preferred && files.some((f) => f.name === preferred)
@@ -98,7 +104,7 @@ export default function LogViewer() {
   );
 
   useEffect(() => {
-    load('debug', '');
+    load('booking', '');
     // Invalidate any in-flight request if the card goes away (tab switch).
     return () => {
       seq.current += 1;

@@ -1,10 +1,11 @@
 /**
  * Read-only log viewer API for the Settings tab.
  *
- *   GET /api/logs               -> { debug: [file...], payment: [file...] }
+ *   GET /api/logs               -> { booking: [file...], debug: [...], payment: [...] }
  *   GET /api/logs/:kind/:name   -> { name, kind, size, mtimeMs, truncated, text }
  *
  * Kinds:
+ *   booking  <logRoot>/booking/*.log            per-run booking transcript
  *   debug    <logRoot>/debug/*.log              per-run network debug logs
  *   payment  srivani-payment*.json in the engine dir (live marker) and in
  *            <logRoot>/srivani-log/ (archived markers)
@@ -38,6 +39,11 @@ export function defaultLogRoot() {
 }
 
 const KINDS = {
+  booking: {
+    label: 'Booking logs',
+    dirs: ({ logRoot }) => [path.join(logRoot, 'booking')],
+    pattern: /\.log$/,
+  },
   debug: {
     label: 'Debug logs',
     dirs: ({ logRoot }) => [path.join(logRoot, 'debug')],

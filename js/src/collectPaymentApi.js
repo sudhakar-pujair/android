@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { URL } from 'node:url';
+import { fileOnly } from './log.js';
 
 const MAX_BODY = 1_000_000;
 const MAX_EVENTS = 2000;
@@ -433,10 +434,16 @@ export class RunCapture {
         try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
       }
     }
-    process.stdout.write(
+    // An empty capture (no requests, no payment candidates) is just noise on the
+    // console; it still goes to the booking log. Show it when it has content.
+    const savedLine =
       `API capture saved: ${this.path} (${this.events.length} requests; ` +
-        `${report.candidates.length} payment candidates).\n`
-    );
+      `${report.candidates.length} payment candidates).\n`;
+    if (report.candidates.length > 0) {
+      process.stdout.write(savedLine);
+    } else {
+      fileOnly(() => process.stdout.write(savedLine));
+    }
   }
 }
 

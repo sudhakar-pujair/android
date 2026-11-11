@@ -22,7 +22,7 @@
  */
 
 import dns from 'node:dns/promises';
-import { ok } from './log.js';
+import { ok, detail } from './log.js';
 
 // ---------------------------------------------------------------------------
 // Known hostnames
@@ -104,7 +104,7 @@ export async function prefetchAll() {
   });
 
   if (warmed.length > 0) {
-    ok(`DNS resolver warmed for: ${warmed.join(', ')}.`);
+    detail(`DNS resolver warmed for: ${warmed.join(', ')}.`);
   }
   if (failed.length > 0) {
     ok(`DNS warm-up could not reach: ${failed.join(', ')} (will use per-request DNS).`);

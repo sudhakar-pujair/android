@@ -17,7 +17,7 @@
 
 import https from 'node:https';
 import { BookingError, UncertainResult } from './errors.js';
-import { step, ok } from './log.js';
+import { step, ok, stepDetail, printBookingResponse, responseSummary } from './log.js';
 import { applyDnsCache } from './dns.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
 
@@ -612,14 +612,14 @@ export class Client {
         won = true;
         // Abort all other in-flight requests.
         abortOthers(idx);
-        step(`/dms/continue racer ${idx + 1} WON in ${elapsedMs} ms.`);
+        stepDetail(`/dms/continue racer ${idx + 1} WON in ${elapsedMs} ms.`);
         return { success: true, data };
       }
 
       return { success: false, reason: 'no usable nonce', status: res.status, body: rawBody, elapsedMs };
     };
 
-    step(
+    stepDetail(
       `Racing ${count} concurrent /dms/continue requests ` +
         `(per-request timeout ${perRequestTimeout}s)...`
     );
@@ -707,7 +707,7 @@ export class Client {
     }
 
     if (traceTiming) {
-      step(`Starting ${method.toUpperCase()} ${path} (attempt ${attempt + 1}; local IST)...`);
+      stepDetail(`Starting ${method.toUpperCase()} ${path} (attempt ${attempt + 1}; local IST)...`);
     }
 
     const t0 = Date.now() / 1000;
@@ -737,7 +737,7 @@ export class Client {
     const { status } = res;
 
     if (traceTiming) {
-      step(
+      stepDetail(
         `${method.toUpperCase()} ${path} (attempt ${attempt + 1}): ` +
           `response received, HTTP ${status}; elapsed ${((t1 - t0) * 1000).toFixed(1)} ms (local IST).`
       );
@@ -753,19 +753,24 @@ export class Client {
           bodyText = res.body ? res.body.toString('utf8').trim() : '';
         } catch { bodyText = ''; }
 
-        // Print the raw TTD response in the same styled block as a success.
-        process.stdout.write('---------------------------------------------------------------\n\n');
-        process.stdout.write('BOOKING RESPONSE (srivani-response):\n\n');
+        // Print the raw TTD response in the same styled block as a success
+        // (full block in the booking log; one line on the console when the
+        // body is a plain rejection message).
+        let shown;
+        let summary = null;
         if (bodyText) {
           try {
-            process.stdout.write(JSON.stringify(JSON.parse(bodyText), null, 2) + '\n\n');
+            const parsed = JSON.parse(bodyText);
+            shown = JSON.stringify(parsed, null, 2);
+            summary = responseSummary(parsed);
           } catch {
-            process.stdout.write(bodyText + '\n\n');
+            shown = bodyText;
+            summary = responseSummary(bodyText);
           }
         } else {
-          process.stdout.write(`(no body; HTTP ${status})\n\n`);
+          shown = `(no body; HTTP ${status})`;
         }
-        process.stdout.write('---------------------------------------------------------------\n');
+        printBookingResponse(shown, summary);
 
         // If the body says the quota is exhausted / booking closed, surface a
         // clear "cannot book" message. Otherwise keep the uncertain warning.

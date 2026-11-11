@@ -18,7 +18,11 @@ import {
   UNCERTAIN_BOOKING_CONN,
   UNCERTAIN_BOOKING_HTTP,
 } from './errors.js';
-import { step, ok, logRoot, nowIstIso } from './log.js';
+import {
+  step, ok, detail, stepDetail, fileOnly, consoleOnly, conciseLine, isVerbose, setVerbose,
+  installConsoleTee, startBookingLog, printBookingResponse, responseSummary,
+  logRoot, nowIstIso,
+} from './log.js';
 import { Client } from './http.js';
 import { RunCapture } from './collectPaymentApi.js';
 import { prefetchAll, applyDnsCache } from './dns.js';
@@ -448,7 +452,14 @@ function printPilgrims(payload, revealAadhaar = false) {
   }
 }
 
-function printQuotaSnapshot(summary) {
+// `quiet`: used on the submit path, where the console gets one compact summary
+// (printQuotaSummary) instead of a snapshot at every stage; the full snapshot
+// still goes to the booking log.
+function printQuotaSnapshot(summary, { quiet = false } = {}) {
+  if (quiet) {
+    fileOnly(() => printQuotaSnapshot(summary));
+    return;
+  }
   const val = (key) => {
     const v = summary[key];
     if (v === null || v === undefined || (typeof v === 'string' && !v.trim())) return 'N/A';
@@ -465,6 +476,32 @@ function printQuotaSnapshot(summary) {
   process.stdout.write(sep + '\n');
   process.stdout.write(line + '\n');
   process.stdout.write(sep + '\n');
+}
+
+/**
+ * Compact console block: the quota snapshot plus the selected bank. Console
+ * only (the booking log has the full snapshot); skipped in verbose mode.
+ */
+function printQuotaSummary(summary, bankName) {
+  const val = (key) => {
+    const v = summary[key];
+    if (v === null || v === undefined || (typeof v === 'string' && !v.trim())) return 'N/A';
+    return String(v);
+  };
+  const row = (label, value) => `${label.padEnd(30)}: ${value}`;
+  const title = 'SRIVANI quota summary:';
+  conciseLine(
+    [
+      title,
+      '-'.repeat(title.length),
+      row('Available Quota (Current Day)', val('quotaCount')),
+      row('Quota Release Time', val('quotaReleaseTime')),
+      row('Reporting Time', val('slottime')),
+      row('Payment Pending', val('pending')),
+      row('Success', val('success')),
+      row('Bank Selected', bankName),
+    ].join('\n')
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1052,7 +1089,8 @@ async function archiveCompletedAttempt(attemptFile, paymentFile = null) {
     }
 
     for (const arch of archives) {
-      step(`Archived previous ${record.state} booking record to ${arch}.`);
+      // Booking log only; not shown on the console unless --verbose.
+      stepDetail(`Archived previous ${record.state} booking record to ${arch}.`);
     }
     return archives[0];
   } finally {
@@ -1087,7 +1125,7 @@ async function prepareDefaultAttemptFile(attemptFile) {
 
     fs.linkSync(LEGACY_ATTEMPT_FILE, attemptFile);
     fs.unlinkSync(LEGACY_ATTEMPT_FILE);
-    step(`Restored active attempt marker to ${attemptFile}.`);
+    stepDetail(`Restored active attempt marker to ${attemptFile}.`);
   } finally {
     await release();
   }
@@ -1184,7 +1222,7 @@ async function archiveTerminalOutcome(attemptFile, paymentFile) {
     } else {
       await archiveCompletedAttempt(attemptFile);
     }
-    step(`Terminal outcome reached; markers archived to ${path.join(path.dirname(attemptFile), 'log')}.`);
+    stepDetail(`Terminal outcome reached; markers archived to ${path.join(path.dirname(attemptFile), 'log')}.`);
   } catch (err) {
     ok(`Could not archive the booking markers (${err.message}); guards retained for review.`);
   }
@@ -1256,7 +1294,7 @@ function _findBookingReference(result) {
  */
 async function resolveBank(config, client) {
   const gateway = configuredGateway(config);
-  step('Fetching payment gateways (GET /common/banks)...');
+  stepDetail('Fetching payment gateways (GET /common/banks)...');
   const response = object_response(await client.call('GET', '/common/banks'), 'bank catalog');
   const banks = response.bankList;
   if (!Array.isArray(banks) || !banks.length) {
@@ -1279,7 +1317,7 @@ async function resolveBank(config, client) {
     throw new BookingError(`TTD returned ambiguous entries for bank '${gateway}'.`);
   }
   const pgId = integer(matches[0].pgId, 'server payment gateway ID', 1);
-  ok(`${gateway} gateway selected (pgId=${pgId}, from TTD).`);
+  detail(`${gateway} gateway selected (pgId=${pgId}, from TTD).`);
   return { pgId, paymentGatewayName: gateway };
 }
 
@@ -1411,18 +1449,18 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     `${String(Math.floor(remAbs / 3600)).padStart(2, '0')}:` +
     `${String(Math.floor((remAbs % 3600) / 60)).padStart(2, '0')}:` +
     `${String(Math.floor(remAbs % 60)).padStart(2, '0')}`;
-  ok(
+  detail(
     `TTD server time now: ${istClock(nowServer)} IST. ` +
     `/dms/continue opens (TTD quotaReleaseTime): ${releaseTime} IST — ` +
     (remainingToOpen >= 0 ? `in ${remHms} (TTD clock).` : `${remHms} ago (TTD clock).`)
   );
 
-  ok(
+  detail(
     `Release time ${releaseTime} IST (server clock). /dms/continue target: release -${LEAD_MS} ms.`
   );
 
   if (serverTime() >= fireAt) {
-    ok('Scheduled /dms/continue start has already arrived (server clock). Proceeding now.');
+    detail('Scheduled /dms/continue start has already arrived (server clock). Proceeding now.');
     return;
   }
 
@@ -1472,19 +1510,19 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     if (!slotFetched && rem_s <= 30.0 && client) {
       slotFetched = true;
       try {
-        ok('30 s to release: fetching live quota snapshot from server...');
+        detail('30 s to release: fetching live quota snapshot from server...');
         const snap = object_response(
           await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
           'quota'
         );
-        printQuotaSnapshot(snap);
+        printQuotaSnapshot(snap, { quiet: true });
         if (payload && !payload.slotName) {
           const liveSlot = snap.slottime;
           if (typeof liveSlot === 'string' && liveSlot.trim()) {
             payload.slotName = liveSlot.trim();
             ok(`Reporting Time (slotName) set to: ${payload.slotName}`);
           } else {
-            ok('slottime not yet available in server response; slotName remains unset.');
+            detail('slottime not yet available in server response; slotName remains unset.');
           }
         }
       } catch (err) {
@@ -1499,10 +1537,12 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     if (rem_s > 0.002 && total !== lastShown) {
       const line =
         `     Remaining Time ${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} (release ${releaseTime} IST)`;
+      // Countdown ticks go to the console only: one per second would swamp the
+      // booking log (the dashboard reads these lines from the console stream).
       if (interactive) {
-        process.stdout.write('\r' + line + '   ');
+        consoleOnly('\r' + line + '   ');
       } else {
-        process.stdout.write(line + '\n');
+        consoleOnly(line + '\n');
       }
       lastShown = total;
     }
@@ -1603,7 +1643,7 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
     throw new BookingError('No userId resolved from login. Cannot prepare.');
   }
 
-  step('[prep 1/7] Account profile (/common/getUserDetail)...');
+  stepDetail('[prep 1/7] Account profile (/common/getUserDetail)...');
   const profile = object_response(
     await client.call('POST', `/common/getUserDetail/${payload.userId}`),
     'profile'
@@ -1611,18 +1651,19 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
   if (String(profile.userId) !== payload.userId) {
     throw new BookingError('Authenticated account does not match the logged-in user_id.');
   }
-  ok('Profile matches the authenticated account.');
+  detail('Profile matches the authenticated account.');
+  conciseLine('Profile matches the authenticated account.');
 
-  step('[prep 2/7] Donor flag (/common/isDonorFlag)...');
+  stepDetail('[prep 2/7] Donor flag (/common/isDonorFlag)...');
   await client.call('POST', '/common/isDonorFlag');
-  ok('Donor flag fetched.');
+  detail('Donor flag fetched.');
 
-  step('[prep 3/7] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...');
+  stepDetail('[prep 3/7] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...');
   const summary = object_response(
     await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
     'quota'
   );
-  printQuotaSnapshot(summary);
+  printQuotaSnapshot(summary, { quiet: true });
 
   if (_hasAmounts(summary)) {
     const lower = integer(summary.minAmount, 'server minAmount', 1);
@@ -1636,9 +1677,9 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
         'Darshan price changed. Review the live portal and update the configuration.'
       );
     }
-    ok(`Amounts OK: donation INR ${donation} in [${lower},${upper}]; price INR ${livePrice}/person.`);
+    detail(`Amounts OK: donation INR ${donation} in [${lower},${upper}]; price INR ${livePrice}/person.`);
   } else {
-    ok(
+    detail(
       'Server has not published min/max/price yet (quota not open); ' +
       'deferring amount validation (the booking response is authoritative).'
     );
@@ -1662,11 +1703,11 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
     release = null;
   }
 
-  step('[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...');
+  stepDetail('[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...');
   const trusts = await client.call('POST', '/eDonation/trustsandsubtrusts');
-  ok('Trust list fetched.');
+  detail('Trust list fetched.');
 
-  step(`[prep 5/7] Donation entitlement (/dms/getnoOfPersons/${donation})...`);
+  stepDetail(`[prep 5/7] Donation entitlement (/dms/getnoOfPersons/${donation})...`);
   // TTD returns {"NoOfPersons":"null"} before the quota is published.
   // Retry up to 10 times with a 2s gap before treating it as fatal.
   let persons;
@@ -1692,37 +1733,39 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
   if (entitled !== count) {
     throw new BookingError('The donation entitlement does not match the configured pilgrim count.');
   }
-  ok(`Donation entitles ${entitled} person(s); requested ${count}.`);
+  detail(`Donation entitles ${entitled} person(s); requested ${count}.`);
 
-  step('[prep 6/7] Validate amount (/dms/validateAmount)...');
+  stepDetail('[prep 6/7] Validate amount (/dms/validateAmount)...');
   const result = await client.call('POST', '/dms/validateAmount', { amount: String(donation) });
   if (result !== null) {
     throw new BookingError(
       'Amount validation changed: expected the captured empty response. Review before proceeding.'
     );
   }
-  ok('Amount accepted.');
+  detail('Amount accepted.');
 
-  step('[prep 7/7] Link status (/common/getlinkstatus)...');
+  stepDetail('[prep 7/7] Link status (/common/getlinkstatus)...');
   await client.call('POST', '/common/getlinkstatus');
-  ok('Link status fetched.');
+  detail('Link status fetched.');
 
   const bank = await resolveBank(config, client);
+  // Console: the quota snapshot from prep 3 plus the bank, as one block.
+  printQuotaSummary(summary, bank.paymentGatewayName);
 
   let paymentFields = null;
   if (config.initiate_payment !== false) {
     paymentFields = payment_fields(profile, trusts, payload, config, bank);
-    ok(`${bank.paymentGatewayName} payment profile, trust and total checked before booking.`);
+    detail(`${bank.paymentGatewayName} payment profile, trust and total checked before booking.`);
   }
 
   // Clock offset measurement
   let offset = 0.0;
   if (useNtp) {
     const server = ntpServer || DEFAULT_NTP_SERVER;
-    step(`Measuring clock offset via NTP (${server})...`);
+    stepDetail(`Measuring clock offset via NTP (${server})...`);
     try {
       offset = await ntpOffset(server, 5000);
-      ok(`NTP clock offset ${(offset * 1000).toFixed(0).replace(/^([^-])/, '+$1')} ms (read-only; system clock unchanged).`);
+      detail(`NTP clock offset ${(offset * 1000).toFixed(0).replace(/^([^-])/, '+$1')} ms (read-only; system clock unchanged).`);
     } catch (err) {
       ok(`NTP query failed (${err.message}); falling back to the TTD Date-header offset.`);
       offset = client.clockOffset || 0.0;
@@ -1730,10 +1773,10 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
     }
   } else {
     offset = client.clockOffset || 0.0;
-    ok(`NTP disabled; using TTD Date-header offset ${(offset * 1000).toFixed(0).replace(/^([^-])/, '+$1')} ms.`);
+    detail(`NTP disabled; using TTD Date-header offset ${(offset * 1000).toFixed(0).replace(/^([^-])/, '+$1')} ms.`);
   }
 
-  step('Preparation complete. Only /dms/continue and booking remain after the timer.');
+  stepDetail('Preparation complete. Only /dms/continue and booking remain after the timer.');
   // Warm the DNS cache for all hosts now so lookups are cached before the
   // countdown. Eliminates per-request DNS latency (~58 s TTL) at release time.
   await prefetchAll();
@@ -2217,12 +2260,12 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   }
 
   // PHASE 3 — at release time
-  step('Fetching fresh quota snapshot at release time...');
+  stepDetail('Fetching fresh quota snapshot at release time...');
   const snap = object_response(
     await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
     'quota'
   );
-  printQuotaSnapshot(snap);
+  printQuotaSnapshot(snap, { quiet: true });
   if (!payload.slotName) {
     const liveSlot = snap.slottime;
     if (typeof liveSlot === 'string' && liveSlot.trim()) {
@@ -2339,7 +2382,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
         : gapMs > 0
         ? `${gapMs} ms late`
         : 'exactly on time';
-    ok(
+    detail(
       `Quota-open gap: /dms/continue first succeeded ${when} vs published ` +
         `${liveRelease} IST (release ${gapMs >= 0 ? '+' : ''}${gapMs} ms, TTD clock; ` +
         'measured after the response, so it includes ~1 network RTT — the true ' +
@@ -2362,11 +2405,10 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
 
   // Step C: send once
   const result = await client.call('POST', BOOKING_PATH, payload, nonce);
-  ok(`Booking response received; attempt marker: ${attemptFile}.`);
-  process.stdout.write('---------------------------------------------------------------\n\n');
-  process.stdout.write('BOOKING RESPONSE (srivani-response):\n\n');
-  process.stdout.write(JSON.stringify(result, null, 2) + '\n\n');
-  process.stdout.write('---------------------------------------------------------------\n');
+  detail(`Booking response received; attempt marker: ${attemptFile}.`);
+  // Log file: the full response block. Console: one line for a plain rejection
+  // such as {"error":"Cannot book as quota exceeded"}, the full block otherwise.
+  printBookingResponse(JSON.stringify(result, null, 2), responseSummary(result));
 
   // If TTD rejected the request for missing/invalid input, inspect the payload
   // we sent and report exactly which mandatory fields look empty or wrong.
@@ -2403,9 +2445,13 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   }
   if (outcome === 'failed') {
     await archiveTerminalOutcome(attemptFile, paymentFile);
-    throw new BookingError(
+    const rejected = new BookingError(
       'TTD rejected the booking; payment was not initiated. Review the response above.'
     );
+    // The BOOKING RESPONSE line above already says why, so main() keeps this
+    // message in the booking log but off the console. The exit code is unchanged.
+    rejected.consoleQuiet = true;
+    throw rejected;
   }
 
   process.stdout.write(`Order ID: ${result.orderId.trim()}\n`);
@@ -2584,6 +2630,7 @@ function parseCli(argv) {
     force: false,
     leadMs: null,
     continueRaceCount: null,
+    verbose: false,
     debug: true,
     debugFile: null,
     help: false,
@@ -2613,6 +2660,9 @@ function parseCli(argv) {
       '  --force                 Delete existing attempt/payment markers before run\n' +
       '  --lead-ms <ms>          Fire /dms/continue this many ms before release (default: 1000)\n' +
       '  --continue-race-count N Concurrent /dms/continue attempts at release (1-100)\n' +
+      '  --verbose, -v           Print the full numbered transcript on the console too\n' +
+      '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
+      '                          also enabled by VERBOSE=1)\n' +
       '  --debug                 Log raw network traffic and verbatim TTD server responses\n' +
       '                          (ON by default; each run writes its own log under\n' +
       '                          log/debug/run-<timestamp>.log)\n' +
@@ -2694,6 +2744,9 @@ function parseCli(argv) {
       }
       args.continueRaceCount = n;
       i++;
+    } else if (f === '--verbose' || f === '-v') {
+      args.verbose = true;
+      i++;
     } else if (f === '--debug') {
       args.debug = true;
       i++;
@@ -2744,6 +2797,18 @@ async function main() {
 
   const args = parseCli(process.argv);
 
+  // Console shows a short summary; the full numbered transcript of every run
+  // goes to logs/booking/run-<timestamp>.log. --verbose (or VERBOSE=1) prints
+  // the full transcript on the console as well.
+  setVerbose(
+    args.verbose ||
+    ['1', 'true', 'yes'].includes(String(process.env.VERBOSE || '').toLowerCase())
+  );
+  installConsoleTee();
+  if (args.when || args.check || args.submit) {
+    startBookingLog();
+  }
+
   // Network debug logging is ON by default; every run writes its own fresh
   // file under log/debug/run-<timestamp>.log (never shared/appended). Turn it
   // off with --no-debug or DEBUG=0 / DEBUG=false. Override the path with
@@ -2788,7 +2853,7 @@ async function main() {
     // Load sheet if configured
     const sheetUrl = sheetSource.resolveTabUrl(config, args.tab);
     if (sheetUrl) {
-      step('Loading booking data from the configured Google Sheet (CSV)...');
+      stepDetail('Loading booking data from the configured Google Sheet (CSV)...');
       const sheetTimeout = (() => {
         try { return integer(config.api_timeout_seconds ?? 30, 'Sheet API timeout in seconds', 1); }
         catch { return 30; }
@@ -2801,15 +2866,17 @@ async function main() {
       if (args.gateway === null && sheet.payment_gateway) {
         config.payment_gateway = sheet.payment_gateway;
       }
-      ok(`Loaded ${config.pilgrims.length} pilgrim(s) from the sheet.`);
+      detail(`Loaded ${config.pilgrims.length} pilgrim(s) from the sheet.`);
     }
 
     const payload = validate_config(config);
-    process.stdout.write(
-      `${payload.darshanDate}: ${payload.noOfPersons} pilgrims; ` +
-      `slot ${payload.slotName} (id=${payload.slotId}); ` +
-      `donation INR ${payload.donationAmount}; ` +
-      `Darshan INR ${payload.darshanAmount}; total INR ${payload.totalAmount}.\n`
+    fileOnly(() =>
+      process.stdout.write(
+        `${payload.darshanDate}: ${payload.noOfPersons} pilgrims; ` +
+        `slot ${payload.slotName} (id=${payload.slotId}); ` +
+        `donation INR ${payload.donationAmount}; ` +
+        `Darshan INR ${payload.darshanAmount}; total INR ${payload.totalAmount}.\n`
+      )
     );
     printPilgrims(payload, args.showAadhaar);
 
@@ -2855,9 +2922,11 @@ async function main() {
     }
 
     // Login
-    step(`Logging in as ${config.username || process.env.TTD_USERNAME || '(prompt)'} (POST /v1/authenticate)...`);
+    const loginName = config.username || process.env.TTD_USERNAME || '(prompt)';
+    stepDetail(`Logging in as ${loginName} (POST /v1/authenticate)...`);
     const [token, loginUserId] = await login(config);
-    ok(`Login OK. Authenticated as userId ${loginUserId}.`);
+    detail(`Login OK. Authenticated as userId ${loginUserId}.`);
+    conciseLine(`Logged in as ${loginName}`);
 
     if (payload.userId && payload.userId !== loginUserId) {
       throw new BookingError(
@@ -2926,7 +2995,12 @@ async function main() {
       err instanceof SheetError ||
       err instanceof Error
     ) {
-      process.stderr.write(`STOPPED: ${err.message}\n`);
+      const stoppedLine = `STOPPED: ${err.message}\n`;
+      if (err.consoleQuiet === true) {
+        fileOnly(() => process.stderr.write(stoppedLine));
+      } else {
+        process.stderr.write(stoppedLine);
+      }
       process.exitCode = 2;
     } else {
       process.stderr.write(`STOPPED: ${String(err)}\n`);

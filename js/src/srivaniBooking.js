@@ -2905,7 +2905,7 @@ async function main() {
     if (!args.noCapture) {
       const captureDir = args.captureFile
         ? path.dirname(path.resolve(args.captureFile))
-        : path.join(logRoot(), 'payment-api-captures');
+        : path.join(logRoot(), 'payment-api-logs');
       fs.mkdirSync(captureDir, { recursive: true });
       const capturePath = args.captureFile
         ? path.resolve(args.captureFile)

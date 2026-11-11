@@ -25,10 +25,7 @@ export default function RecentRuns({ runs, loading, onRefresh, onViewLog }) {
         <table className="runs-table">
           <thead>
             <tr>
-              <th scope="col">When</th>
-              <th scope="col">Account</th>
-              <th scope="col">Bank</th>
-              <th scope="col">Result</th>
+              <th scope="col">Run and result</th>
               <th scope="col">
                 <span className="sr-only">Log</span>
               </th>
@@ -39,10 +36,11 @@ export default function RecentRuns({ runs, loading, onRefresh, onViewLog }) {
               const info = outcomeInfo(r.result.status);
               return (
                 <tr key={r.name}>
-                  <td>{formatWhen(r.startedAt)}</td>
-                  <td className="runs-account">{r.username || '—'}</td>
-                  <td>{r.bank || '—'}</td>
-                  <td>
+                  <td className="runs-account">
+                    <div className="log-name">{r.username || '—'}</div>
+                    <div className="log-meta">
+                      {formatWhen(r.startedAt)} · {r.bank || '—'}
+                    </div>
                     <span className={'run-badge small ' + info.tone}>{r.result.title || info.badge}</span>
                   </td>
                   <td className="runs-action">

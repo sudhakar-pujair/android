@@ -90,7 +90,7 @@ export default function SettingsPanel({
           className="btn btn-ghost btn-compact"
           onClick={onSave}
         >
-          💾 Save
+          Save
         </button>
         <button
           id="kill-process"
@@ -104,7 +104,7 @@ export default function SettingsPanel({
               : 'No run is in progress'
           }
         >
-          ✖ Kill Process
+          Kill Process
         </button>
       </div>
     </div>

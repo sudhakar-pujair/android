@@ -38,11 +38,19 @@ body {
 }
 
 /* ---------- Top bar ---------- */
+/* One row, three columns: logo + title on the left, the page buttons in the
+   middle, the status pill on the right (always the same row as the buttons).
+   The side columns share the spare room equally, so the buttons sit in the exact
+   centre of the page. A side column is never narrower than its content, so on a
+   narrower screen the buttons slide right just far enough to clear the logo
+   instead of the title being squeezed. */
 .topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  grid-template-areas: "brand menu status";
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
+  column-gap: 1rem;
+  row-gap: 0.6rem;
   padding: 1.1rem 1.6rem;
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(6px);
@@ -50,18 +58,102 @@ body {
 
 .brand { display: flex; align-items: center; gap: 0.9rem; }
 
-/* On a narrow screen the buttons move to a second row, right-aligned, instead
-   of being squeezed (no "Log out" split over two lines). */
-.topbar { flex-wrap: wrap; row-gap: 0.6rem; }
-.topbar-actions {
+/* The logo doubles as the Home button: a link with no underline that shows a
+   keyboard focus ring and dims slightly on hover. */
+a.brand-logo {
+  display: block;
+  flex: none;
+  line-height: 0;
+  border-radius: 12px;
+  text-decoration: none;
+  transition: opacity 0.15s;
+}
+a.brand-logo:hover { opacity: 0.85; }
+a.brand-logo:focus-visible { outline: 2px solid var(--neu-accent, var(--accent)); outline-offset: 3px; }
+
+.topbar .brand { grid-area: brand; }
+.topbar-menu {
+  grid-area: menu;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.6rem 0.8rem;
-  margin-left: auto;
+  justify-content: center;
+  gap: 0.6rem;
 }
-.topbar-actions .btn-mini { white-space: nowrap; }
+.topbar-actions {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+/* Links (Home, Logs) and buttons (Settings, Log out) get exactly the same height
+   so the four sit on one line. */
+.topbar-menu { gap: 0.6rem; }
+.topbar-menu .btn-mini {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.95rem;
+  padding: 0 0.9rem;
+  font-size: 0.82rem;
+}
+
+/* The bar is ALWAYS one row: logo, page buttons and status pill. When the window
+   gets narrower, things shrink in steps instead of wrapping onto a second row:
+     up to 880px   the logo + title column gives way (its title wraps onto two
+                   lines) and the buttons and pill become a little smaller;
+     up to 740px   the title is hidden (the logo and the Hostname stay);
+     up to 600px   the Hostname shows as just the name, without its label;
+     up to 500px   the Hostname is hidden too, the buttons shrink further and the
+                   status pill becomes just its coloured dot (hover shows the
+                   state);
+     up to 400px   everything shrinks once more;
+     up to 340px   the logo picture is dropped (the Home button does its job). */
+@media (max-width: 880px) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "brand menu status";
+    column-gap: 0.6rem;
+    padding: 0.8rem 1rem;
+  }
+  .topbar .brand { gap: 0.6rem; min-width: 0; }
+  .topbar .brand > div { min-width: 0; }
+  .topbar .logo-img { height: 36px; }
+  .topbar h1 { font-size: 0.95rem; line-height: 1.15; }
+  .topbar .hostname-box {
+    font-size: 0.76rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-menu { gap: 0.35rem; }
+  .topbar-menu .btn-mini { height: 1.7rem; padding: 0 0.6rem; font-size: 0.76rem; }
+  .topbar .pill { padding: 0.25rem 0.6rem; font-size: 0.76rem; }
+}
+@media (max-width: 740px) {
+  .topbar h1 { display: none; }
+}
+/* Not enough room for "Hostname: Mac": show just the name (hover shows the rest). */
+@media (max-width: 600px) {
+  .topbar .hostname-label { display: none; }
+}
+@media (max-width: 500px) {
+  .topbar { padding: 0.6rem 0.6rem; column-gap: 0.4rem; }
+  .topbar .hostname-box { display: none; }
+  .topbar .logo-img { height: 30px; padding: 3px 5px; }
+  .topbar-menu { gap: 0.25rem; }
+  .topbar-menu .btn-mini { height: 1.6rem; padding: 0 0.45rem; font-size: 0.7rem; }
+  /* dot only: the text stays in the page (for screen readers) but takes no room */
+  .topbar .pill { font-size: 0; gap: 0; padding: 0.55rem; }
+}
+@media (max-width: 400px) {
+  .topbar { padding: 0.5rem 0.5rem; column-gap: 0.3rem; }
+  .topbar .logo-img { height: 26px; padding: 2px 4px; }
+  .topbar-menu { gap: 0.2rem; }
+  .topbar-menu .btn-mini { height: 1.5rem; padding: 0 0.35rem; font-size: 0.66rem; }
+}
+@media (max-width: 340px) {
+  .topbar .brand-logo { display: none; }
+}
 .logout-form { margin: 0; }
 
 .logo {
@@ -229,6 +321,7 @@ body {
 .field-row { display: flex; gap: 0.9rem; }
 .field-row > .field { flex: 1; min-width: 0; }
 .field > label,
+.field-head > label,
 .group-label {
   display: block;
   font-size: 0.82rem;
@@ -260,6 +353,8 @@ body {
 }
 .inline-status.info { color: var(--accent); font-weight: 600; }
 .inline-status.error { color: var(--red); font-weight: 600; }
+.inline-status.success { color: #1a7f45; font-weight: 600; }
+body.theme-dark .inline-status.success { color: #5fe0a0; }
 
 /* UPI ID shown as plain selectable text (no input box) next to the Copy button. */
 .upi-row { display: flex; align-items: center; gap: 0.6rem; }
@@ -797,7 +892,9 @@ body.theme-light:not(.login-body) .pilgrim-id,
 body.theme-dark:not(.login-body) .pilgrims-empty,
 body.theme-light:not(.login-body) .pilgrims-empty { color: var(--neu-muted); }
 
+body.theme-dark:not(.login-body) .field-head > label,
 body.theme-dark:not(.login-body) .field > label,
+body.theme-light:not(.login-body) .field-head > label,
 body.theme-light:not(.login-body) .field > label,
 body.theme-dark:not(.login-body) .group-label,
 body.theme-light:not(.login-body) .group-label { color: var(--neu-fg); }
@@ -1040,28 +1137,49 @@ body.theme-dark { --track: #3a4566; --rule: rgba(154, 166, 196, 0.22); }
 .spacer { flex: 1 1 auto; }
 
 /* ---- New booking ---- */
-/* One row: Sheet tab, Bank, Username, Lock / Release, Save / Stop / Start.
-   Every control is the same height and the row aligns them on their bottom
-   edge, so the dropdowns and the buttons sit on one line. It wraps (groups
+/* One row: Sheet, Bank, Username, Lock / Release, Save / Stop / Start.
+   The row aligns everything on its bottom edge, so the dropdowns and the (a
+   little shorter) buttons sit on one line. It wraps (groups
    stay together) on a narrow screen. */
 .booking-controls {
-  --control-h: 2.4rem;
+  --control-h: 2.4rem; /* dropdowns */
+  --button-h: 2rem; /* buttons */
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 0.9rem 1rem;
+  gap: 0.9rem 0.8rem;
 }
 .booking-controls > .field { margin-bottom: 0; min-width: 0; }
-.field-tab { flex: 0 1 10rem; }
-.field-bank { flex: 0 1 8rem; }
-.field-username { flex: 0 1 14.5rem; }
+.field-tab { flex: 0 1 8rem; }
+.field-bank { flex: 0 1 6.5rem; }
+.field-username { flex: 0 1 12.5rem; }
+/* "Username locked." etc. sits beside the label, above the dropdown. */
+.field-head { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.field-head label { flex: none; }
+.field-head .inline-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+}
 
-.control-group { display: flex; align-items: flex-end; gap: 0.5rem; }
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  /* centre the (shorter) buttons on the dropdowns' height */
+  height: var(--control-h);
+}
 
-.booking-controls select,
+.booking-controls select {
+  height: var(--control-h);
+  padding-top: 0;
+  padding-bottom: 0;
+}
 .booking-controls .btn,
 .booking-controls .btn-mini {
-  height: var(--control-h);
+  height: var(--button-h);
   padding-top: 0;
   padding-bottom: 0;
 }
@@ -1073,16 +1191,19 @@ body.theme-dark { --track: #3a4566; --rule: rgba(154, 166, 196, 0.22); }
   flex: none;
   white-space: nowrap;
 }
-.booking-controls .btn-mini { padding-left: 0.9rem; padding-right: 0.9rem; font-size: 0.8rem; }
-.booking-controls .btn { min-width: 5.5rem; padding-left: 1rem; padding-right: 1rem; }
-.booking-controls .btn-start { min-width: 10rem; font-size: 0.95rem; }
+.booking-controls .btn,
+.booking-controls .btn-mini {
+  min-width: 4.4rem;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+}
 
-/* Messages under the controls row; nothing shows (and no space is used) when
-   there is no message. */
-.booking-messages { display: flex; flex-direction: column; gap: 0.2rem; margin-top: 0.7rem; }
-.booking-messages:not(:has(:not(:empty))) { margin-top: 0; }
-.booking-messages .inline-status { white-space: normal; overflow: visible; }
-.booking-messages .status { margin: 0; min-height: 0; }
+/* Page messages inside the Run status card; no space is used when empty. */
+.run-card .status { margin: 0 0 0.7rem; min-height: 0; }
+.run-card .status:empty { display: none; }
 
 .upi-line { margin-top: 1.1rem; }
 .upi-line .upi-row { max-width: 36rem; }
@@ -1322,3 +1443,51 @@ body .modal .modal-x.btn-mini:hover {
   line-height: 1;
 }
 body .modal .modal-x.btn-mini:hover { background: rgba(214, 69, 69, 0.14); }
+
+/* Lock/Release and Start/Stop are toggles that swap labels; keep one width. */
+.booking-controls .btn.btn-toggle,
+.booking-controls .btn-mini.btn-toggle { min-width: 5.6rem; }
+
+/* Start: same text colour as Save, and the text turns green on hover. */
+body.theme-dark:not(.login-body) .booking-controls .btn-start,
+body.theme-light:not(.login-body) .booking-controls .btn-start {
+  color: var(--neu-fg);
+}
+body.theme-dark:not(.login-body) .booking-controls .btn-start:hover:not(:disabled),
+body.theme-light:not(.login-body) .booking-controls .btn-start:hover:not(:disabled) {
+  color: #1a7f45;
+}
+body.theme-dark:not(.login-body) .booking-controls .btn-start:hover:not(:disabled) { color: #5fe0a0; }
+body.theme-dark:not(.login-body) .booking-controls .btn-start:disabled,
+body.theme-light:not(.login-body) .booking-controls .btn-start:disabled { color: var(--neu-muted); }
+
+/* Clear (delete logs) with its inline "are you sure?" step. */
+.clear-confirm { display: inline-flex; align-items: center; gap: 0.5rem; }
+.clear-confirm-text { font-size: 0.8rem; font-weight: 600; color: var(--red); }
+.clear-error { font-size: 0.78rem; font-weight: 600; color: var(--red); }
+.btn-mini.btn-danger { color: var(--red); font-weight: 700; }
+
+/* "Clear all" row at the top of the Logs page, aligned to the right. */
+.logs-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 0.6rem; }
+
+/* Logs page: the panels sit two per row, in equal columns, and stack one per
+   row on a narrow window. "Clear all" takes the
+   full first row. */
+.logs-page {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1.2rem;
+}
+.logs-page .logs-toolbar { grid-column: 1 / -1; }
+.logs-page .runs-card { min-width: 0; overflow-x: auto; }
+.logs-page .runs-table th,
+.logs-page .runs-table td { padding-left: 0.4rem; padding-right: 0.4rem; }
+/* Two-line rows (name, then time and size) for the side-by-side Logs panels. */
+.log-name { overflow-wrap: anywhere; }
+.log-meta { margin-top: 0.1rem; font-size: 0.75rem; color: var(--neu-muted, var(--muted)); }
+.log-meta + .run-badge { display: inline-block; margin-top: 0.3rem; }
+.logs-page .log-name { font-size: 0.8rem; }
+@media (max-width: 640px) {
+  .logs-page { grid-template-columns: minmax(0, 1fr); }
+}

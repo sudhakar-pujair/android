@@ -3,8 +3,18 @@ import { formatSize, formatWhen, startedAtFromName } from '../format.js';
 
 // A panel in the same style as Recent runs, listing the saved log files of one
 // kind (debug logs, payment records) newest first. "View log" opens the file
-// in a popup.
-export default function LogFilesPanel({ id, title, files, loading, error, onRefresh, onViewLog, emptyText }) {
+// in a popup. Each row is the file name with its time and size under it, so
+// the panels stay readable when they sit side by side.
+export default function LogFilesPanel({
+  id,
+  title,
+  files,
+  loading,
+  error,
+  onRefresh,
+  onViewLog,
+  emptyText,
+}) {
   const titleId = `${id}-title`;
   return (
     <section className="card runs-card" id={id} aria-labelledby={titleId}>
@@ -24,9 +34,7 @@ export default function LogFilesPanel({ id, title, files, loading, error, onRefr
         <table className="runs-table">
           <thead>
             <tr>
-              <th scope="col">When</th>
               <th scope="col">File</th>
-              <th scope="col">Size</th>
               <th scope="col">
                 <span className="sr-only">Log</span>
               </th>
@@ -35,9 +43,12 @@ export default function LogFilesPanel({ id, title, files, loading, error, onRefr
           <tbody>
             {files.map((f) => (
               <tr key={f.name}>
-                <td>{formatWhen(startedAtFromName(f.name) || f.mtimeMs)}</td>
-                <td className="runs-account">{f.name}</td>
-                <td>{formatSize(f.size)}</td>
+                <td className="runs-account">
+                  <div className="log-name">{f.name}</div>
+                  <div className="log-meta">
+                    {formatWhen(startedAtFromName(f.name) || f.mtimeMs)} · {formatSize(f.size)}
+                  </div>
+                </td>
                 <td className="runs-action">
                   <button type="button" className="btn-mini" onClick={() => onViewLog(f.name)}>
                     View log

@@ -1,10 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import PilgrimList from './PilgrimList.jsx';
 
 // The "New booking" form on the home page. One controls row holds the three
-// dropdowns, Lock / Release, and Save / Stop / Start booking, all the same
-// height and sitting on one baseline (they wrap onto a second row on a narrow
-// screen). Messages, the UPI ID and the pilgrims follow underneath.
+// dropdowns, Lock/Release (one toggle), Save, and Start/Stop (one toggle), all sitting on one
+// baseline (they wrap onto a second row on a narrow screen). Messages, the UPI ID and the pilgrims follow underneath.
 // All state is lifted into Dashboard; this component is the presentation +
 // wiring layer. Element ids are unchanged from the earlier layouts.
 export default function ConfigurationPanel({
@@ -32,21 +31,23 @@ export default function ConfigurationPanel({
   onLoadPilgrims,
   onClearPilgrims,
   onLock,
+  locked,
   lockDisabled,
   onRelease,
   releaseDisabled,
   usernameStatus,
   startDisabled,
   startTitle,
-  status,
 }) {
+  // Hide/Show the pilgrims list (the count stays in the heading while hidden).
+  const [pilgrimsShown, setPilgrimsShown] = useState(true);
   const pilgrimCount = Array.isArray(pilgrims) ? pilgrims.length : 0;
 
   return (
     <div id="tab-configuration" className="booking-form">
       <div className="booking-controls">
         <div className="field field-tab">
-          <label htmlFor="tab">Sheet tab</label>
+          <label htmlFor="tab">Sheet</label>
           <select id="tab" value={tab} onChange={(e) => onTabChange(e.target.value)}>
             <option value="" disabled>
               Select sheet
@@ -75,7 +76,23 @@ export default function ConfigurationPanel({
         </div>
 
         <div className="field field-username">
-          <label htmlFor="username">Username</label>
+          <div className="field-head">
+            <label htmlFor="username">Username</label>
+            <span
+              id="username-status"
+              className={
+                'inline-status ' +
+                (usernameStatus && ['error', 'success'].includes(usernameStatus.tone)
+                  ? usernameStatus.tone
+                  : 'info')
+              }
+              role="status"
+              aria-live="polite"
+              title={usernameStatus ? usernameStatus.msg : undefined}
+            >
+              {usernameStatus ? usernameStatus.msg : ''}
+            </span>
+          </div>
           <select
             id="username"
             value={username}
@@ -96,26 +113,30 @@ export default function ConfigurationPanel({
         </div>
 
         <div className="control-group account-actions">
-          <button
-            id="lock"
-            type="button"
-            className="btn-mini"
-            disabled={lockDisabled}
-            onClick={onLock}
-          >
-            🔒 Lock
-          </button>
-          <button
-            id="release"
-            type="button"
-            className="btn-mini"
-            disabled={releaseDisabled}
-            onClick={onRelease}
-          >
-            🔓 Release
-          </button>
+          {/* One toggle: Lock while this session holds no reservation for the
+              selected username, Release once it does. */}
+          {locked ? (
+            <button
+              id="release"
+              type="button"
+              className="btn-mini btn-toggle"
+              disabled={releaseDisabled}
+              onClick={onRelease}
+            >
+              Release
+            </button>
+          ) : (
+            <button
+              id="lock"
+              type="button"
+              className="btn-mini btn-toggle"
+              disabled={lockDisabled}
+              onClick={onLock}
+            >
+              Lock
+            </button>
+          )}
         </div>
-
         <div className="control-group run-actions">
           <button
             id="save-settings"
@@ -125,46 +146,28 @@ export default function ConfigurationPanel({
             title={saving ? 'Saving…' : ''}
             onClick={onSave}
           >
-            {saving ? '… Saving' : '💾 Save'}
+            {saving ? 'Saving…' : 'Save'}
           </button>
-          <button
-            id="stop"
-            type="button"
-            className="btn btn-ghost"
-            disabled={!running}
-            onClick={onStop}
-          >
-            ■ Stop
-          </button>
-          <button
-            id="start"
-            type="button"
-            className="btn btn-primary btn-start"
-            disabled={startDisabled}
-            title={startTitle}
-            onClick={onStart}
-          >
-            ▶ Start booking
-          </button>
+          {/* One toggle: Start when idle, Stop while a run is active. */}
+          {running ? (
+            <button id="stop" type="button" className="btn btn-ghost btn-toggle" onClick={onStop}>
+              Stop
+            </button>
+          ) : (
+            <button
+              id="start"
+              type="button"
+              className="btn btn-primary btn-start btn-toggle"
+              disabled={startDisabled}
+              title={startTitle}
+              onClick={onStart}
+            >
+              Start
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="booking-messages">
-        <span
-          id="username-status"
-          className={
-            'inline-status ' +
-            (usernameStatus && usernameStatus.tone === 'error' ? 'error' : 'info')
-          }
-          role="status"
-          aria-live="polite"
-        >
-          {usernameStatus ? usernameStatus.msg : ''}
-        </span>
-        <p id="status" className={'status' + (status && status.error ? ' error' : '')}>
-          {status ? status.msg : ''}
-        </p>
-      </div>
 
       <div className="upi-line">
         <div className="upi-row">
@@ -191,13 +194,23 @@ export default function ConfigurationPanel({
           </h3>
           <span className="spacer" />
           <button
+            id="toggle-pilgrims"
+            type="button"
+            className="btn-mini"
+            aria-expanded={pilgrimsShown}
+            aria-controls="pilgrims-list"
+            onClick={() => setPilgrimsShown((v) => !v)}
+          >
+            {pilgrimsShown ? 'Hide' : 'Show'}
+          </button>
+          <button
             id="load-pilgrims"
             type="button"
             className="btn-mini"
             title="Reload the pilgrims and the UPI ID for the selected sheet tab"
             onClick={onLoadPilgrims}
           >
-            🔄 Load
+            Load
           </button>
           <button
             id="clear-pilgrims"
@@ -206,10 +219,12 @@ export default function ConfigurationPanel({
             title="Clear the pilgrims list and the UPI ID"
             onClick={onClearPilgrims}
           >
-            🧹 Clear
+            Clear
           </button>
         </div>
-        <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
+        <div id="pilgrims-list" hidden={!pilgrimsShown}>
+          <PilgrimList pilgrims={pilgrims} emptyMessage={pilgrimsEmpty} />
+        </div>
       </section>
     </div>
   );

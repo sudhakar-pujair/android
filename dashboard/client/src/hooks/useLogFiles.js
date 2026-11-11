@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getJson } from '../api.js';
 
-const EMPTY = { booking: [], debug: [], payment: [] };
+const EMPTY = { booking: [], debug: [], payment: [], payapi: [], srivani: [], server: [] };
 
 // The saved log files of each kind (GET /api/logs), newest first. Reloads when
 // `trigger` changes, e.g. when a run starts or ends and files appear.
@@ -28,6 +28,9 @@ export function useLogFiles(trigger) {
           booking: data.booking || [],
           debug: data.debug || [],
           payment: data.payment || [],
+          payapi: data.payapi || [],
+          srivani: data.srivani || [],
+          server: data.server || [],
         });
         setError('');
       } else {

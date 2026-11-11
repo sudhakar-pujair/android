@@ -36,7 +36,7 @@ export function outcomeInfo(status) {
 
 // The run as a progress bar plus a plain-language result, in place of a
 // terminal. `run` is the /api/run snapshot (null until the first load).
-export default function RunStatus({ run }) {
+export default function RunStatus({ run, status }) {
   const result = run && run.result ? run.result : { status: 'idle' };
   const hasRun = !!(run && run.startedAt) || (run && result.status !== 'idle');
   const info = outcomeInfo(result.status);
@@ -71,6 +71,10 @@ export default function RunStatus({ run }) {
         {hasRun && info.badge ? <span className={'run-badge ' + info.tone}>{info.badge}</span> : null}
       </div>
 
+      {/* Messages from the page (saved, finished, errors) live here, not under the form. */}
+      <p id="status" className={'status' + (status && status.error ? ' error' : '')} aria-live="polite">
+        {status ? status.msg : ''}
+      </p>
       {!hasRun ? (
         <p className="run-empty">
           No run yet. Set up a booking above and press Start. The steps appear here as the run goes.

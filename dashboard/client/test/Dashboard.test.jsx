@@ -421,9 +421,9 @@ describe('Dashboard panels and data', () => {
     render(<Dashboard />);
     await screen.findByText('Booking Automation Launcher');
 
-    // Reserve a username first; Release is disabled until something is locked.
-    const releaseBtn = document.getElementById('release');
-    expect(releaseBtn.disabled).toBe(true);
+    // One toggle button: it reads Lock until a username is locked, then Release.
+    expect(document.getElementById('release')).toBeNull();
+    expect(document.getElementById('lock').disabled).toBe(true);
 
     fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
     fireEvent.change(document.getElementById('username'), {
@@ -434,7 +434,10 @@ describe('Dashboard panels and data', () => {
     await waitFor(() =>
       expect(document.getElementById('username-status').textContent).toMatch(/locked/i)
     );
-    await waitFor(() => expect(releaseBtn.disabled).toBe(false));
+    await waitFor(() => expect(document.getElementById('release')).not.toBeNull());
+    const releaseBtn = document.getElementById('release');
+    expect(releaseBtn.disabled).toBe(false);
+    expect(document.getElementById('lock')).toBeNull();
 
     // Releasing POSTs /api/unlock with the branch + the reserved username.
     makeFetch.lastUnlockBody = undefined;
@@ -447,8 +450,10 @@ describe('Dashboard panels and data', () => {
     await waitFor(() => expect(document.getElementById('username').value).toBe(''));
     expect(document.getElementById('start').disabled).toBe(true);
     expect(document.getElementById('username-status').textContent).toMatch(/released/i);
-    // With nothing reserved, Release is disabled again.
-    expect(releaseBtn.disabled).toBe(true);
+    expect(document.getElementById('username-status')).toHaveClass('success');
+    // With nothing reserved, the button flips back to a (disabled) Lock.
+    expect(document.getElementById('release')).toBeNull();
+    expect(document.getElementById('lock').disabled).toBe(true);
   });
 
   it('forces an explicit tab/username choice via placeholders', async () => {

@@ -266,6 +266,48 @@ describe('Dashboard home page', () => {
     expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/logs');
   });
 
+  it('puts Home, Logs, Settings and Log out together in the middle of the header, status at the right', async () => {
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+
+    const header = document.querySelector('.topbar');
+    // three areas in order: brand, menu (centre), status (right)
+    expect([...header.children].map((el) => el.className)).toEqual(['brand', 'topbar-menu', 'topbar-actions']);
+
+    const menu = header.querySelector('.topbar-menu');
+    const labels = [...menu.querySelectorAll('a, button')].map((el) => el.textContent.trim());
+    expect(labels).toEqual(['Home', 'Logs', 'Settings', 'Log out']);
+    expect(menu.querySelector('form[action="/logout"]')).not.toBeNull();
+
+    // the status pill is on the right, not among the page buttons
+    expect(menu.querySelector('#pill')).toBeNull();
+    expect(header.querySelector('.topbar-actions #pill')).not.toBeNull();
+  });
+
+  it('the logo is a link to Home, like the Home button', async () => {
+    window.history.pushState({}, '', '/logs');
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    expect(await screen.findByText('Recent runs')).toBeInTheDocument(); // on the Logs page
+
+    const logo = screen.getByRole('link', { name: /logo/i });
+    expect(logo).toHaveAttribute('href', '/');
+    expect(logo.querySelector('img')).not.toBeNull();
+    // It is not the "current page" marker; only the Home button is.
+    expect(logo).not.toHaveAttribute('aria-current');
+
+    fireEvent.click(logo);
+    expect(window.location.pathname).toBe('/');
+    expect(screen.queryByText('Recent runs')).toBeNull();
+    expect(document.getElementById('tab-configuration').closest('main').hidden).toBe(false);
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+
+    // On Home already, clicking it just stays on Home.
+    fireEvent.click(screen.getByRole('link', { name: /logo/i }));
+    expect(window.location.pathname).toBe('/');
+  });
+
   it('shows the hostname under the title, in place of the old tagline', async () => {
     vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
     render(<Dashboard />);
@@ -278,6 +320,46 @@ describe('Dashboard home page', () => {
     expect(document.querySelector('.topbar-actions').textContent).not.toContain('Hostname');
   });
 
+  it('keeps full details on hover for the parts that shrink on a narrow window', async () => {
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    // The Hostname label and the status text can be hidden by the stylesheet on a
+    // small screen, so the full text must be available as a tooltip.
+    await waitFor(() =>
+      expect(document.querySelector('.hostname-box')).toHaveAttribute('title', 'Hostname: Mac')
+    );
+    expect(document.getElementById('pill')).toHaveAttribute('title', 'Idle');
+    // and the text itself stays in the page for screen readers
+    expect(document.getElementById('pill')).toHaveTextContent('Idle');
+  });
+
+  it('labels the tab dropdown "Sheet" and the start button "Start"', async () => {
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.querySelector('label[for="tab"]')).toHaveTextContent(/^Sheet$/);
+    expect(document.getElementById('start').textContent).toMatch(/Start$/);
+    expect(document.getElementById('start').textContent).not.toMatch(/booking/i);
+  });
+
+  it('hides and shows the pilgrims list from a toggle button', async () => {
+    vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    const btn = document.getElementById('toggle-pilgrims');
+    const list = document.getElementById('pilgrims-list');
+    expect(btn).toHaveTextContent('Hide');
+    expect(list).toBeVisible();
+    fireEvent.click(btn);
+    expect(btn).toHaveTextContent('Show');
+    expect(btn).toHaveAttribute('aria-expanded', 'false');
+    expect(list).not.toBeVisible();
+    fireEvent.click(btn);
+    expect(btn).toHaveTextContent('Hide');
+    expect(list).toBeVisible();
+  });
+
   it('keeps the dropdowns, Lock/Release and Save/Stop/Start in one controls row, with no Booked button', async () => {
     vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
     render(<Dashboard />);
@@ -287,12 +369,14 @@ describe('Dashboard home page', () => {
     expect(screen.queryByRole('button', { name: /booked/i })).toBeNull();
 
     const row = document.querySelector('.booking-controls');
-    for (const id of ['tab', 'gateway', 'username', 'lock', 'release', 'save-settings', 'stop', 'start']) {
+    // Lock/Release and Start/Stop are single toggle buttons: idle shows Lock and Start.
+    for (const id of ['tab', 'gateway', 'username', 'lock', 'save-settings', 'start']) {
       expect(row.contains(document.getElementById(id)), id).toBe(true);
     }
-    // Lock / Release come before Save / Stop / Start, right beside each other.
+    expect(document.getElementById('release')).toBeNull();
+    expect(document.getElementById('stop')).toBeNull();
     const order = [...row.querySelectorAll('select, button')].map((el) => el.id);
-    expect(order).toEqual(['tab', 'gateway', 'username', 'lock', 'release', 'save-settings', 'stop', 'start']);
+    expect(order).toEqual(['tab', 'gateway', 'username', 'lock', 'save-settings', 'start']);
   });
 
   // A fetch stub for the Load / Clear tests. `upi()` is read on every request so
@@ -547,5 +631,53 @@ describe('Dashboard home page', () => {
     expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
     // (the stub lists one debug and one payment file, so those panels have rows)
     expect(await screen.findByText('srivani-payment.json')).toBeInTheDocument();
+  });
+});
+
+describe('Clear logs', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('Clear all at the top DELETEs every panel after a confirmation', async () => {
+    const calls = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, opts = {}) => {
+        calls.push(`${opts.method || 'GET'} ${url}`);
+        const body =
+          opts.method === 'DELETE'
+            ? { ok: true, deleted: 2, failed: 0 }
+            : { booking: [], debug: [{ name: 'run-1.log', size: 10, mtimeMs: 1 }], payment: [], payapi: [], srivani: [] };
+        return { ok: true, status: 200, json: async () => body };
+      })
+    );
+    const { default: LogsPage } = await import('../src/components/LogsPage.jsx');
+    render(<LogsPage running={false} />);
+    const bar = document.querySelector('.logs-toolbar');
+    await waitFor(() => expect(within(bar).getByRole('button', { name: 'Clear all' })).toBeEnabled());
+    fireEvent.click(within(bar).getByRole('button', { name: 'Clear all' }));
+    expect(calls).not.toContain('DELETE /api/logs');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(calls).toContain('DELETE /api/logs'));
+  });
+
+  it('has no Clear button on the individual panels, and Clear all is disabled during a run', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ booking: [], debug: [{ name: 'run-1.log', size: 10, mtimeMs: 1 }], payment: [], payapi: [], srivani: [] }),
+      }))
+    );
+    const { default: LogsPage } = await import('../src/components/LogsPage.jsx');
+    render(<LogsPage running={true} />);
+    const panel = await waitFor(() => {
+      const el = document.getElementById('debug-logs');
+      expect(within(el).getByText('run-1.log')).toBeInTheDocument();
+      return el;
+    });
+    expect(within(panel).queryByRole('button', { name: /clear/i })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^clear/i })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Clear all' })).toBeDisabled();
   });
 });

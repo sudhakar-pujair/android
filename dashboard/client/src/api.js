@@ -69,6 +69,18 @@ export async function postEmpty(path) {
   return { ok: resp.ok, status: resp.status, data };
 }
 
+// DELETE an endpoint. Returns {ok, status, data}. A 401 fires listeners.
+export async function deleteJson(path) {
+  const resp = await fetch(path, { method: 'DELETE', credentials: 'include' });
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = null;
+  }
+  if (resp.status === 401) notifyUnauthorized();
+  return { ok: resp.ok, status: resp.status, data };
+}
 // Probe whether the current session is authenticated by hitting a lightweight
 // authed endpoint. 200 -> authed, 401 -> not. Used only after the shell loads
 // to decide Login-vs-Dashboard (the server catch-all is the primary gate).

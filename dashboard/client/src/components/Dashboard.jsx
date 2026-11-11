@@ -115,9 +115,9 @@ export default function Dashboard() {
   );
 
   // Set the inline Username-field status (the message beside the label).
-  // `tone` is 'info' (blue) or 'error' (red); defaults to blue.
+  // `tone` is 'info' (blue), 'success' (green) or 'error' (red); defaults to blue.
   const setUsernameStatusMsg = useCallback((msg, tone = 'info') => {
-    setUsernameStatus({ msg: msg || '', tone: tone === 'error' ? 'error' : 'info' });
+    setUsernameStatus({ msg: msg || '', tone: tone === 'error' || tone === 'success' ? tone : 'info' });
   }, []);
 
   // Mark the form dirty (blocks Start) unless programmatic population is in
@@ -144,9 +144,8 @@ export default function Dashboard() {
       );
       // The server released the reservation on finish; reflect that client-side.
       setLockedUsername('');
-      setUsernameStatusMsg('Run finished — select a username to run again.', 'error');
     },
-    [setStatusMsg, setUsernameStatusMsg]
+    [setStatusMsg]
   );
   // The raw stream still drives "run ended" and reconnect handling; what the
   // page SHOWS comes from the structured summary below, not from this text.
@@ -701,7 +700,7 @@ export default function Dashboard() {
       setUsername('');
       markDirty();
       await refreshUsernames();
-      setUsernameStatusMsg('Username released.', 'info');
+      setUsernameStatusMsg('Username released.', 'success');
     } catch (err) {
       setUsernameStatusMsg('Could not release the username: ' + err, 'error');
     }
@@ -742,19 +741,32 @@ export default function Dashboard() {
     <>
       <header className="topbar">
         <div className="brand">
-          <img className="logo-img" src="/logo.png" alt="BAL" />
+          {/* The logo is also a Home button. The image itself is decorative; the
+              link carries the name, so a screen reader hears it once. */}
+          <NavLink
+            to={HOME_PATH}
+            className="brand-logo"
+            id="logo-home"
+            aria-label="BAL logo, go to Home"
+            title="Home"
+          >
+            <img className="logo-img" src="/logo.png" alt="" />
+          </NavLink>
           <div>
             <h1>Booking Automation Launcher</h1>
-            <p className="subtitle hostname-box" role="status" aria-live="polite">
+            <p
+              className="subtitle hostname-box"
+              role="status"
+              aria-live="polite"
+              title={'Hostname: ' + (hostname || '—')}
+            >
               <span className="hostname-label">Hostname:</span>{' '}
               <span className="hostname-value">{hostname || '—'}</span>
             </p>
           </div>
         </div>
-        <div className="topbar-actions">
-          <span id="pill" className={'pill ' + pill.state}>
-            {pill.text}
-          </span>
+        {/* The page buttons sit in the middle of the bar. */}
+        <div className="topbar-menu">
           <nav className="page-nav" aria-label="Pages">
             <NavLink to={HOME_PATH} current={!onLogs} id="nav-home">
               Home
@@ -777,6 +789,12 @@ export default function Dashboard() {
               Log out
             </button>
           </form>
+        </div>
+        {/* The run status (Idle / Running / ...) stays at the right edge. */}
+        <div className="topbar-actions">
+          <span id="pill" className={'pill ' + pill.state} title={pill.text}>
+            {pill.text}
+          </span>
         </div>
       </header>
 
@@ -812,17 +830,17 @@ export default function Dashboard() {
             onLoadPilgrims={handleLoadPilgrims}
             onClearPilgrims={handleClearPilgrims}
             onLock={handleLock}
+            locked={!!username && lockedUsername === username}
             lockDisabled={lockDisabled}
             onRelease={handleRelease}
             releaseDisabled={releaseDisabled}
             usernameStatus={usernameStatus}
             startDisabled={startDisabled}
             startTitle={startTitle}
-            status={status}
           />
         </section>
 
-        <RunStatus run={run} />
+        <RunStatus run={run} status={status} />
       </main>
 
       {/* Logs is its own page; it loads fresh each time it is opened. */}

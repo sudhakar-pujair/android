@@ -2,12 +2,14 @@ import React, { useCallback, useState } from 'react';
 import RecentRuns from './RecentRuns.jsx';
 import LogFilesPanel from './LogFilesPanel.jsx';
 import LogFileView from './LogFileView.jsx';
+import ClearLogsButton from './ClearLogsButton.jsx';
 import Modal from './Modal.jsx';
 import { useRecentRuns } from '../hooks/useRunSummary.js';
 import { useLogFiles } from '../hooks/useLogFiles.js';
 
-// The Logs page: three panels in the same style. Recent runs (booking logs, with
-// each run's outcome), Debug logs and the Payment log. "View log" on any row
+// The Logs page: six panels in the same style. Recent runs (booking logs, with
+// each run's outcome), Debug logs, the Payment log, Payment API logs,
+// Srivani logs and the dashboard's Server logs. "View log" on any row
 // opens that file in a popup.
 export default function LogsPage({ running }) {
   const { runs, loading: runsLoading, refresh: refreshRuns } = useRecentRuns(running);
@@ -20,9 +22,23 @@ export default function LogsPage({ running }) {
     setOpen({ kind, name });
   }, []);
   const close = useCallback(() => setOpen(null), []);
+  const reloadAll = useCallback(async () => {
+    await Promise.all([refreshRuns(), refreshFiles()]);
+  }, [refreshRuns, refreshFiles]);
+  const nothing =
+    runs.length === 0 && Object.values(files).every((list) => list.every((f) => f.size === 0)); // emptied server logs stay listed
 
   return (
     <main className="home logs-page" id="logs-page">
+      <div className="logs-toolbar">
+        <ClearLogsButton
+          kind="all"
+          label="logs in every panel"
+          text="Clear all"
+          disabled={running || nothing}
+          onCleared={reloadAll}
+        />
+      </div>
       <RecentRuns runs={runs} loading={runsLoading} onRefresh={refreshRuns} onViewLog={view('booking')} />
 
       <LogFilesPanel
@@ -47,6 +63,36 @@ export default function LogsPage({ running }) {
         emptyText="No payment record yet. It appears once a payment starts."
       />
 
+      <LogFilesPanel
+        id="payapi-logs"
+        title="Payment API logs"
+        files={files.payapi}
+        loading={filesLoading}
+        error={error}
+        onRefresh={refreshFiles}
+        onViewLog={view('payapi')}
+        emptyText="No payment API logs yet. One is saved when a payment starts."
+      />
+      <LogFilesPanel
+        id="srivani-logs"
+        title="Srivani logs"
+        files={files.srivani}
+        loading={filesLoading}
+        error={error}
+        onRefresh={refreshFiles}
+        onViewLog={view('srivani')}
+        emptyText="No Srivani logs yet. A record is saved for every booking attempt."
+      />
+      <LogFilesPanel
+        id="server-logs"
+        title="Server logs"
+        files={files.server}
+        loading={filesLoading}
+        error={error}
+        onRefresh={refreshFiles}
+        onViewLog={view('server')}
+        emptyText="No server logs yet."
+      />
       {/* Only mounted while open, so each popup reads its file fresh. */}
       <Modal
         open={!!open}

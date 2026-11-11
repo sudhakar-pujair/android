@@ -4,10 +4,13 @@ import { getJson } from '../api.js';
 // Keeps the structured view of the current run (steps, quota, result) from
 // GET /api/run. It loads once on mount (so a page reload mid-run picks the run
 // back up), polls once a second while a run is active, and loads once more when
-// the run ends to pick up the final result.
+// the run ends to pick up the final result. A run that already finished before
+// the page loaded is NOT shown: reloading the page clears Run status, and it
+// fills in again from the next run.
 export function useRunSummary(running) {
   const [run, setRun] = useState(null);
   const aliveRef = useRef(true);
+  const firstLoadRef = useRef(true);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -19,6 +22,10 @@ export function useRunSummary(running) {
   const refresh = useCallback(async () => {
     try {
       const { ok, data } = await getJson('/api/run');
+      const first = firstLoadRef.current;
+      firstLoadRef.current = false;
+      // First load after a page (re)load: only pick up a run still in progress.
+      if (first && data && !data.running) return ok ? data : null;
       if (ok && data && aliveRef.current) setRun(data);
       return ok ? data : null;
     } catch {

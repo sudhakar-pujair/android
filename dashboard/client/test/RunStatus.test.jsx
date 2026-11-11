@@ -25,7 +25,7 @@ function snapshot(statuses, extra = {}) {
     username: 'anand091987@gmail.com',
     bank: { name: 'ICICI', pgId: 11 },
     orderId: null,
-    quota: { available: '0', releaseTime: '09:03:00', reporting: null, pending: '0', success: '691' },
+    quota: { available: '0', releaseTime: '09:03:00', reporting: 'N/A', pending: '0', success: '691' },
     countdown: null,
     latest: '',
     steps: STEP_IDS.map((id, i) => ({ id, label: LABELS[i], status: statuses[i], detail: '' })),
@@ -68,7 +68,19 @@ describe('RunStatus', () => {
     const banner = screen.getByRole('alert');
     expect(banner).toHaveTextContent('Booking not completed');
     expect(banner).toHaveTextContent('Cannot book as quota exceeded');
-    expect(banner).toHaveTextContent('Quota 0 · release 09:03:00 · success 691');
+    // The quota snapshot is on the header line, right after the bank.
+    expect(document.querySelector('.card-meta').textContent).toMatch(
+      /ICICI \| Available Quota \(Current Day\): 0 \| Quota Release Time: 09:03:00 \| Remaining Time: N\/A \| Payment Pending: 0 \| Success: 691$/
+    );
+    // the four quota values are the red ones
+    expect([...document.querySelectorAll('.card-meta .quota-value')].map((e) => e.textContent)).toEqual([
+      '0',
+      '09:03:00',
+      'N/A',
+      '0',
+      '691',
+    ]);
+    expect(screen.queryByRole('list', { name: 'Quota' })).toBeNull();
     expect(screen.getByText('Not booked')).toBeInTheDocument();
 
     // The full log lives on the Logs page; the banner has no button for it.
@@ -85,10 +97,21 @@ describe('RunStatus', () => {
     expect(screen.getByRole('timer')).toHaveTextContent('00:12:03');
     expect(screen.getByText('Now: Waiting for release')).toBeInTheDocument();
     expect(screen.getByText('Running')).toBeInTheDocument();
+    // the same countdown feeds Remaining Time on the header line
+    expect(document.querySelector('.card-meta').textContent).toMatch(/Remaining Time: 00:12:03 \|/);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'View full log' })).toBeNull();
     // the active step is marked for assistive tech
     expect(screen.getAllByRole('listitem')[3]).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('prints Remaining Time as the TTD page does: the server value, else the countdown, else N/A', () => {
+    const meta = () => document.querySelector('.card-meta').textContent;
+    const base = snapshot(['done', 'done', 'done', 'done', 'pending', 'pending', 'pending'], { running: true });
+    const { rerender } = render(<RunStatus run={{ ...base, remaining: 'N/A' }} />);
+    expect(meta()).toMatch(/Remaining Time: N\/A \|/);
+    rerender(<RunStatus run={{ ...base, remaining: '00:00:41', countdown: '00:00:41' }} />);
+    expect(meta()).toMatch(/Remaining Time: 00:00:41 \|/);
   });
 
   it('shows the order id on success', () => {
@@ -99,6 +122,18 @@ describe('RunStatus', () => {
     render(<RunStatus run={run} />);
     expect(screen.getByRole('status')).toHaveTextContent('Order ID: DNI123456');
     expect(screen.getByText('Completed')).toBeInTheDocument();
+  });
+
+  it('prints the end-of-run note inside the result banner', () => {
+    const run = snapshot(['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'], {
+      result: { status: 'failed', title: 'Booking not completed', message: 'TTD says: no.' },
+    });
+    const note = 'Finished (exit code 2). Click Lock to run this username again.';
+    render(<RunStatus run={run} note={note} />);
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent('Booking not completed');
+    expect(banner).toHaveTextContent('TTD says: no.');
+    expect(banner).toHaveTextContent(note);
   });
 
   it('warns (alert) when the outcome is unknown', () => {
@@ -251,7 +286,9 @@ describe('Dashboard home page', () => {
   };
 
   it('home shows the last run, with no Recent runs and no View full log', async () => {
-    vi.stubGlobal('fetch', fetchWith(failedRun(), oneRun));
+    // `running: true` so the page picks the run up on load (a finished run is
+    // cleared on reload; see the reload test above).
+    vi.stubGlobal('fetch', fetchWith({ ...failedRun(), running: true }, oneRun));
     render(<Dashboard />);
 
     expect(await screen.findByRole('list', { name: 'Booking progress' })).toBeInTheDocument();
@@ -332,6 +369,26 @@ describe('Dashboard home page', () => {
     expect(document.getElementById('pill')).toHaveAttribute('title', 'Idle');
     // and the text itself stays in the page for screen readers
     expect(document.getElementById('pill')).toHaveTextContent('Idle');
+  });
+
+  it('clears a finished run after a page reload, but keeps a run that is still going', async () => {
+    const finished = snapshot(['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'], {
+      result: { status: 'failed', title: 'Booking not completed', message: '' },
+    });
+    vi.stubGlobal('fetch', fetchWith(finished, { runs: [] }));
+    const first = render(<Dashboard />);
+    await screen.findByText(/No run yet/); // the old result is not shown
+    expect(screen.queryByText('Booking not completed')).toBeNull();
+    first.unmount();
+    cleanup();
+
+    const live = snapshot(['done', 'active', 'pending', 'pending', 'pending', 'pending', 'pending'], {
+      running: true,
+    });
+    vi.stubGlobal('fetch', fetchWith(live, { runs: [] }));
+    render(<Dashboard />);
+    await waitFor(() => expect(screen.queryByText(/No run yet/)).toBeNull());
+    expect(screen.getByLabelText('Booking progress')).toBeInTheDocument();
   });
 
   it('labels the tab dropdown "Sheet" and the start button "Start"', async () => {
@@ -557,7 +614,7 @@ describe('Dashboard home page', () => {
   });
 
   it('Logs is its own page: three panels, each log opens in a popup, and a way back home', async () => {
-    vi.stubGlobal('fetch', fetchWith(failedRun(), oneRun));
+    vi.stubGlobal('fetch', fetchWith({ ...failedRun(), running: true }, oneRun));
     render(<Dashboard />);
     await screen.findByRole('list', { name: 'Booking progress' });
 

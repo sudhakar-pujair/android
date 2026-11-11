@@ -793,7 +793,7 @@ pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
   font-weight: 700;
   font-size: 0.95rem;
   cursor: pointer;
-  color: var(--neu-accent);
+  color: #000; /* black Sign in text (light theme) */
   background: var(--neu-surface);
   border: none;
   border-radius: 14px;
@@ -802,7 +802,10 @@ pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
      6px  6px 12px var(--neu-shadow-dark);
   transition: box-shadow 0.12s, color 0.12s;
 }
-.neu-submit:hover { color: var(--neu-accent-2); }
+.neu-submit:hover { color: #000; }
+/* On the dark theme black would vanish, so the text stays light there. */
+body.theme-dark .neu-submit,
+body.theme-dark .neu-submit:hover { color: var(--neu-fg); }
 .neu-submit:active {
   box-shadow:
     inset -5px -5px 10px var(--neu-shadow-light),
@@ -1133,7 +1136,8 @@ body.theme-dark { --track: #3a4566; --rule: rgba(154, 166, 196, 0.22); }
   margin-bottom: 1rem;
 }
 .card-head .card-title { margin: 0; }
-.card-meta { font-size: 0.82rem; color: var(--neu-muted, var(--muted)); }
+.card-meta { font-size: 0.82rem; font-weight: 700; color: var(--neu-muted, var(--muted)); }
+.card-meta .quota-value { color: var(--red); }
 .spacer { flex: 1 1 auto; }
 
 /* ---- New booking ---- */

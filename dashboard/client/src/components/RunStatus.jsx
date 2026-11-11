@@ -36,28 +36,40 @@ export function outcomeInfo(status) {
 
 // The run as a progress bar plus a plain-language result, in place of a
 // terminal. `run` is the /api/run snapshot (null until the first load).
-export default function RunStatus({ run, status }) {
+export default function RunStatus({ run, status, note }) {
   const result = run && run.result ? run.result : { status: 'idle' };
   const hasRun = !!(run && run.startedAt) || (run && result.status !== 'idle');
   const info = outcomeInfo(result.status);
 
-  const meta = [
+  const q = run && run.quota ? run.quota : {};
+  // Remaining Time as the TTD page shows it (N/A when the server gave no release time).
+  const remaining = (run && (run.remaining || (run.running && run.countdown))) || 'N/A';
+  // The quota snapshot, in the engine's own wording, goes on the header line
+  // right after the bank.
+  const quotaFacts = [
+    ['Available Quota (Current Day)', q.available],
+    ['Quota Release Time', q.releaseTime],
+    // Live while the engine counts down to the release; N/A otherwise.
+    ['Remaining Time', q.available != null || q.releaseTime ? remaining : null],
+    ['Payment Pending', q.pending],
+    ['Success', q.success],
+  ]
+    .filter(([, value]) => value != null && value !== '')
+    .map(([label, value]) => (
+      <span key={label}>
+        {label}: <span className="quota-value">{value}</span>
+      </span>
+    ));
+  // Header line: parts separated by "|". The four quota values are red.
+  const metaParts = [
     run && run.startedAt ? `Started ${formatClock(run.startedAt)}` : null,
     run && run.username,
     run && run.bank && run.bank.name,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
-  const q = run && run.quota ? run.quota : {};
-  const facts = [
-    q.available != null ? `Quota ${q.available}` : null,
-    q.releaseTime ? `release ${q.releaseTime}` : null,
-    q.success != null ? `success ${q.success}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
+    ...quotaFacts,
+  ].filter(Boolean);
+  const meta = metaParts.length
+    ? metaParts.flatMap((part, i) => (i === 0 ? [part] : [' | ', part]))
+    : null;
   const showBanner = hasRun && result.status !== 'running' && result.status !== 'idle';
 
   return (
@@ -75,6 +87,7 @@ export default function RunStatus({ run, status }) {
       <p id="status" className={'status' + (status && status.error ? ' error' : '')} aria-live="polite">
         {status ? status.msg : ''}
       </p>
+      {note && !showBanner ? <p className="status">{note}</p> : null}
       {!hasRun ? (
         <p className="run-empty">
           No run yet. Set up a booking above and press Start. The steps appear here as the run goes.
@@ -117,8 +130,8 @@ export default function RunStatus({ run, status }) {
               <div className="banner-body">
                 <div className="banner-title">{result.title}</div>
                 {result.message ? <div className="banner-msg">{result.message}</div> : null}
+                {note ? <div className="banner-msg banner-note">{note}</div> : null}
                 {run.orderId ? <div className="banner-facts">Order ID: {run.orderId}</div> : null}
-                {facts ? <div className="banner-facts">{facts}</div> : null}
               </div>
             </div>
           ) : null}

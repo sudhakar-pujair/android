@@ -69,6 +69,9 @@ export default function Dashboard() {
   const [running, setRunning] = useState(false);
   const [pill, setPill] = useState({ state: 'idle', text: 'Idle' });
   const [status, setStatus] = useState({ msg: '', error: false });
+  // The note shown inside the result banner when a run ends ("Finished (exit
+  // code N). Click Lock to run this username again.").
+  const [runNote, setRunNote] = useState('');
   // Inline status shown in the Username field header (next to the label), for
   // username-specific feedback: lock / release / "just taken" messages.
   // `tone` drives the color: 'info' (blue) for success/benign prompts,
@@ -133,9 +136,8 @@ export default function Dashboard() {
   // ---- SSE output stream ----
   const handleEnd = useCallback(
     (code) => {
-      setStatusMsg(
-        'Finished (exit code ' + code + '). Click Lock to run this username again.'
-      );
+      setStatusMsg('');
+      setRunNote('Finished (exit code ' + code + '). Click Lock to run this username again.');
       setRunning(false);
       setPill(
         code === 0
@@ -642,6 +644,7 @@ export default function Dashboard() {
         return;
       }
       setLog('');
+      setRunNote('');
       setStatusMsg('Launched ' + branch + ' / ' + body.tab);
       setRunning(true);
       setPill({ state: 'running', text: 'Running' });
@@ -840,7 +843,7 @@ export default function Dashboard() {
           />
         </section>
 
-        <RunStatus run={run} status={status} />
+        <RunStatus run={run} status={status} note={runNote} />
       </main>
 
       {/* Logs is its own page; it loads fresh each time it is opened. */}

@@ -1532,3 +1532,33 @@ body.theme-light:not(.login-body) .booking-controls .btn-start:disabled { color:
 @media (max-width: 640px) {
   .logs-page { column-count: 1; }
 }
+
+/* ---- No borders anywhere ----
+   No box borders, divider lines, status stripes or focus outlines. Surfaces are
+   told apart by the soft neumorphic shadows and background tints instead.
+   Kept last, with !important, so it wins over every themed rule above. */
+*,
+*::before,
+*::after {
+  border: 0 !important;
+  outline: 0 !important;
+}
+/* Focus without a ring: a field presses in a little deeper... */
+body.theme-dark:not(.login-body) select:focus,
+body.theme-light:not(.login-body) select:focus,
+body.theme-dark:not(.login-body) input[type="number"]:focus,
+body.theme-light:not(.login-body) input[type="number"]:focus,
+select:focus,
+input[type="number"]:focus {
+  box-shadow:
+    inset -5px -5px 10px var(--neu-shadow-light, rgba(255, 255, 255, 0.05)),
+    inset  5px  5px 10px var(--neu-shadow-dark, rgba(0, 0, 0, 0.35));
+}
+/* ...and a keyboard-focused button or link shifts its shade a touch, so
+   keyboard users can still see where they are. */
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible { filter: brightness(0.94); }
+body.theme-dark button:focus-visible,
+body.theme-dark a:focus-visible,
+body.theme-dark summary:focus-visible { filter: brightness(1.2); }

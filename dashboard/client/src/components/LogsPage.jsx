@@ -7,7 +7,7 @@ import Modal from './Modal.jsx';
 import { useRecentRuns } from '../hooks/useRunSummary.js';
 import { useLogFiles } from '../hooks/useLogFiles.js';
 
-// The Logs page: six panels in the same style. Recent runs (booking logs, with
+// The Logs page: six panels in the same style, Server logs first. Recent runs (booking logs, with
 // each run's outcome), Debug logs, the Payment log, Payment API logs,
 // Srivani logs and the dashboard's Server logs. "View log" on any row
 // opens that file in a popup.
@@ -39,6 +39,16 @@ export default function LogsPage({ running }) {
           onCleared={reloadAll}
         />
       </div>
+      <LogFilesPanel
+        id="server-logs"
+        title="Server logs"
+        files={files.server}
+        loading={filesLoading}
+        error={error}
+        onRefresh={refreshFiles}
+        onViewLog={view('server')}
+        emptyText="No server logs yet."
+      />
       <RecentRuns runs={runs} loading={runsLoading} onRefresh={refreshRuns} onViewLog={view('booking')} />
 
       <LogFilesPanel
@@ -82,16 +92,6 @@ export default function LogsPage({ running }) {
         onRefresh={refreshFiles}
         onViewLog={view('srivani')}
         emptyText="No Srivani logs yet. A record is saved for every booking attempt."
-      />
-      <LogFilesPanel
-        id="server-logs"
-        title="Server logs"
-        files={files.server}
-        loading={filesLoading}
-        error={error}
-        onRefresh={refreshFiles}
-        onViewLog={view('server')}
-        emptyText="No server logs yet."
       />
       {/* Only mounted while open, so each popup reads its file fresh. */}
       <Modal

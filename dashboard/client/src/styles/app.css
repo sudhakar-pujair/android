@@ -1479,16 +1479,20 @@ body.theme-light:not(.login-body) .booking-controls .btn-start:disabled { color:
 /* "Clear all" row at the top of the Logs page, aligned to the right. */
 .logs-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 0.6rem; }
 
-/* Logs page: the panels sit two per row, in equal columns, and stack one per
-   row on a narrow window. "Clear all" takes the
-   full first row. */
+/* Logs page: two columns that fill themselves. Each panel is only as tall as
+   its content and the browser balances the panels between the columns, so a
+   short panel (e.g. "No logs yet") never leaves a gap next to a tall one. One
+   column on a narrow window. "Clear all" spans the full width on top. */
 .logs-page {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 1.2rem;
+  display: block;
+  column-count: 2;
+  column-gap: 1.2rem;
 }
-.logs-page .logs-toolbar { grid-column: 1 / -1; }
+.logs-page > .logs-toolbar { column-span: all; margin-bottom: 1.2rem; }
+.logs-page > section {
+  break-inside: avoid;
+  margin: 0 0 1.2rem;
+}
 .logs-page .runs-card { min-width: 0; overflow-x: auto; }
 .logs-page .runs-table th,
 .logs-page .runs-table td { padding-left: 0.4rem; padding-right: 0.4rem; }
@@ -1498,5 +1502,5 @@ body.theme-light:not(.login-body) .booking-controls .btn-start:disabled { color:
 .log-meta + .run-badge { display: inline-block; margin-top: 0.3rem; }
 .logs-page .log-name { font-size: 0.8rem; }
 @media (max-width: 640px) {
-  .logs-page { grid-template-columns: minmax(0, 1fr); }
+  .logs-page { column-count: 1; }
 }

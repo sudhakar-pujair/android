@@ -47,9 +47,9 @@ PORT="${PORT:-5005}"
 HOST="${HOST:-127.0.0.1}"
 NODE_BIN="${NODE_BIN:-node}"
 
-log()  { printf '\033[0;32m[dashboard]\033[0m %s\n' "$*"; }
-warn() { printf '\033[0;33m[dashboard]\033[0m %s\n' "$*"; }
-err()  { printf '\033[0;31m[dashboard]\033[0m %s\n' "$*" >&2; }
+log()  { printf '%s\n' "$*"; }
+warn() { printf '\033[0;33m%s\033[0m\n' "$*"; }
+err()  { printf '\033[0;31m%s\033[0m\n' "$*" >&2; }
 
 # Return 0 if $1 is a live PID.
 is_alive() {

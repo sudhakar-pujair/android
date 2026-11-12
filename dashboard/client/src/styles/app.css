@@ -777,12 +777,40 @@ pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
   transition: box-shadow 0.15s;
 }
 .login-form input::placeholder { color: var(--neu-muted); }
-.login-form input[type="text"]:focus,
-.login-form input[type="password"]:focus {
+/* Dark theme: typed text is white, and the browser controls follow the theme. */
+.theme-dark { color-scheme: dark; }
+.theme-light { color-scheme: light; }
+body.theme-dark .login-form input[type="text"],
+body.theme-dark .login-form input[type="password"] { color: #fff; caret-color: #fff; }
+/* Browser autofill (saved username/password) paints its own pale-blue field
+   with black text. Repaint it with the theme surface so it matches the page,
+   keeping the pressed-in neumorphic look. */
+.login-form input:-webkit-autofill,
+.login-form input:-webkit-autofill:hover,
+.login-form input:-webkit-autofill:focus,
+.login-form input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--neu-fg);
+  caret-color: var(--neu-fg);
+  -webkit-box-shadow:
+    inset -4px -4px 8px var(--neu-shadow-light),
+    inset  4px  4px 8px var(--neu-shadow-dark),
+    inset 0 0 0 1000px var(--neu-surface);
   box-shadow:
     inset -4px -4px 8px var(--neu-shadow-light),
     inset  4px  4px 8px var(--neu-shadow-dark),
-    0 0 0 2px color-mix(in srgb, var(--neu-accent) 55%, transparent);
+    inset 0 0 0 1000px var(--neu-surface);
+  transition: background-color 600000s 0s, color 600000s 0s;
+}
+body.theme-dark .login-form input:-webkit-autofill,
+body.theme-dark .login-form input:-webkit-autofill:hover,
+body.theme-dark .login-form input:-webkit-autofill:focus,
+body.theme-dark .login-form input:-webkit-autofill:active { -webkit-text-fill-color: #fff; caret-color: #fff; }
+.login-form input[type="text"]:focus,
+.login-form input[type="password"]:focus {
+  /* No blue border ring; focus is shown by a slightly deeper pressed-in look. */
+  box-shadow:
+    inset -5px -5px 10px var(--neu-shadow-light),
+    inset  5px  5px 10px var(--neu-shadow-dark);
 }
 
 /* Raised submit button that depresses (goes inset) on press. */

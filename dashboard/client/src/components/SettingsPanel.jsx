@@ -9,6 +9,8 @@ export default function SettingsPanel({
   hidden,
   showAadhaar,
   onShowAadhaarChange,
+  showUpi,
+  onShowUpiChange,
   supportsRetryCount,
   retryCount,
   onRetryCountChange,
@@ -47,15 +49,30 @@ export default function SettingsPanel({
     >
       <div className="field">
         <span className="group-label">Flags</span>
-        <label className="check check-bare">
-          <input
-            type="checkbox"
-            id="show_aadhaar"
-            checked={showAadhaar}
-            onChange={(e) => onShowAadhaarChange(e.target.checked)}
-          />{' '}
-          <span>Show Aadhaar / ID proof</span>
-        </label>
+        {/* Both flags on one row. They are plain <div>s, not <label>s, so only
+            the checkbox itself toggles them (clicking the text does nothing). */}
+        <div className="flag-row">
+          <div className="flag">
+            <input
+              type="checkbox"
+              id="show_aadhaar"
+              aria-label="Show Aadhaar / ID proof"
+              checked={showAadhaar}
+              onChange={(e) => onShowAadhaarChange(e.target.checked)}
+            />
+            <span className="flag-text">Show Aadhaar / ID proof</span>
+          </div>
+          <div className="flag">
+            <input
+              type="checkbox"
+              id="show_upi"
+              aria-label="Show UPI ID"
+              checked={!!showUpi}
+              onChange={(e) => onShowUpiChange(e.target.checked)}
+            />
+            <span className="flag-text">Show UPI ID</span>
+          </div>
+        </div>
       </div>
 
       <div className="field-row">

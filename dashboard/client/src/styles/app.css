@@ -1562,3 +1562,10 @@ summary:focus-visible { filter: brightness(0.94); }
 body.theme-dark button:focus-visible,
 body.theme-dark a:focus-visible,
 body.theme-dark summary:focus-visible { filter: brightness(1.2); }
+
+/* Settings flags: both on one row (wrapping only if the dialog is very narrow).
+   The text is not a label, so only the checkbox itself is clickable. */
+.flag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.8rem; padding: 0.25rem 0; }
+.flag { display: inline-flex; align-items: center; gap: 0.6rem; }
+.flag input[type="checkbox"] { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--neu-accent, var(--accent)); }
+.flag-text { font-size: 0.9rem; font-weight: 600; color: var(--neu-fg, var(--fg)); cursor: default; user-select: none; }

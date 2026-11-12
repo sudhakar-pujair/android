@@ -11,6 +11,7 @@ import { useRunSummary } from '../hooks/useRunSummary.js';
 import { usePath, isLogsPath, HOME_PATH, LOGS_PATH } from '../router.js';
 import {
   applyThemeToBody,
+  mergeSettings,
   readSettings,
   readTheme,
   saveAppSettings,
@@ -59,6 +60,12 @@ export default function Dashboard() {
 
   // Settings fields.
   const [showAadhaar, setShowAadhaar] = useState(true);
+  // Show the full UPI ID (Settings checkbox). Off by default: the part before the
+  // "@" is masked. A display preference, saved as soon as it changes.
+  const [showUpi, setShowUpi] = useState(() => {
+    const saved = readSettings();
+    return !!(saved && saved.show_upi === true);
+  });
   const [supportsRetryCount, setSupportsRetryCount] = useState(true);
   const [retryCount, setRetryCount] = useState('5');
   const [supportsContinueLead, setSupportsContinueLead] = useState(true);
@@ -521,6 +528,10 @@ export default function Dashboard() {
     })();
   }, [branch, username, markClean, refreshUsernames, setUsernameStatusMsg]);
 
+  const handleShowUpiChange = useCallback((value) => {
+    setShowUpi(value);
+    mergeSettings({ show_upi: value });
+  }, []);
   const handleShowAadhaarChange = useCallback(
     (value) => {
       setShowAadhaar(value);
@@ -845,6 +856,7 @@ export default function Dashboard() {
             onUsernameFocus={handleUsernameFocus}
             bookedCounts={bookedCounts}
             upi={upi}
+            showUpi={showUpi}
             upiStatus={upiStatus}
             onCopyUpi={copyUpi}
             pilgrims={pilgrims}
@@ -880,6 +892,8 @@ export default function Dashboard() {
           hidden={!settingsOpen}
           showAadhaar={showAadhaar}
           onShowAadhaarChange={handleShowAadhaarChange}
+          showUpi={showUpi}
+          onShowUpiChange={handleShowUpiChange}
           supportsRetryCount={supportsRetryCount}
           retryCount={retryCount}
           onRetryCountChange={handleRetryCountChange}

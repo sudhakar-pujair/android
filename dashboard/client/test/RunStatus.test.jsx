@@ -494,7 +494,7 @@ describe('Dashboard home page', () => {
 
     // Choosing a tab loads both, as before.
     fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
-    await waitFor(() => expect(upiEl().textContent).toBe('first@upi'));
+    await waitFor(() => expect(upiEl().textContent).toBe('*****@upi'));
     await screen.findByText('S RAJESWARI');
     expect(upiRequests()).toBe(1);
 
@@ -507,7 +507,7 @@ describe('Dashboard home page', () => {
     // Load fetches both again and picks up the latest value from the sheet.
     upiValue = 'second@upi';
     fireEvent.click(document.getElementById('load-pilgrims'));
-    await waitFor(() => expect(upiEl().textContent).toBe('second@upi'));
+    await waitFor(() => expect(upiEl().textContent).toBe('******@upi'));
     await screen.findByText('S RAJESWARI');
     expect(upiRequests()).toBe(2);
     expect(document.getElementById('upi-status').textContent).toBe('');
@@ -528,7 +528,7 @@ describe('Dashboard home page', () => {
     await screen.findByText(/No run yet/);
 
     fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
-    await waitFor(() => expect(document.getElementById('upi').textContent).toBe('late@upi'));
+    await waitFor(() => expect(document.getElementById('upi').textContent).toBe('****@upi'));
 
     fireEvent.click(document.getElementById('load-pilgrims'));
     await waitFor(() => expect(upiRequests()).toBe(2));
@@ -702,6 +702,77 @@ describe('Dashboard home page', () => {
     expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
     // (the stub lists one debug and one payment file, so those panels have rows)
     expect(await screen.findByText('srivani-payment.json')).toBeInTheDocument();
+  });
+});
+
+describe('Show UPI ID setting', () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+  const props = { tabs: ['A1'], tab: 'A1', gateways: ['ICICI'], gateway: 'ICICI', usernames: [], username: '', pilgrims: [], running: false, upi: 'anand@okicici' };
+  it('masks the UPI ID until "Show UPI ID" is ticked', () => {
+    const { rerender } = render(<ConfigurationPanel {...props} showUpi={false} />);
+    expect(document.getElementById('upi').textContent).toBe('*****@okicici');
+    rerender(<ConfigurationPanel {...props} showUpi={true} />);
+    expect(document.getElementById('upi').textContent).toBe('anand@okicici');
+  });
+  it('has a checkbox in Settings, next to Show Aadhaar / ID proof, that reports changes', () => {
+    const onShowUpiChange = vi.fn();
+    render(
+      <SettingsPanel
+        hidden={false}
+        theme="light"
+        showAadhaar={true}
+        showUpi={false}
+        onShowUpiChange={onShowUpiChange}
+        onShowAadhaarChange={() => {}}
+        onSave={() => {}}
+        onKill={() => {}}
+        onThemeChange={() => {}}
+        onClearAttempt={async () => ({})}
+        running={false}
+      />
+    );
+    const box = screen.getByLabelText('Show UPI ID');
+    expect(box).not.toBeChecked();
+    expect(screen.getByLabelText('Show Aadhaar / ID proof')).toBeChecked();
+    fireEvent.click(box);
+    expect(onShowUpiChange).toHaveBeenCalledWith(true);
+  });
+  it('is remembered: ticking it in the Dashboard shows the full ID and survives a reload', async () => {
+    const json = (body) => ({ ok: true, status: 200, json: async () => body });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (url.startsWith('/api/config/js')) return json({ tabs: ['A1'], gateways: ['ICICI'], payment_gateway: 'ICICI' });
+        if (url.startsWith('/api/usernames/js')) return json({ usernames: [] });
+        if (url === '/api/run') return json({ steps: [], result: { status: 'idle' } });
+        return json({});
+      })
+    );
+    const first = render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.getElementById('show_upi')).not.toBeChecked();
+    fireEvent.click(document.getElementById('show_upi'));
+    expect(JSON.parse(localStorage.getItem('bookingLauncherSettings')).show_upi).toBe(true);
+    first.unmount();
+    cleanup();
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.getElementById('show_upi')).toBeChecked();
+  });
+});
+
+describe('maskUpi', () => {
+  it('hides everything before the @ and keeps the handle', async () => {
+    const { maskUpi } = await import('../src/format.js');
+    expect(maskUpi('anand@okicici')).toBe('*****@okicici');
+    expect(maskUpi('a.b-c_1@ybl')).toBe('*******@ybl');
+    expect(maskUpi('x@y@bank')).toBe('***@bank'); // last @ splits it
+    expect(maskUpi('noatsign')).toBe('********');
+    expect(maskUpi('')).toBe('');
+    expect(maskUpi(null)).toBe('');
   });
 });
 

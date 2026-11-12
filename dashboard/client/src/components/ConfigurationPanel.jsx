@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import PilgrimList from './PilgrimList.jsx';
+import { maskUpi } from '../format.js';
 
 // The "New booking" form on the home page. One controls row holds the three
 // dropdowns, Lock/Release (one toggle), Save, and Start/Stop (one toggle), all sitting on one
@@ -20,6 +21,7 @@ export default function ConfigurationPanel({
   onUsernameFocus,
   bookedCounts,
   upi,
+  showUpi,
   upiStatus,
   onCopyUpi,
   pilgrims,
@@ -181,7 +183,7 @@ export default function ConfigurationPanel({
         <div className="upi-row">
           <span className="upi-label">UPI ID:</span>
           <span id="upi" className="upi-value">
-            {upi || '-----'}
+            {(showUpi ? upi : maskUpi(upi)) || '-----'}
           </span>
           <button id="copy-upi" type="button" className="btn-mini" onClick={onCopyUpi}>
             Copy

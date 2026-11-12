@@ -31,3 +31,16 @@ export function startedAtFromName(name) {
   const m = /^run-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})\.log$/.exec(String(name));
   return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${m[7]}+05:30` : null;
 }
+
+/**
+ * Hide the part of a UPI ID before the "@": "anand@okbank" -> "*****@okbank".
+ * Display only; the real ID is still what Copy puts on the clipboard. An ID
+ * with no "@" is hidden entirely, and an empty value is returned as is.
+ */
+export function maskUpi(value) {
+  const text = String(value == null ? '' : value);
+  if (!text) return text;
+  const at = text.lastIndexOf('@');
+  if (at === -1) return '*'.repeat(text.length);
+  return '*'.repeat(at) + text.slice(at);
+}

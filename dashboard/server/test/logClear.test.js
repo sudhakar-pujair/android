@@ -91,14 +91,24 @@ test('payment API logs and Srivani logs are listed and cleared as their own kind
     fs.mkdirSync(path.join(root, 'payment-api-logs'));
     fs.writeFileSync(path.join(root, 'payment-api-logs', 'payment-api-capture-1.json'), '{}');
     fs.writeFileSync(path.join(root, 'srivani-log', 'srivani-attempt-1.json'), '{}');
+    // markers archived by "Clear previous attempt" get a timestamp prefix
+    fs.writeFileSync(path.join(root, 'srivani-log', '2026-11-12T00-01-12-079Z-srivani-attempt.json'), '{}');
+    fs.writeFileSync(path.join(root, 'srivani-log', '2026-11-12T00-01-12-079Z-srivani-payment.json'), '{}');
     const list = (await request(app).get('/api/logs')).body;
     assert.deepEqual(list.payapi.map((f) => f.name), ['payment-api-capture-1.json']);
     // srivani-log: attempts under "srivani", payment markers stay under "payment" only.
-    assert.deepEqual(list.srivani.map((f) => f.name), ['srivani-attempt-1.json']);
+    assert.deepEqual(list.srivani.map((f) => f.name).sort(), [
+      '2026-11-12T00-01-12-079Z-srivani-attempt.json',
+      'srivani-attempt-1.json',
+    ]);
     assert.ok(list.payment.some((f) => f.name === 'srivani-payment-1.json'));
+    assert.ok(list.payment.some((f) => f.name === '2026-11-12T00-01-12-079Z-srivani-payment.json'));
     assert.deepEqual((await request(app).delete('/api/logs/payapi')).body, { ok: true, deleted: 1, failed: 0 });
-    assert.deepEqual((await request(app).delete('/api/logs/srivani')).body, { ok: true, deleted: 1, failed: 0 });
-    assert.deepEqual(fs.readdirSync(path.join(root, 'srivani-log')), ['srivani-payment-1.json']);
+    assert.deepEqual((await request(app).delete('/api/logs/srivani')).body, { ok: true, deleted: 2, failed: 0 });
+    assert.deepEqual(fs.readdirSync(path.join(root, 'srivani-log')).sort(), [
+      '2026-11-12T00-01-12-079Z-srivani-payment.json',
+      'srivani-payment-1.json',
+    ]);
   } finally {
     cleanup();
   }

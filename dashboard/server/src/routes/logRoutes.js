@@ -70,7 +70,7 @@ const KINDS = {
   srivani: {
     label: 'Srivani logs',
     dirs: ({ logRoot }) => [path.join(logRoot, 'srivani-log')],
-    pattern: /^(?!srivani-payment)[A-Za-z0-9][A-Za-z0-9._-]*\.json$/,
+    pattern: /^(?!.*srivani-payment)[A-Za-z0-9][A-Za-z0-9._-]*\.json$/,
   },
   server: {
     label: 'Server logs',

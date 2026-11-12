@@ -46,11 +46,14 @@ export default function RunStatus({ run, status, note }) {
   const remaining = (run && (run.remaining || (run.running && run.countdown))) || 'N/A';
   // The quota snapshot, in the engine's own wording, goes on the header line
   // right after the bank.
+  const haveQuota = q.available != null || !!q.releaseTime;
   const quotaFacts = [
-    ['Available Quota (Current Day)', q.available],
     ['Quota Release Time', q.releaseTime],
     // Live while the engine counts down to the release; N/A otherwise.
-    ['Remaining Time', q.available != null || q.releaseTime ? remaining : null],
+    ['Remaining Time', haveQuota ? remaining : null],
+    ['Available Quota (Current Day)', q.available],
+    // The TTD page shows N/A until a reporting time is published.
+    ['Reporting Time', haveQuota ? q.reporting || 'N/A' : null],
     ['Payment Pending', q.pending],
     ['Success', q.success],
   ]
@@ -60,7 +63,7 @@ export default function RunStatus({ run, status, note }) {
         {label}: <span className="quota-value">{value}</span>
       </span>
     ));
-  // Header line: parts separated by "|". The four quota values are red.
+  // Header line: parts separated by "|". The quota values are red.
   const metaParts = [
     run && run.startedAt ? `Started ${formatClock(run.startedAt)}` : null,
     run && run.username,
@@ -113,14 +116,17 @@ export default function RunStatus({ run, status, note }) {
             ))}
           </ol>
 
+          {/* Big "Booking opens in" timer: hidden for now, because the header's
+              Remaining Time and the Release step already show the countdown (and
+              the header can show N/A like the TTD page). Un-comment to bring it back.
           {run.running && run.countdown ? (
             <div className="countdown" role="timer" aria-live="off">
               <div className="countdown-label">Booking opens in</div>
               <div className="countdown-time">{run.countdown}</div>
             </div>
           ) : null}
+          */}
 
-          {run.running && run.latest ? <p className="run-now">Now: {run.latest}</p> : null}
 
           {showBanner ? (
             <div

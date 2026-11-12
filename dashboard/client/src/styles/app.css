@@ -352,7 +352,8 @@ body {
   white-space: nowrap;
 }
 .inline-status.info { color: var(--accent); font-weight: 600; }
-.inline-status.error { color: var(--red); font-weight: 600; }
+.inline-status.error,
+.inline-status.locked { color: var(--red); font-weight: 600; }
 .inline-status.success { color: #1a7f45; font-weight: 600; }
 body.theme-dark .inline-status.success { color: #5fe0a0; }
 
@@ -1021,8 +1022,17 @@ body.theme-light:not(.login-body) .btn-mini:hover {
   color: var(--neu-fg);
   border-color: transparent;
 }
-body.theme-dark:not(.login-body) .btn-mini:active,
-body.theme-light:not(.login-body) .btn-mini:active {
+/* A disabled mini button (Lock, Release, Load, Clear while a run is active)
+   must look unavailable: faded, flat, no hover or press effect. */
+body.theme-dark:not(.login-body) .btn-mini:disabled,
+body.theme-light:not(.login-body) .btn-mini:disabled {
+  opacity: 0.45;
+  color: var(--neu-muted);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+body.theme-dark:not(.login-body) .btn-mini:active:not(:disabled),
+body.theme-light:not(.login-body) .btn-mini:active:not(:disabled) {
   box-shadow:
     inset -3px -3px 6px var(--neu-shadow-light),
     inset  3px  3px 6px var(--neu-shadow-dark);
@@ -1210,6 +1220,7 @@ body.theme-dark { --track: #3a4566; --rule: rgba(154, 166, 196, 0.22); }
 .run-card .status:empty { display: none; }
 
 .upi-line { margin-top: 1.1rem; }
+.upi-line .upi-status { margin: 0; }
 .upi-line .upi-row { max-width: 36rem; }
 /* Keep Copy right next to the ID instead of at the far end of the row. */
 .upi-line .upi-value { flex: 0 1 auto; }
@@ -1290,7 +1301,7 @@ body.theme-dark .run-badge.muted { color: #c2cbe3; background: #2a3350; }
   font-weight: 800;
 }
 .step.done .step-dot { background: var(--ok); }
-.step.active .step-dot { background: var(--neu-accent, var(--accent)); animation: pulse 1.2s ease-in-out infinite; }
+.step.active .step-dot { background: var(--ok); animation: pulse 1.2s ease-in-out infinite; }
 .step.failed .step-dot { background: var(--bad); }
 .step.skipped .step-dot { background: var(--track); }
 .step-label {
@@ -1319,12 +1330,6 @@ body.theme-dark .run-badge.muted { color: #c2cbe3; background: #2a3350; }
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: var(--neu-fg, var(--fg));
-}
-.run-now {
-  margin: 1rem 0 0;
-  font-size: 0.85rem;
-  color: var(--neu-muted, var(--muted));
-  overflow-wrap: anywhere;
 }
 
 .banner {

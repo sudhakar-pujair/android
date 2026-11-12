@@ -434,6 +434,7 @@ describe('Dashboard panels and data', () => {
     await waitFor(() =>
       expect(document.getElementById('username-status').textContent).toMatch(/locked/i)
     );
+    expect(document.getElementById('username-status')).toHaveClass('locked'); // red
     await waitFor(() => expect(document.getElementById('release')).not.toBeNull());
     const releaseBtn = document.getElementById('release');
     expect(releaseBtn.disabled).toBe(false);

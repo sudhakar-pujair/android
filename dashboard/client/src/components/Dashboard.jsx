@@ -118,9 +118,9 @@ export default function Dashboard() {
   );
 
   // Set the inline Username-field status (the message beside the label).
-  // `tone` is 'info' (blue), 'success' (green) or 'error' (red); defaults to blue.
+  // `tone` is 'info' (blue), 'success' (green), 'locked' (red) or 'error' (red); defaults to blue.
   const setUsernameStatusMsg = useCallback((msg, tone = 'info') => {
-    setUsernameStatus({ msg: msg || '', tone: tone === 'error' || tone === 'success' ? tone : 'info' });
+    setUsernameStatus({ msg: msg || '', tone: ['error', 'success', 'locked'].includes(tone) ? tone : 'info' });
   }, []);
 
   // Mark the form dirty (blocks Start) unless programmatic population is in
@@ -146,6 +146,15 @@ export default function Dashboard() {
       );
       // The server released the reservation on finish; reflect that client-side.
       setLockedUsername('');
+      // ...and say so where "Username locked." was showing. (A clean exit means
+      // the booking went through, so the name is booked, not released: clear it.)
+      setUsernameStatus((prev) =>
+        prev.msg !== 'Username locked.'
+          ? prev
+          : code === 0
+            ? { msg: '', tone: 'info' }
+            : { msg: 'Username released.', tone: 'success' }
+      );
     },
     [setStatusMsg]
   );
@@ -489,7 +498,7 @@ export default function Dashboard() {
           setLockedUsername(target);
           // Lock no longer gates Start, so don't markClean here —
           // only Save clears the dirty flag.
-          setUsernameStatusMsg('Username locked.', 'info');
+          setUsernameStatusMsg('Username locked.', 'locked');
           return;
         }
         if (status === 409 || (data && data.error === 'already_locked')) {
@@ -666,6 +675,21 @@ export default function Dashboard() {
     setStatusMsg,
     setUsernameStatusMsg,
   ]);
+
+  // Settings > "Clear previous attempt": archive the leftover attempt files.
+  const clearAttempt = useCallback(async () => {
+    const { ok, data } = await postJson('/api/attempt/clear', { branch });
+    if (!ok || !data || !data.ok) {
+      return { text: (data && data.error) || 'Could not clear the previous attempt.', error: true };
+    }
+    return {
+      text:
+        data.cleared > 0
+          ? `Previous attempt cleared (${data.cleared} file${data.cleared === 1 ? '' : 's'} moved to Srivani logs).`
+          : 'No previous attempt files were found.',
+      error: false,
+    };
+  }, [branch]);
 
   const stop = useCallback(async () => {
     setStatusMsg('Stopping...');
@@ -866,6 +890,7 @@ export default function Dashboard() {
           onThemeChange={handleThemeChange}
           onSave={saveApp}
           onKill={stop}
+          onClearAttempt={clearAttempt}
           running={running}
         />
       </Modal>

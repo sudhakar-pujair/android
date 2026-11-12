@@ -5,7 +5,8 @@ import PilgrimList from './PilgrimList.jsx';
 // dropdowns, Lock/Release (one toggle), Save, and Start/Stop (one toggle), all sitting on one
 // baseline (they wrap onto a second row on a narrow screen). Messages, the UPI ID and the pilgrims follow underneath.
 // All state is lifted into Dashboard; this component is the presentation +
-// wiring layer. Element ids are unchanged from the earlier layouts.
+// wiring layer. While a run is active the Sheet, Bank and Username dropdowns and
+// Load / Clear are disabled, so the booking in progress can't be changed. Element ids are unchanged from the earlier layouts.
 export default function ConfigurationPanel({
   tabs,
   tab,
@@ -48,7 +49,12 @@ export default function ConfigurationPanel({
       <div className="booking-controls">
         <div className="field field-tab">
           <label htmlFor="tab">Sheet</label>
-          <select id="tab" value={tab} onChange={(e) => onTabChange(e.target.value)}>
+          <select
+            id="tab"
+            value={tab}
+            disabled={running}
+            onChange={(e) => onTabChange(e.target.value)}
+          >
             <option value="" disabled>
               Select sheet
             </option>
@@ -65,6 +71,7 @@ export default function ConfigurationPanel({
           <select
             id="gateway"
             value={gateway}
+            disabled={running}
             onChange={(e) => onGatewayChange(e.target.value)}
           >
             {gateways.map((name) => (
@@ -82,7 +89,7 @@ export default function ConfigurationPanel({
               id="username-status"
               className={
                 'inline-status ' +
-                (usernameStatus && ['error', 'success'].includes(usernameStatus.tone)
+                (usernameStatus && ['error', 'success', 'locked'].includes(usernameStatus.tone)
                   ? usernameStatus.tone
                   : 'info')
               }
@@ -96,6 +103,7 @@ export default function ConfigurationPanel({
           <select
             id="username"
             value={username}
+            disabled={running}
             onChange={(e) => onUsernameChange(e.target.value)}
             onFocus={onUsernameFocus}
           >
@@ -142,7 +150,7 @@ export default function ConfigurationPanel({
             id="save-settings"
             type="button"
             className="btn btn-ghost"
-            disabled={saving}
+            disabled={saving || running}
             title={saving ? 'Saving…' : ''}
             onClick={onSave}
           >
@@ -178,10 +186,11 @@ export default function ConfigurationPanel({
           <button id="copy-upi" type="button" className="btn-mini" onClick={onCopyUpi}>
             Copy
           </button>
+          {/* "UPI copied" etc. sits right beside the Copy button. */}
+          <small className="hint upi-status" id="upi-status" role="status">
+            {upiStatus}
+          </small>
         </div>
-        <small className="hint" id="upi-status">
-          {upiStatus}
-        </small>
       </div>
 
       <section className="pilgrims-box" aria-labelledby="pilgrims-title">
@@ -207,6 +216,7 @@ export default function ConfigurationPanel({
             id="load-pilgrims"
             type="button"
             className="btn-mini"
+            disabled={running}
             title="Reload the pilgrims and the UPI ID for the selected sheet tab"
             onClick={onLoadPilgrims}
           >
@@ -216,6 +226,7 @@ export default function ConfigurationPanel({
             id="clear-pilgrims"
             type="button"
             className="btn-mini"
+            disabled={running}
             title="Clear the pilgrims list and the UPI ID"
             onClick={onClearPilgrims}
           >

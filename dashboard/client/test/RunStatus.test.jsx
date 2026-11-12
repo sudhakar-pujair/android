@@ -5,6 +5,8 @@ import RunStatus from '../src/components/RunStatus.jsx';
 import RecentRuns from '../src/components/RecentRuns.jsx';
 import Modal from '../src/components/Modal.jsx';
 import Dashboard from '../src/components/Dashboard.jsx';
+import ConfigurationPanel from '../src/components/ConfigurationPanel.jsx';
+import SettingsPanel from '../src/components/SettingsPanel.jsx';
 
 // jsdom has no scrolling; page changes call window.scrollTo.
 window.scrollTo = () => {};
@@ -70,12 +72,13 @@ describe('RunStatus', () => {
     expect(banner).toHaveTextContent('Cannot book as quota exceeded');
     // The quota snapshot is on the header line, right after the bank.
     expect(document.querySelector('.card-meta').textContent).toMatch(
-      /ICICI \| Available Quota \(Current Day\): 0 \| Quota Release Time: 09:03:00 \| Remaining Time: N\/A \| Payment Pending: 0 \| Success: 691$/
+      /ICICI \| Quota Release Time: 09:03:00 \| Remaining Time: N\/A \| Available Quota \(Current Day\): 0 \| Reporting Time: N\/A \| Payment Pending: 0 \| Success: 691$/
     );
-    // the four quota values are the red ones
+    // the quota values are the red ones
     expect([...document.querySelectorAll('.card-meta .quota-value')].map((e) => e.textContent)).toEqual([
-      '0',
       '09:03:00',
+      'N/A',
+      '0',
       'N/A',
       '0',
       '691',
@@ -94,8 +97,9 @@ describe('RunStatus', () => {
       latest: 'Waiting for release',
     });
     render(<RunStatus run={run} />);
-    expect(screen.getByRole('timer')).toHaveTextContent('00:12:03');
-    expect(screen.getByText('Now: Waiting for release')).toBeInTheDocument();
+    // the big "Booking opens in" timer is commented out; the countdown shows in the
+    // Release step (server text) and in the header's Remaining Time (checked below)
+    expect(screen.queryByRole('timer')).toBeNull();
     expect(screen.getByText('Running')).toBeInTheDocument();
     // the same countdown feeds Remaining Time on the header line
     expect(document.querySelector('.card-meta').textContent).toMatch(/Remaining Time: 00:12:03 \|/);
@@ -103,6 +107,16 @@ describe('RunStatus', () => {
     expect(screen.queryByRole('button', { name: 'View full log' })).toBeNull();
     // the active step is marked for assistive tech
     expect(screen.getAllByRole('listitem')[3]).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('has no "Now:" line under the steps while a run is going', () => {
+    const run = snapshot(['done', 'done', 'done', 'active', 'pending', 'pending', 'pending'], {
+      running: true,
+      latest: 'Release time 09:03:00 IST (server clock). /dms/continue target: release -100 ms.',
+    });
+    render(<RunStatus run={run} />);
+    expect(screen.queryByText(/^Now:/)).toBeNull();
+    expect(screen.queryByText(/continue target/)).toBeNull();
   });
 
   it('prints Remaining Time as the TTD page does: the server value, else the countdown, else N/A', () => {
@@ -736,5 +750,57 @@ describe('Clear logs', () => {
     expect(within(panel).queryByRole('button', { name: /clear/i })).toBeNull();
     expect(screen.getAllByRole('button', { name: /^clear/i })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Clear all' })).toBeDisabled();
+  });
+});
+
+describe('Booking form while a run is active', () => {
+  afterEach(() => cleanup());
+  const props = (running) => ({
+    tabs: ['A1'],
+    tab: 'A1',
+    gateways: ['ICICI'],
+    gateway: 'ICICI',
+    usernames: ['a@x.com'],
+    username: 'a@x.com',
+    pilgrims: [],
+    running,
+    onTabChange() {},
+    onGatewayChange() {},
+    onUsernameChange() {},
+  });
+  it('locks Sheet, Bank, Username, Load, Clear and Save once the run starts', () => {
+    const { rerender } = render(<ConfigurationPanel {...props(false)} />);
+    for (const id of ['tab', 'gateway', 'username', 'load-pilgrims', 'clear-pilgrims', 'save-settings']) {
+      expect(document.getElementById(id), id).toBeEnabled();
+    }
+    rerender(<ConfigurationPanel {...props(true)} />);
+    for (const id of ['tab', 'gateway', 'username', 'load-pilgrims', 'clear-pilgrims']) {
+      expect(document.getElementById(id), id).toBeDisabled();
+    }
+    expect(document.getElementById('save-settings')).toBeDisabled();
+    // Stop must stay available, and Hide/Show still works.
+    expect(document.getElementById('stop')).toBeEnabled();
+    expect(document.getElementById('toggle-pilgrims')).toBeEnabled();
+  });
+});
+
+describe('Settings: Clear previous attempt', () => {
+  afterEach(() => cleanup());
+  const base = { hidden: false, theme: 'light', onSave() {}, onKill() {}, onThemeChange() {} };
+  it('asks first, then calls the handler and shows its result', async () => {
+    const onClearAttempt = vi.fn(async () => ({ text: 'Previous attempt cleared (2 files moved to Srivani logs).', error: false }));
+    render(<SettingsPanel {...base} running={false} onClearAttempt={onClearAttempt} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear previous attempt' }));
+    expect(onClearAttempt).not.toHaveBeenCalled(); // only asks
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClearAttempt).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear previous attempt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(onClearAttempt).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Previous attempt cleared \(2 files/)).toBeInTheDocument();
+  });
+  it('is disabled while a run is active', () => {
+    render(<SettingsPanel {...base} running={true} onClearAttempt={async () => ({})} />);
+    expect(screen.getByRole('button', { name: 'Clear previous attempt' })).toBeDisabled();
   });
 });

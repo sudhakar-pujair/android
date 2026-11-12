@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 // Settings panel mirroring #tab-settings in index.html: the Show Aadhaar / ID
 // proof flag (default checked), the retry-times and continue-lead inputs (shown
@@ -19,8 +19,24 @@ export default function SettingsPanel({
   onThemeChange,
   onSave,
   onKill,
+  onClearAttempt,
   running,
 }) {
+  // "Clear previous attempt": asks first, then shows the result beside the button.
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [attemptMsg, setAttemptMsg] = useState(null); // { text, error }
+  async function clearAttempt() {
+    setBusy(true);
+    try {
+      setAttemptMsg(await onClearAttempt());
+    } catch {
+      setAttemptMsg({ text: 'Could not clear the previous attempt.', error: true });
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  }
   return (
     <div
       className={'tab-panel' + (hidden ? '' : ' active')}
@@ -106,7 +122,51 @@ export default function SettingsPanel({
         >
           Kill Process
         </button>
+        {asking ? (
+          <span className="clear-confirm" role="group" aria-label="Clear previous attempt">
+            <span className="clear-confirm-text">Clear the previous attempt?</span>
+            <button
+              id="confirm-clear-attempt"
+              type="button"
+              className="btn-mini btn-danger"
+              disabled={busy}
+              onClick={clearAttempt}
+            >
+              Clear
+            </button>
+            <button type="button" className="btn-mini" disabled={busy} onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <button
+            id="clear-attempt"
+            type="button"
+            className="btn btn-ghost btn-compact"
+            disabled={running}
+            title={
+              running
+                ? 'Not available while a run is in progress'
+                : 'Remove the previous attempt files so a new attempt is not blocked (they are kept in Srivani logs)'
+            }
+            onClick={() => {
+              setAttemptMsg(null);
+              setAsking(true);
+            }}
+          >
+            Clear previous attempt
+          </button>
+        )}
       </div>
+      {attemptMsg ? (
+        <p
+          id="attempt-status"
+          className={'status' + (attemptMsg.error ? ' error' : '')}
+          role="status"
+        >
+          {attemptMsg.text}
+        </p>
+      ) : null}
     </div>
   );
 }

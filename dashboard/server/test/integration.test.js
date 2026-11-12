@@ -63,14 +63,17 @@ function makeFakeAppsScript({ listUsernames, lockResult } = {}) {
 
 // A fresh per-app lock-state holder so tests do not share the module global.
 function makeFakeLockState() {
-  const holder = { username: null };
+  const holder = { username: null, branch: null };
   return {
-    setLocked: (u) => {
+    setLocked: (u, b = null) => {
       holder.username = u;
+      holder.branch = b;
     },
     getLocked: () => holder.username,
+    getLockedBranch: () => holder.branch,
     clearLocked: () => {
       holder.username = null;
+      holder.branch = null;
     },
     _holder: holder,
   };
@@ -785,4 +788,83 @@ test('GET /stream: resume via Last-Event-ID skips already-seen lines', async () 
   assert.ok(!text.includes('data: b'));
   assert.ok(text.includes('id: 3\ndata: c\n\n'));
   assert.ok(text.includes('event: end\ndata: 0\n\n'));
+});
+
+// ---------------- service stop / restart ----------------
+// A child that really "exits" when it is killed, like the engine does on SIGINT.
+function killableSpawn() {
+  const children = [];
+  const spawn = () => {
+    const child = new FakeChild();
+    child.stdout = new PassThrough();
+    child.kill = (sig) => {
+      child.killed.push(sig);
+      child.exitCode = 130;
+      child.emit('exit', 130, null);
+      return true;
+    };
+    children.push(child);
+    return child;
+  };
+  return { spawn, children };
+}
+test('service shutdown during a booking: the run is stopped and the username released', async () => {
+  const { spawn, children } = killableSpawn();
+  const { app, state, appsScriptCalls, lockState } = freshApp({ spawn });
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  const started = await agent
+    .post('/api/start')
+    .send({ branch: 'js', tab: 'A1', username: 'alice@x.com' });
+  assert.equal(started.status, 200);
+  assert.equal(state.running, true);
+
+  await app.locals.runner.shutdown();
+
+  assert.deepEqual(children[0].killed, ['SIGINT']);
+  assert.equal(state.running, false);
+  assert.equal(lockState.getLocked(), null);
+  const unlocks = appsScriptCalls.filter((c) => c.action === 'unlock');
+  assert.deepEqual(unlocks, [{ action: 'unlock', username: 'alice@x.com' }]); // exactly once
+});
+test('service shutdown with a username locked but no run: the username is released', async () => {
+  const { app, appsScriptCalls, lockState } = freshApp();
+  const agent = await authedAgent(app);
+  await lockUsername(agent, 'alice@x.com');
+  assert.equal(lockState.getLocked(), 'alice@x.com');
+
+  await app.locals.runner.shutdown();
+
+  assert.equal(lockState.getLocked(), null);
+  assert.deepEqual(
+    appsScriptCalls.filter((c) => c.action === 'unlock'),
+    [{ action: 'unlock', username: 'alice@x.com' }]
+  );
+});
+test('service shutdown when idle does nothing', async () => {
+  const { app, appsScriptCalls } = freshApp();
+  await app.locals.runner.shutdown();
+  assert.deepEqual(appsScriptCalls, []);
+});
+
+// ---------------- Clear previous attempt ----------------
+test('POST /api/attempt/clear: unknown branch -> 400', async () => {
+  const { app } = freshApp();
+  const agent = await authedAgent(app);
+  const res = await agent.post('/api/attempt/clear').send({ branch: 'nope' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.ok, false);
+});
+test('POST /api/attempt/clear: refused (409) while a run is active, files untouched', async () => {
+  const { app, state } = freshApp();
+  const agent = await authedAgent(app);
+  state.running = true;
+  const res = await agent.post('/api/attempt/clear').send({ branch: 'js' });
+  assert.equal(res.status, 409);
+  assert.match(res.body.error, /run is in progress/);
+});
+test('POST /api/attempt/clear: needs a login', async () => {
+  const { app } = freshApp();
+  const res = await request(app).post('/api/attempt/clear').send({ branch: 'js' });
+  assert.equal(res.status, 401);
 });

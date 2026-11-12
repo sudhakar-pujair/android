@@ -198,6 +198,10 @@ export function createRunner(state, deps = {}) {
   // put on argv, never returned in a response.
   let currentLoginDetails = null;
 
+  // The in-flight "release the username" call from a run ending, so a shutdown
+  // can wait for it instead of exiting before the sheet is updated.
+  let pendingUnlock = null;
+
   /** Resolve the web app URL for the current run, or null (best-effort). */
   function currentWebappUrl() {
     if (!currentBranch) return null;
@@ -297,7 +301,7 @@ export function createRunner(state, deps = {}) {
       const webappUrl = currentWebappUrl();
       if (locked && webappUrl) {
         lockState.clearLocked();
-        Promise.resolve()
+        pendingUnlock = Promise.resolve()
           .then(() => appsScript.unlock(webappUrl, locked, { timeout: 15 }))
           .catch((exc) => logger.warning(`unlock on finish failed: ${exc.message}`));
       }
@@ -447,5 +451,61 @@ export function createRunner(state, deps = {}) {
     return { ok: true, message: 'stopped' };
   }
 
-  return { startRun, stopRun };
+  /**
+   * Called when the service is stopping or restarting. Stops a booking that is
+   * in progress (so no orphaned engine keeps running with nobody watching),
+   * then releases the locked username so it is free for others straight away.
+   * Best-effort and never throws.
+   */
+  async function shutdown() {
+    try {
+      if (state.running && state.process) {
+        logger.warning('service stopping: stopping the booking in progress');
+        await stopRun();
+      }
+      // The run-end hook releases the username; wait for that call to finish.
+      if (pendingUnlock) await pendingUnlock;
+      // Still locked (a username was locked but no run was started, or the
+      // run-end release did not happen): release it here.
+      const locked = lockState.getLocked();
+      if (locked) {
+        let url = currentWebappUrl();
+        if (!url && typeof lockState.getLockedBranch === 'function') {
+          const lockBranch = lockState.getLockedBranch();
+          try {
+            url = lockBranch ? webappUrlFor(lockBranch) || null : null;
+          } catch {
+            url = null;
+          }
+        }
+        lockState.clearLocked();
+        if (url) {
+          await appsScript.unlock(url, locked, { timeout: 15 });
+          logger.info('service stopping: released the locked username');
+        } else {
+          logger.warning('service stopping: could not release the username (no web app URL)');
+        }
+      }
+    } catch (exc) {
+      logger.warning(`shutdown cleanup failed: ${exc.message}`);
+    }
+  }
+
+  /**
+   * "Clear previous attempt": archive the branch's leftover attempt/payment
+   * marker files out of the engine folder (same move a Start does), so the
+   * engine's "Attempt already exists" guard no longer applies. They are moved to
+   * logs/srivani-log, not deleted, so the attempt can still be checked later.
+   * Refused while a run is active.
+   */
+  function clearAttempt(branch) {
+    if (state.running) {
+      return { ok: false, error: 'A run is in progress. Stop it before clearing the attempt.' };
+    }
+    if (!(branch in BRANCHES)) return { ok: false, error: 'unknown branch' };
+    const moved = archiveMarkers(branch);
+    return { ok: true, cleared: moved.length };
+  }
+
+  return { startRun, stopRun, shutdown, clearAttempt };
 }

@@ -16,7 +16,27 @@ const PORT = Number.parseInt(process.env.PORT || '5005', 10);
 
 const app = buildApp({ state, deps: { clientDist: CLIENT_DIST } });
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   // eslint-disable-next-line no-console
   console.log(`Booking dashboard listening on http://${HOST}:${PORT}`);
 });
+
+// When the service is stopped or restarted (Ctrl+C, `kill`, systemd/launchd
+// restart), stop a booking that is in progress and release the locked
+// username before exiting, so nothing is left running and the name is free.
+let shuttingDown = false;
+async function shutDown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // eslint-disable-next-line no-console
+  console.log(`${signal} received: stopping the booking and releasing the username...`);
+  server.close();
+  // Never hang the restart: give the cleanup a bounded time, then exit.
+  const hardExit = setTimeout(() => process.exit(1), 30000);
+  hardExit.unref();
+  await app.locals.runner.shutdown();
+  process.exit(0);
+}
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => shutDown(signal));
+}

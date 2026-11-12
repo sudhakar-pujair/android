@@ -39,6 +39,9 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
     ...(deps.getLoginDetailsUrl ? { getLoginDetailsUrl: deps.getLoginDetailsUrl } : {}),
   });
 
+  // Exposed so index.js can stop a running booking and release the username
+  // when the service is asked to stop or restart.
+  app.locals.runner = runner;
   // Serve the SPA shell (or a dev notice when the build is absent). Reused by
   // the login route and the auth-gated catch-all.
   let warnedNoDist = false;

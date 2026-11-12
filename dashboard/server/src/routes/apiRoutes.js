@@ -305,7 +305,7 @@ export function createApiRouter({
       }
 
       if (result && result.ok) {
-        setLocked(username);
+        setLocked(username, branch);
         return res.json({ ok: true });
       }
       if (result && result.error === 'already_locked') {
@@ -519,6 +519,16 @@ export function createApiRouter({
     })
   );
 
+  // ---- POST /api/attempt/clear (archive the previous attempt's marker files) ----
+  router.post('/attempt/clear', jsonBody, (req, res) => {
+    const branch = req.body && typeof req.body.branch === 'string' ? req.body.branch : 'js';
+    const result = runner.clearAttempt(branch);
+    if (!result.ok) {
+      return res.status(result.error === 'unknown branch' ? 400 : 409).json(result);
+    }
+    logger.info(`previous attempt cleared for branch=${branch}: ${result.cleared} file(s) archived`);
+    return res.json(result);
+  });
   // ---- POST /api/stop ----
   router.post(
     '/stop',

@@ -11,6 +11,8 @@ export default function SettingsPanel({
   onShowAadhaarChange,
   showUpi,
   onShowUpiChange,
+  hidePilgrims,
+  onHidePilgrimsChange,
   supportsRetryCount,
   retryCount,
   onRetryCountChange,
@@ -71,6 +73,16 @@ export default function SettingsPanel({
               onChange={(e) => onShowUpiChange(e.target.checked)}
             />
             <span className="flag-text">Show UPI ID</span>
+          </div>
+          <div className="flag">
+            <input
+              type="checkbox"
+              id="hide_pilgrims"
+              aria-label="Hide pilgrims details"
+              checked={!!hidePilgrims}
+              onChange={(e) => onHidePilgrimsChange(e.target.checked)}
+            />
+            <span className="flag-text">Hide pilgrims details</span>
           </div>
         </div>
       </div>

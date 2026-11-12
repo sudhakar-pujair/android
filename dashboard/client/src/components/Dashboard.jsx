@@ -60,6 +60,12 @@ export default function Dashboard() {
 
   // Settings fields.
   const [showAadhaar, setShowAadhaar] = useState(true);
+  // Hide the pilgrims' details (Settings checkbox, and the Hide/Show button on the
+  // home page). Off by default; saved as soon as it changes.
+  const [hidePilgrims, setHidePilgrims] = useState(() => {
+    const saved = readSettings();
+    return !!(saved && saved.hide_pilgrims === true);
+  });
   // Show the full UPI ID (Settings checkbox). Off by default: the part before the
   // "@" is masked. A display preference, saved as soon as it changes.
   const [showUpi, setShowUpi] = useState(() => {
@@ -528,6 +534,10 @@ export default function Dashboard() {
     })();
   }, [branch, username, markClean, refreshUsernames, setUsernameStatusMsg]);
 
+  const handleHidePilgrimsChange = useCallback((value) => {
+    setHidePilgrims(value);
+    mergeSettings({ hide_pilgrims: value });
+  }, []);
   const handleShowUpiChange = useCallback((value) => {
     setShowUpi(value);
     mergeSettings({ show_upi: value });
@@ -861,6 +871,7 @@ export default function Dashboard() {
             onCopyUpi={copyUpi}
             pilgrims={pilgrims}
             pilgrimsEmpty={pilgrimsEmpty}
+            pilgrimsHidden={hidePilgrims}
             running={running}
             saving={saving}
             onSave={saveConfig}
@@ -894,6 +905,8 @@ export default function Dashboard() {
           onShowAadhaarChange={handleShowAadhaarChange}
           showUpi={showUpi}
           onShowUpiChange={handleShowUpiChange}
+          hidePilgrims={hidePilgrims}
+          onHidePilgrimsChange={handleHidePilgrimsChange}
           supportsRetryCount={supportsRetryCount}
           retryCount={retryCount}
           onRetryCountChange={handleRetryCountChange}

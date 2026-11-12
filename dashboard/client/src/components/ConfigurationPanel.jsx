@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import PilgrimList from './PilgrimList.jsx';
 import { maskUpi } from '../format.js';
 
@@ -26,6 +26,7 @@ export default function ConfigurationPanel({
   onCopyUpi,
   pilgrims,
   pilgrimsEmpty,
+  pilgrimsHidden,
   running,
   saving,
   onSave,
@@ -42,8 +43,9 @@ export default function ConfigurationPanel({
   startDisabled,
   startTitle,
 }) {
-  // Hide/Show the pilgrims list (the count stays in the heading while hidden).
-  const [pilgrimsShown, setPilgrimsShown] = useState(true);
+  // The pilgrims list is hidden by the Settings checkbox "Hide pilgrims details"
+  // (the count stays in the heading while hidden).
+  const pilgrimsShown = !pilgrimsHidden;
   const pilgrimCount = Array.isArray(pilgrims) ? pilgrims.length : 0;
 
   return (
@@ -204,16 +206,6 @@ export default function ConfigurationPanel({
             </span>
           </h3>
           <span className="spacer" />
-          <button
-            id="toggle-pilgrims"
-            type="button"
-            className="btn-mini"
-            aria-expanded={pilgrimsShown}
-            aria-controls="pilgrims-list"
-            onClick={() => setPilgrimsShown((v) => !v)}
-          >
-            {pilgrimsShown ? 'Hide' : 'Show'}
-          </button>
           <button
             id="load-pilgrims"
             type="button"

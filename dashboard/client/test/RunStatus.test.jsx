@@ -414,21 +414,33 @@ describe('Dashboard home page', () => {
     expect(document.getElementById('start').textContent).not.toMatch(/booking/i);
   });
 
-  it('hides and shows the pilgrims list from a toggle button', async () => {
+  it('clears a finished run after a page reload, but keeps a run that is still going', async () => {
+    const finished = snapshot(['done', 'done', 'done', 'done', 'done', 'failed', 'skipped'], {
+      result: { status: 'failed', title: 'Booking not completed', message: '' },
+    });
+    vi.stubGlobal('fetch', fetchWith(finished, { runs: [] }));
+    const first = render(<Dashboard />);
+    await screen.findByText(/No run yet/); // the old result is not shown
+    expect(screen.queryByText('Booking not completed')).toBeNull();
+    first.unmount();
+    cleanup();
+
+    const live = snapshot(['done', 'active', 'pending', 'pending', 'pending', 'pending', 'pending'], {
+      running: true,
+    });
+    vi.stubGlobal('fetch', fetchWith(live, { runs: [] }));
+    render(<Dashboard />);
+    await waitFor(() => expect(screen.queryByText(/No run yet/)).toBeNull());
+    expect(screen.getByLabelText('Booking progress')).toBeInTheDocument();
+  });
+
+  it('labels the tab dropdown "Sheet" and the start button "Start"', async () => {
     vi.stubGlobal('fetch', fetchWith({ steps: [], result: { status: 'idle' } }, { runs: [] }));
     render(<Dashboard />);
     await screen.findByText(/No run yet/);
-    const btn = document.getElementById('toggle-pilgrims');
-    const list = document.getElementById('pilgrims-list');
-    expect(btn).toHaveTextContent('Hide');
-    expect(list).toBeVisible();
-    fireEvent.click(btn);
-    expect(btn).toHaveTextContent('Show');
-    expect(btn).toHaveAttribute('aria-expanded', 'false');
-    expect(list).not.toBeVisible();
-    fireEvent.click(btn);
-    expect(btn).toHaveTextContent('Hide');
-    expect(list).toBeVisible();
+    expect(document.querySelector('label[for="tab"]')).toHaveTextContent(/^Sheet$/);
+    expect(document.getElementById('start').textContent).toMatch(/Start$/);
+    expect(document.getElementById('start').textContent).not.toMatch(/booking/i);
   });
 
   it('keeps the dropdowns, Lock/Release and Save/Stop/Start in one controls row, with no Booked button', async () => {
@@ -764,6 +776,57 @@ describe('Show UPI ID setting', () => {
   });
 });
 
+describe('Hide pilgrims details setting', () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+  const stub = () => {
+    const json = (body) => ({ ok: true, status: 200, json: async () => body });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (url.startsWith('/api/config/js')) return json({ tabs: ['A1'], gateways: ['ICICI'], payment_gateway: 'ICICI' });
+        if (url.startsWith('/api/usernames/js')) return json({ usernames: [] });
+        if (url === '/api/run') return json({ steps: [], result: { status: 'idle' } });
+        return json({});
+      })
+    );
+  };
+  it('the Settings checkbox hides and shows the list, it is remembered, and there is no Hide/Show button', async () => {
+    stub();
+    const first = render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    const list = () => document.getElementById('pilgrims-list');
+    expect(document.getElementById('toggle-pilgrims')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(hide|show)$/i })).toBeNull();
+    expect(document.getElementById('hide_pilgrims')).not.toBeChecked();
+    expect(list()).toBeVisible();
+    fireEvent.click(document.getElementById('hide_pilgrims'));
+    expect(list()).not.toBeVisible();
+    fireEvent.click(document.getElementById('hide_pilgrims'));
+    expect(list()).toBeVisible();
+    // hide again, reload: still hidden
+    fireEvent.click(document.getElementById('hide_pilgrims'));
+    expect(JSON.parse(localStorage.getItem('bookingLauncherSettings')).hide_pilgrims).toBe(true);
+    first.unmount();
+    cleanup();
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.getElementById('hide_pilgrims')).toBeChecked();
+    expect(document.getElementById('pilgrims-list')).not.toBeVisible();
+  });
+  it('sits in the Settings flag row, right after Show UPI ID', () => {
+    render(
+      <SettingsPanel hidden={false} theme="light" showAadhaar showUpi={false} hidePilgrims={false}
+        onShowUpiChange={() => {}} onHidePilgrimsChange={() => {}} onShowAadhaarChange={() => {}}
+        onSave={() => {}} onKill={() => {}} onThemeChange={() => {}} onClearAttempt={async () => ({})} running={false} />
+    );
+    const ids = [...document.querySelectorAll('.flag-row input')].map((e) => e.id);
+    expect(ids).toEqual(['show_aadhaar', 'show_upi', 'hide_pilgrims']);
+  });
+});
+
 describe('maskUpi', () => {
   it('hides everything before the @ and keeps the handle', async () => {
     const { maskUpi } = await import('../src/format.js');
@@ -849,9 +912,8 @@ describe('Booking form while a run is active', () => {
       expect(document.getElementById(id), id).toBeDisabled();
     }
     expect(document.getElementById('save-settings')).toBeDisabled();
-    // Stop must stay available, and Hide/Show still works.
+    // Stop must stay available.
     expect(document.getElementById('stop')).toBeEnabled();
-    expect(document.getElementById('toggle-pilgrims')).toBeEnabled();
   });
 });
 

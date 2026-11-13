@@ -37,7 +37,7 @@ const BOOKING_PATH = '/dms/srivaniCurrentDayDarshanBooking';
  * `keepAliveMsecs: 15000` mirrors the Python ConnectionPool `max_idle_seconds`
  * of 15 s — TTD reaps idle keep-alives, so a socket left idle longer is not
  * reused. `maxSockets`/`maxFreeSockets` of 64 sit comfortably above any realistic
- * `warm_count`/`continue_race_count` (10+1) so no request queues behind a busy
+ * `warm_count`/`continue_race_count` (10+1) so no racer queues behind a busy
  * socket. `scheduling: 'lifo'` reuses the most-recently-released (freshest)
  * socket first.
  */
@@ -172,7 +172,7 @@ function htmlToText(body) {
 
 /**
  * Build the exact, verbatim failure report for a fully-failed /dms/continue
- * round. For each attempt, print the real TTD HTTP status and raw response body.
+ * race. For each racer, print the real TTD HTTP status and raw response body.
  * Timeouts / connection failures are labelled as such (they have no response).
  * No interpretation or "overloaded" guessing.
  *
@@ -184,16 +184,16 @@ function _formatContinueFailure(outcomes, perRequestTimeout) {
   const MAX_BODY = 2000; // cap each body so the message stays readable
   const lines = outcomes.map((o, i) => {
     const n = i + 1;
-    if (!o) return `  attempt ${n}: no outcome recorded`;
+    if (!o) return `  racer ${n}: no outcome recorded`;
     const ms = (o.elapsedMs === null || o.elapsedMs === undefined) ? '' : ` after ${o.elapsedMs} ms`;
     if (o.status === null || o.status === undefined) {
       // No server response (timeout / connection failure).
-      return `  attempt ${n}: NO RESPONSE (${o.reason})${ms}`;
+      return `  racer ${n}: NO RESPONSE (${o.reason})${ms}`;
     }
     let body = (o.body === null || o.body === undefined) ? '' : htmlToText(o.body);
     if (body.length > MAX_BODY) body = body.slice(0, MAX_BODY) + `... [truncated, ${o.body.length} bytes total]`;
     const bodyText = body.trim() ? body : '(empty body)';
-    return `  attempt ${n}: HTTP ${o.status}${ms} — TTD response: ${bodyText}`;
+    return `  racer ${n}: HTTP ${o.status}${ms} — TTD response: ${bodyText}`;
   });
   return (
     `All ${outcomes.length} /dms/continue attempts failed to return a usable paymentNonce ` +
@@ -239,7 +239,7 @@ function _isBookingNotOpenYet(status, body) {
  * Is a recorded /dms/continue outcome the transient TTD rate limit
  * ("Too many hits. Please try after some time.")? TTD returns this with an
  * HTTP 200 and an {"error":"Too many hits..."} body. It is transient — backing
- * off and retrying (slower / fewer requests) succeeds — and /dms/continue is
+ * off and retrying (fewer racers / slower) succeeds — and /dms/continue is
  * idempotent, so it is safe to retry. Matched case-insensitively on the body.
  *
  * @param {string|null|undefined} body  raw response body
@@ -260,7 +260,7 @@ function _isTooManyHitsBody(body) {
 }
 
 /**
- * Is a failed attempt outcome GENUINELY fatal — i.e. retrying cannot help?
+ * Is a failed racer outcome GENUINELY fatal — i.e. retrying cannot help?
  *
  * The only fatal /dms/continue failure is a real session rejection: HTTP 401,
  * or HTTP 403 whose body is NOT the transient "booking not open yet" message.
@@ -271,7 +271,7 @@ function _isTooManyHitsBody(body) {
  * and neutral outcomes with no server response — aborted/late/skipped losers,
  * timeouts, connection errors, parse errors, or a 2xx without a usable nonce.
  *
- * @param {{status:number|null, body:string|null}} o  a failed attempt outcome
+ * @param {{status:number|null, body:string|null}} o  a failed racer outcome
  * @returns {boolean}
  */
 function _isFatalContinueOutcome(o) {
@@ -280,6 +280,31 @@ function _isFatalContinueOutcome(o) {
   if (status === 401) return true;
   if (status === 403) return !_isBookingNotOpenYet(status, body);
   return false;
+}
+
+/**
+ * Should the whole failed race be retried? Yes when the deadline has not
+ * passed, NO outcome is genuinely fatal, and at least one outcome is a positive
+ * transient signal (booking-not-open-yet or Too-many-hits). Aborted/neutral
+ * losers alone are not a reason to retry (nothing says "try again"), so a race
+ * of only neutral failures is not retried.
+ *
+ * @param {Array<{status:number|null, body:string|null}>} outcomes
+ * @returns {{ retry: boolean, rateLimited: boolean }}
+ */
+function _classifyContinueFailure(outcomes) {
+  let anyFatal = false;
+  let anyNotOpen = false;
+  let anyRateLimited = false;
+  for (const o of outcomes || []) {
+    if (_isFatalContinueOutcome(o)) anyFatal = true;
+    if (o && _isBookingNotOpenYet(o.status, o.body)) anyNotOpen = true;
+    if (o && _isTooManyHitsBody(o.body)) anyRateLimited = true;
+  }
+  return {
+    retry: !anyFatal && (anyNotOpen || anyRateLimited),
+    rateLimited: anyRateLimited,
+  };
 }
 
 /**
@@ -337,7 +362,7 @@ export class Client {
 
   /**
    * Pre-establish `count` pooled TLS connections in parallel so the release-time
-   * snapshot, every /dms/continue request and the booking POST all start on an
+   * snapshot, every /dms/continue racer and the booking POST all start on an
    * already-handshaked socket. Best-effort: a warm-up failure is tallied and
    * logged but NEVER thrown, so the run proceeds (connecting on demand) exactly
    * as it would with warming disabled.
@@ -425,130 +450,235 @@ export class Client {
   }
 
   /**
-   * Send POST /dms/continue ONE AT A TIME, at most `count` times in total, and
-   * return the first answer that succeeds (message === 'SUCCESS' with a
-   * non-empty paymentNonce). There is no second round: when `count` attempts
-   * have been made without a nonce the call fails.
+   * Fire `count` concurrent POST /dms/continue requests and return the first
+   * that wins (message === 'SUCCESS' with a non-empty paymentNonce).
    *
-   * Each request is sent only after the previous one was answered (or timed
-   * out), so two /dms/continue requests are never in flight together.
+   * This is a custom firstSuccess combinator — not bare Promise.race — so that:
+   *  - All racers are given the chance to run.
+   *  - A winning result aborts the others via AbortController.
+   *  - A racer checks the `won` flag before sending AND after receiving.
    *
-   * Spacing is automatic. When `spreadFrom` / `spreadTo` (server-clock Unix
-   * seconds, with `serverNow()`) are given, attempt k is scheduled at
-   *   spreadFrom + k * (spreadTo - spreadFrom) / (count - 1)
-   * so the attempts are evenly spread over that window: the first at
-   * `spreadFrom`, the last at `spreadTo`. Callers pass (release - lead) and
-   * release, so the Continue lead decides the gap. An attempt whose slot has
-   * already passed (the previous answer was slow) is sent immediately after
-   * that answer; it never overlaps another request. Without a window the
-   * attempts go back to back.
+   * If `retryDeadline` is supplied (a server-clock Unix timestamp) together
+   * with `serverNow()`, a full race failure in which EVERY racer got the
+   * transient "Booking opens at ...; try again later" 403 is retried: the
+   * engine sleeps briefly and races again until a success or until the
+   * deadline passes. Any other failure (a genuine session rejection, a
+   * timeout, a parse error, etc.) is NOT retried and throws immediately.
    *
-   * Stops early, without using the remaining attempts, only on a genuinely
-   * fatal answer (a dead session: 401, or a 403 that is not "booking opens
-   * at ..."). After a "Too many hits" rate limit the next attempt waits at
-   * least 500 ms.
-   *
-   * @param {{ count?: number, perRequestTimeout?: number, spreadFrom?: number|null, spreadTo?: number|null, serverNow?: (() => number)|null }} opts
+   * @param {{ count?: number, perRequestTimeout?: number, retryDeadline?: number|null, serverNow?: (() => number)|null }} opts
    * @returns {Promise<object>}  Winning /dms/continue JSON response
    */
-  async continueNonceRace({
-    count = 3,
-    perRequestTimeout = 4,
-    spreadFrom = null,
-    spreadTo = null,
-    serverNow = null,
-  } = {}) {
-    const RATE_LIMIT_PAUSE_MS = 500;
+  async continueNonceRace({ count = 3, perRequestTimeout = 4, retryDeadline = null, serverNow = null } = {}) {
+    const RETRY_SLEEP_MS = 200;       // gap between rounds for an early-fire 403
+    const RATE_LIMIT_SLEEP_MS = 500;  // longer backoff after "Too many hits"
+    const canRetry =
+      typeof retryDeadline === 'number' &&
+      Number.isFinite(retryDeadline) &&
+      typeof serverNow === 'function';
+
+    let attemptNo = 0;
+    while (true) {
+      attemptNo += 1;
+      const outcome = await this._continueNonceRaceOnce({ count, perRequestTimeout });
+      if (outcome.won) return outcome.data;
+
+      // Retry unless something is genuinely fatal (a real session rejection) or
+      // the deadline passed. A mixed round of "booking not open yet" 403s and
+      // "Too many hits" rate limits IS retryable (both transient). Neutral
+      // losers (aborted/late/timeout) never block a retry, but on their own
+      // they are not a reason to retry either.
+      const { retry, rateLimited } = _classifyContinueFailure(outcome.outcomes);
+
+      if (canRetry && retry && serverNow() < retryDeadline) {
+        const sleepMs = rateLimited ? RATE_LIMIT_SLEEP_MS : RETRY_SLEEP_MS;
+        const remain = (retryDeadline - serverNow()).toFixed(1);
+        step(
+          `/dms/continue attempt ${attemptNo}: ` +
+            (rateLimited
+              ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
+              : `TTD says booking not open yet; retrying in ${sleepMs} ms`) +
+            ` (${remain}s before the retry deadline).`
+        );
+        await new Promise((r) => setTimeout(r, sleepMs));
+        continue;
+      }
+
+      // No retry: fatal outcome, nothing retryable, or the deadline has passed.
+      if (canRetry && retry) {
+        // Was retryable, but we ran out of time.
+        throw new BookingError(
+          `/dms/continue could not obtain a nonce within the retry window ` +
+            `after ${attemptNo} attempt(s) (deadline passed). No booking sent. ` +
+            `Last TTD responses:\n${_formatContinueFailure(outcome.outcomes, perRequestTimeout)}`
+        );
+      }
+      throw new BookingError(_formatContinueFailure(outcome.outcomes, perRequestTimeout));
+    }
+  }
+
+  /**
+   * One /dms/continue race. Resolves to { won: true, data } on success, or
+   * { won: false, outcomes } with every racer's verbatim outcome on failure.
+   * Never throws for a normal race failure (the caller decides whether to
+   * retry); only internal errors reject.
+   * @private
+   */
+  async _continueNonceRaceOnce({ count = 3, perRequestTimeout = 4 } = {}) {
     count = Math.max(1, Math.trunc(count));
     if (count === 1) {
       const result = await this.call('POST', '/dms/continue');
       if (!result || typeof result !== 'object') {
         throw new BookingError('Unexpected /dms/continue response schema.');
       }
-      return result;
+      return { won: true, data: result };
     }
-    const scheduled =
-      typeof serverNow === 'function' && Number.isFinite(spreadFrom) && Number.isFinite(spreadTo);
-    const gapMs = scheduled ? Math.max(0, ((spreadTo - spreadFrom) / (count - 1)) * 1000) : 0;
-    stepDetail(
-      `Sending /dms/continue one at a time: ${count} attempts` +
-        (scheduled ? `, one every ${Math.round(gapMs)} ms` : ', back to back') +
-        ` (per-request timeout ${perRequestTimeout}s), no further retries.`
-    );
-    const outcomes = [];
-    let notBefore = 0; // earliest local time (ms) the next attempt may go out
-    for (let idx = 0; idx < count; idx += 1) {
-      let waitMs = notBefore - Date.now();
-      if (scheduled) {
-        const slotMs = (spreadFrom + (idx * (spreadTo - spreadFrom)) / (count - 1) - serverNow()) * 1000;
-        waitMs = Math.max(waitMs, slotMs);
-      }
-      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
-      const outcome = await this._continueAttempt(perRequestTimeout);
-      outcomes.push(outcome);
-      if (outcome.success) {
-        stepDetail(`/dms/continue attempt ${idx + 1} of ${count} succeeded in ${outcome.elapsedMs} ms.`);
-        return outcome.data;
-      }
-      if (_isFatalContinueOutcome(outcome)) break; // dead session: more attempts cannot help
-      if (_isTooManyHitsBody(outcome.body)) {
-        step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); pausing ${RATE_LIMIT_PAUSE_MS} ms.`);
-        notBefore = Date.now() + RATE_LIMIT_PAUSE_MS;
-      }
-    }
-    throw new BookingError(_formatContinueFailure(outcomes, perRequestTimeout));
-  }
 
-  /**
-   * Send ONE POST /dms/continue and wait for its answer.
-   * Returns { success: true, data, elapsedMs } or { success: false, reason,
-   * status, body, elapsedMs } with the exact TTD status and body when there was
-   * a response.
-   * @private
-   */
-  async _continueAttempt(perRequestTimeout) {
-    const headers = {
-      Accept: 'application/json, text/plain, */*',
-      'Content-Type': 'application/json',
-      Origin: BASE,
-      Referer: BASE + '/',
-      'ttd-auth-token': this.token,
-      'Cache-Control': 'no-cache, no-store, max-age=0',
-      Pragma: 'no-cache',
+    let won = false;
+    let rateLimited = false; // set when TTD returns "Too many hits"
+    const controllers = Array.from({ length: count }, () => new AbortController());
+
+    /** Abort every in-flight racer except `exceptIdx`. */
+    const abortOthers = (exceptIdx) => {
+      for (let i = 0; i < controllers.length; i++) {
+        if (i !== exceptIdx && !controllers[i].signal.aborted) controllers[i].abort();
+      }
     };
-    const url = `${BASE}/dms/continue`;
-    const start = Date.now();
-    let res;
-    try {
-      res = await _request('POST', url, headers, null, perRequestTimeout * 1000);
-    } catch (err) {
-      // No server response: timeout or connection failure.
-      const kind = err && err.kind ? err.kind : 'error';
-      return { success: false, reason: kind, status: null, body: null, elapsedMs: Date.now() - start };
-    }
-    // Exact TTD response: HTTP status and raw body, kept verbatim.
-    const rawBody = res.body.toString('utf8');
-    const elapsedMs = Date.now() - start;
-    let data;
-    try {
-      data = rawBody.trim() ? JSON.parse(rawBody) : null;
-    } catch {
-      return { success: false, reason: 'json-parse-error', status: res.status, body: rawBody, elapsedMs };
-    }
-    const nonce = data && typeof data === 'object' ? data.paymentNonce : null;
-    if (
-      data &&
-      typeof data === 'object' &&
-      data.message === 'SUCCESS' &&
-      typeof nonce === 'string' &&
-      nonce
-    ) {
-      return { success: true, data, elapsedMs };
-    }
-    if (_isTooManyHitsBody(rawBody)) {
-      return { success: false, reason: 'rate-limited (Too many hits)', status: res.status, body: rawBody, elapsedMs };
-    }
-    return { success: false, reason: 'no usable nonce', status: res.status, body: rawBody, elapsedMs };
+
+    /**
+     * Does a parsed /dms/continue response say the server is rate-limiting us?
+     * TTD returns {"error":"Too many hits.Please try after some time."}.
+     * Matched case-insensitively on the "too many hits" substring.
+     */
+    const isTooManyHits = (d) => {
+      const e = d && typeof d === 'object' ? d.error : null;
+      return typeof e === 'string' && e.toLowerCase().includes('too many hits');
+    };
+
+    /**
+     * One racer. Returns { success: true, data } or { success: false, reason }.
+     * @param {number} idx  0-based racer index
+     */
+    const racer = async (idx) => {
+      // Check before sending — another racer may have already won.
+      if (won) return { success: false, reason: 'skipped: winner already found' };
+
+      const headers = {
+        Accept: 'application/json, text/plain, */*',
+        'Content-Type': 'application/json',
+        Origin: BASE,
+        Referer: BASE + '/',
+        'ttd-auth-token': this.token,
+        'Cache-Control': 'no-cache, no-store, max-age=0',
+        Pragma: 'no-cache',
+      };
+
+      const url = `${BASE}/dms/continue`;
+      const start = Date.now();
+
+      let res;
+      try {
+        res = await _request('POST', url, headers, null, perRequestTimeout * 1000, controllers[idx].signal);
+      } catch (err) {
+        // No server response: timeout, connection failure, or aborted because
+        // another racer already won (we stop the losers on the wire).
+        const kind = err && err.kind ? err.kind : 'error';
+        return {
+          success: false,
+          reason: kind === 'aborted' ? 'aborted: winner already found' : kind,
+          status: null,
+          body: null,
+          elapsedMs: Date.now() - start,
+        };
+      }
+
+      // Exact TTD response: HTTP status and raw body, kept verbatim.
+      const rawBody = res.body.toString('utf8');
+      const elapsedMs = Date.now() - start;
+
+      // Check after receiving — another racer may have won while we waited.
+      if (won) {
+        return { success: false, reason: 'late: winner already found', status: res.status, body: rawBody, elapsedMs };
+      }
+
+      let data;
+      try {
+        data = rawBody.trim() ? JSON.parse(rawBody) : null;
+      } catch {
+        return { success: false, reason: 'json-parse-error', status: res.status, body: rawBody, elapsedMs };
+      }
+
+      // TTD rate limit: "Too many hits". The first racer to see it stops the
+      // rest immediately so we don't keep hammering a throttled server.
+      if (isTooManyHits(data)) {
+        if (!rateLimited) {
+          rateLimited = true;
+          abortOthers(idx);
+          step(`/dms/continue racer ${idx + 1}: TTD rate limit ("Too many hits"); stopping other racers.`);
+        }
+        return { success: false, reason: 'rate-limited (Too many hits)', status: res.status, body: rawBody, elapsedMs };
+      }
+
+      const nonce = data && typeof data === 'object' ? data.paymentNonce : null;
+      if (
+        data &&
+        typeof data === 'object' &&
+        data.message === 'SUCCESS' &&
+        typeof nonce === 'string' &&
+        nonce
+      ) {
+        if (won) {
+          return { success: false, reason: 'late: winner already found', status: res.status, body: rawBody, elapsedMs };
+        }
+        won = true;
+        // Abort all other in-flight requests.
+        abortOthers(idx);
+        stepDetail(`/dms/continue racer ${idx + 1} WON in ${elapsedMs} ms.`);
+        return { success: true, data };
+      }
+
+      return { success: false, reason: 'no usable nonce', status: res.status, body: rawBody, elapsedMs };
+    };
+
+    stepDetail(
+      `Racing ${count} concurrent /dms/continue requests ` +
+        `(per-request timeout ${perRequestTimeout}s)...`
+    );
+
+    // Launch all racers, then use a custom firstSuccess combinator.
+    const promises = Array.from({ length: count }, (_, i) => racer(i));
+
+    // Custom firstSuccess: wait for each promise in arrival order; resolve on
+    // the first success. On total failure, resolve with EVERY racer's exact
+    // TTD response (HTTP status + raw body) verbatim — no interpretation. The
+    // caller (continueNonceRace) decides whether the failure is retryable.
+    const result = await new Promise((resolve) => {
+      let failures = 0;
+      let settled = false;
+      const outcomes = new Array(count);
+
+      const record = (i, outcome) => {
+        outcomes[i] = outcome;
+        if (settled) return;
+        if (outcome.success) {
+          settled = true;
+          resolve({ won: true, data: outcome.data });
+          return;
+        }
+        failures += 1;
+        if (failures === count) {
+          settled = true;
+          resolve({ won: false, outcomes });
+        }
+      };
+
+      promises.forEach((p, i) => {
+        p.then((o) => record(i, o)).catch((err) => {
+          record(i, { success: false, reason: `internal-error: ${err && err.message ? err.message : String(err)}`, status: null, body: null, elapsedMs: null });
+        });
+      });
+    });
+
+    return result;
   }
 
   /**

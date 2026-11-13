@@ -151,6 +151,26 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
 }
 
 /**
+ * Reduce an HTML error page (TTD 502/503 "Something went wrong") to its visible
+ * text so the console shows the actual message, not markup/CSS. Non-HTML bodies
+ * (JSON, plain text) are returned unchanged.
+ * @param {string} body
+ * @returns {string}
+ */
+function htmlToText(body) {
+  const s = typeof body === 'string' ? body : '';
+  if (!/<\s*(!doctype|html|body)\b/i.test(s)) return s;
+  const text = s
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text || '(HTML error page with no text)';
+}
+
+/**
  * Build the exact, verbatim failure report for a fully-failed /dms/continue
  * race. For each racer, print the real TTD HTTP status and raw response body.
  * Timeouts / connection failures are labelled as such (they have no response).
@@ -170,7 +190,7 @@ function _formatContinueFailure(outcomes, perRequestTimeout) {
       // No server response (timeout / connection failure).
       return `  racer ${n}: NO RESPONSE (${o.reason})${ms}`;
     }
-    let body = (o.body === null || o.body === undefined) ? '' : o.body;
+    let body = (o.body === null || o.body === undefined) ? '' : htmlToText(o.body);
     if (body.length > MAX_BODY) body = body.slice(0, MAX_BODY) + `... [truncated, ${o.body.length} bytes total]`;
     const bodyText = body.trim() ? body : '(empty body)';
     return `  racer ${n}: HTTP ${o.status}${ms} — TTD response: ${bodyText}`;
@@ -750,7 +770,7 @@ export class Client {
         // booking closed) is surfaced instead of a bare HTTP status.
         let bodyText = '';
         try {
-          bodyText = res.body ? res.body.toString('utf8').trim() : '';
+          bodyText = res.body ? htmlToText(res.body.toString('utf8').trim()) : '';
         } catch { bodyText = ''; }
 
         // Print the raw TTD response in the same styled block as a success

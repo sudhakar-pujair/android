@@ -1569,3 +1569,64 @@ body.theme-dark summary:focus-visible { filter: brightness(1.2); }
 .flag { display: inline-flex; align-items: center; gap: 0.6rem; }
 .flag input[type="checkbox"] { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--neu-accent, var(--accent)); }
 .flag-text { font-size: 0.9rem; font-weight: 600; color: var(--neu-fg, var(--fg)); cursor: default; user-select: none; }
+
+/* Run result: macOS-style notification, top right. */
+.toast {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 1000;
+  width: min(24rem, calc(100vw - 2rem));
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.75rem 0.9rem;
+  border-radius: 14px;
+  background: rgba(246, 246, 248, 0.88);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+  color: #1d1d1f;
+  animation: toast-in 0.3s ease-out;
+}
+.toast-icon {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: #fff;
+  background: #6b7280;
+}
+.toast.success .toast-icon { background: #22a559; }
+.toast.failed .toast-icon { background: #e11d1d; }
+.toast.warn .toast-icon { background: #e69b00; }
+.toast-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast-title { font-size: 0.9rem; font-weight: 700; }
+.toast.failed .toast-title { color: #e11d1d; }
+.toast-line { margin-top: 0.15rem; font-size: 0.82rem; opacity: 0.85; }
+.toast-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.toast-close:hover { opacity: 1; }
+body.theme-dark .toast {
+  background: rgba(44, 44, 48, 0.88);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
+}
+body.theme-dark .toast.failed .toast-title { color: #ff4d4d; }
+@keyframes toast-in {
+  from { transform: translateX(110%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }

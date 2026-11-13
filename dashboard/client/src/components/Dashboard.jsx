@@ -3,6 +3,7 @@ import ConfigurationPanel from './ConfigurationPanel.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
 import Modal from './Modal.jsx';
 import RunStatus from './RunStatus.jsx';
+import RunResult from './RunResult.jsx';
 import LogsPage from './LogsPage.jsx';
 import NavLink from './NavLink.jsx';
 import { getJson, postJson, postEmpty } from '../api.js';
@@ -890,7 +891,9 @@ export default function Dashboard() {
           />
         </section>
 
-        <RunStatus run={run} status={status} note={runNote} />
+        <RunStatus run={run} status={status} />
+
+        <RunResult run={run} note={runNote} />
       </main>
 
       {/* Logs is its own page; it loads fresh each time it is opened. */}

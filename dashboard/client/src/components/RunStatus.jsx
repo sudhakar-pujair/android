@@ -36,7 +36,7 @@ export function outcomeInfo(status) {
 
 // The run as a progress bar plus a plain-language result, in place of a
 // terminal. `run` is the /api/run snapshot (null until the first load).
-export default function RunStatus({ run, status, note }) {
+export default function RunStatus({ run, status }) {
   const result = run && run.result ? run.result : { status: 'idle' };
   const hasRun = !!(run && run.startedAt) || (run && result.status !== 'idle');
   const info = outcomeInfo(result.status);
@@ -73,7 +73,7 @@ export default function RunStatus({ run, status, note }) {
   const meta = metaParts.length
     ? metaParts.flatMap((part, i) => (i === 0 ? [part] : [' | ', part]))
     : null;
-  const showBanner = hasRun && result.status !== 'running' && result.status !== 'idle';
+  // The result banner lives in its own panel (RunResult.jsx).
 
   return (
     <section className="card run-card" id="run-status" aria-labelledby="run-title">
@@ -90,7 +90,6 @@ export default function RunStatus({ run, status, note }) {
       <p id="status" className={'status' + (status && status.error ? ' error' : '')} aria-live="polite">
         {status ? status.msg : ''}
       </p>
-      {note && !showBanner ? <p className="status">{note}</p> : null}
       {!hasRun ? (
         <p className="run-empty">
           No run yet. Set up a booking above and press Start. The steps appear here as the run goes.
@@ -126,21 +125,6 @@ export default function RunStatus({ run, status, note }) {
             </div>
           ) : null}
           */}
-
-
-          {showBanner ? (
-            <div
-              className={'banner ' + info.tone}
-              role={result.status === 'failed' || result.status === 'uncertain' ? 'alert' : 'status'}
-            >
-              <div className="banner-body">
-                <div className="banner-title">{result.title}</div>
-                {result.message ? <div className="banner-msg">{result.message}</div> : null}
-                {note ? <div className="banner-msg banner-note">{note}</div> : null}
-                {run.orderId ? <div className="banner-facts">Order ID: {run.orderId}</div> : null}
-              </div>
-            </div>
-          ) : null}
         </>
       )}
     </section>

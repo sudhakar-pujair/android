@@ -19,6 +19,7 @@
     "preview": "node src/srivaniBooking.js --config srivani-config.json",
     "status": "node src/setupStatus.js",
     "capture": "node src/collectPaymentApi.js",
+    "probe": "node tools/continueProbe.js",
     "test": "node --test"
   },
   "dependencies": {

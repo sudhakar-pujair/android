@@ -12,7 +12,6 @@ import { useRunSummary } from '../hooks/useRunSummary.js';
 import { usePath, isLogsPath, HOME_PATH, LOGS_PATH } from '../router.js';
 import {
   applyThemeToBody,
-  mergeSettings,
   readSettings,
   readTheme,
   saveAppSettings,
@@ -62,21 +61,38 @@ export default function Dashboard() {
   // Settings fields.
   const [showAadhaar, setShowAadhaar] = useState(true);
   // Hide the pilgrims' details (Settings checkbox, and the Hide/Show button on the
-  // home page). Off by default; saved as soon as it changes.
+  // home page). Off by default; applied when Settings > Save is clicked.
   const [hidePilgrims, setHidePilgrims] = useState(() => {
     const saved = readSettings();
     return !!(saved && saved.hide_pilgrims === true);
   });
   // Show the full UPI ID (Settings checkbox). Off by default: the part before the
-  // "@" is masked. A display preference, saved as soon as it changes.
+  // "@" is masked. A display preference, applied when Settings > Save is clicked.
   const [showUpi, setShowUpi] = useState(() => {
     const saved = readSettings();
     return !!(saved && saved.show_upi === true);
+  });
+  // Refresh the quota data 30 s before release (Settings checkbox). On by
+  // default; applied when Settings > Save is clicked.
+  const [quotaRefresh, setQuotaRefresh] = useState(() => {
+    const saved = readSettings();
+    return !(saved && saved.quota_refresh === false);
+  });
+  // Settings-tab edits of the three flags above are held here until Save is
+  // clicked; only then do they take effect (and persist).
+  const [draftFlags, setDraftFlags] = useState(() => {
+    const saved = readSettings();
+    return {
+      show_upi: !!(saved && saved.show_upi === true),
+      hide_pilgrims: !!(saved && saved.hide_pilgrims === true),
+      quota_refresh: !(saved && saved.quota_refresh === false),
+    };
   });
   const [supportsRetryCount, setSupportsRetryCount] = useState(true);
   const [retryCount, setRetryCount] = useState('5');
   const [supportsContinueLead, setSupportsContinueLead] = useState(true);
   const [continueLead, setContinueLead] = useState('0');
+  const [quotaRefreshSeconds, setQuotaRefreshSeconds] = useState('30');
   const [theme, setTheme] = useState('light');
 
   // Run / status.
@@ -311,6 +327,9 @@ export default function Dashboard() {
         if (data.supports_continue_lead && typeof data.continue_lead_ms === 'number') {
           setContinueLead(String(data.continue_lead_ms));
         }
+        if (data.supports_continue_lead && typeof data.quota_refresh_seconds === 'number') {
+          setQuotaRefreshSeconds(String(data.quota_refresh_seconds));
+        }
 
         const offered =
           Array.isArray(data.gateways) && data.gateways.length
@@ -345,6 +364,14 @@ export default function Dashboard() {
           saved.continue_lead_ms !== ''
         ) {
           setContinueLead(String(saved.continue_lead_ms));
+        }
+        if (
+          data &&
+          data.supports_continue_lead &&
+          saved.quota_refresh_seconds != null &&
+          saved.quota_refresh_seconds !== ''
+        ) {
+          setQuotaRefreshSeconds(String(saved.quota_refresh_seconds));
         }
       }
 
@@ -535,14 +562,28 @@ export default function Dashboard() {
     })();
   }, [branch, username, markClean, refreshUsernames, setUsernameStatusMsg]);
 
-  const handleHidePilgrimsChange = useCallback((value) => {
-    setHidePilgrims(value);
-    mergeSettings({ hide_pilgrims: value });
-  }, []);
-  const handleShowUpiChange = useCallback((value) => {
-    setShowUpi(value);
-    mergeSettings({ show_upi: value });
-  }, []);
+  // These three only change the draft; Save applies and persists them.
+  const handleHidePilgrimsChange = useCallback(
+    (value) => {
+      setDraftFlags((d) => ({ ...d, hide_pilgrims: value }));
+      markDirty();
+    },
+    [markDirty]
+  );
+  const handleShowUpiChange = useCallback(
+    (value) => {
+      setDraftFlags((d) => ({ ...d, show_upi: value }));
+      markDirty();
+    },
+    [markDirty]
+  );
+  const handleQuotaRefreshChange = useCallback(
+    (value) => {
+      setDraftFlags((d) => ({ ...d, quota_refresh: value }));
+      markDirty();
+    },
+    [markDirty]
+  );
   const handleShowAadhaarChange = useCallback(
     (value) => {
       setShowAadhaar(value);
@@ -567,6 +608,13 @@ export default function Dashboard() {
     [markDirty]
   );
 
+  const handleQuotaRefreshSecondsChange = useCallback(
+    (value) => {
+      setQuotaRefreshSeconds(value);
+      markDirty();
+    },
+    [markDirty]
+  );
   // Theme changes persist immediately and apply to the body; not part of the
   // dirty-state blob (mirrors the template's separate theme handler).
   const handleThemeChange = useCallback((value) => {
@@ -630,14 +678,23 @@ export default function Dashboard() {
       show_aadhaar: showAadhaar,
       retry_count: retryCount,
       continue_lead_ms: continueLead,
+      quota_refresh_seconds: quotaRefreshSeconds,
+      show_upi: draftFlags.show_upi,
+      hide_pilgrims: draftFlags.hide_pilgrims,
+      quota_refresh: draftFlags.quota_refresh,
     });
+    if (ok) {
+      setShowUpi(draftFlags.show_upi);
+      setHidePilgrims(draftFlags.hide_pilgrims);
+      setQuotaRefresh(draftFlags.quota_refresh);
+    }
     markClean();
     setStatusMsg(
       ok ? 'Settings saved.' : 'Could not save (storage unavailable).',
       !ok,
       ok ? SAVED_MESSAGE_MS : 0
     );
-  }, [showAadhaar, retryCount, continueLead, markClean, setStatusMsg]);
+  }, [showAadhaar, retryCount, continueLead, quotaRefreshSeconds, draftFlags, markClean, setStatusMsg]);
 
   // ---- Start / Stop ----
   const start = useCallback(async () => {
@@ -659,6 +716,7 @@ export default function Dashboard() {
       username,
       gateway,
       show_aadhaar: showAadhaar,
+      quota_refresh: quotaRefresh,
       // Ticket count = number of pilgrims loaded for the current sheet tab,
       // one ticket per pilgrim. The server records it in the Login Details
       // sheet once per run (at run end), so it must be sent at Start time.
@@ -667,6 +725,7 @@ export default function Dashboard() {
     if (branch === 'js') {
       body.continue_race_count = parseInt(retryCount, 10);
       body.continue_lead_ms = parseInt(continueLead, 10);
+      body.quota_refresh_seconds = parseInt(quotaRefreshSeconds, 10);
     }
     try {
       const { ok, data } = await postJson('/api/start', body);
@@ -676,7 +735,7 @@ export default function Dashboard() {
       }
       setLog('');
       setRunNote('');
-      setStatusMsg('Launched ' + branch + ' / ' + body.tab);
+      setStatusMsg('Launched: ' + body.tab);
       setRunning(true);
       setPill({ state: 'running', text: 'Running' });
       open();
@@ -691,6 +750,8 @@ export default function Dashboard() {
     showAadhaar,
     retryCount,
     continueLead,
+    quotaRefresh,
+    quotaRefreshSeconds,
     pilgrims,
     open,
     setLog,
@@ -906,9 +967,11 @@ export default function Dashboard() {
           hidden={!settingsOpen}
           showAadhaar={showAadhaar}
           onShowAadhaarChange={handleShowAadhaarChange}
-          showUpi={showUpi}
+          showUpi={draftFlags.show_upi}
           onShowUpiChange={handleShowUpiChange}
-          hidePilgrims={hidePilgrims}
+          quotaRefresh={draftFlags.quota_refresh}
+          onQuotaRefreshChange={handleQuotaRefreshChange}
+          hidePilgrims={draftFlags.hide_pilgrims}
           onHidePilgrimsChange={handleHidePilgrimsChange}
           supportsRetryCount={supportsRetryCount}
           retryCount={retryCount}
@@ -916,6 +979,8 @@ export default function Dashboard() {
           supportsContinueLead={supportsContinueLead}
           continueLead={continueLead}
           onContinueLeadChange={handleContinueLeadChange}
+          quotaRefreshSeconds={quotaRefreshSeconds}
+          onQuotaRefreshSecondsChange={handleQuotaRefreshSecondsChange}
           theme={theme}
           onThemeChange={handleThemeChange}
           onSave={saveApp}

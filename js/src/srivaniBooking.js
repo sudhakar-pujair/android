@@ -1391,8 +1391,10 @@ function releaseInstantServerClock(releaseTime, serverClockOffset, extraSeconds 
  * @param {number} serverClockOffset  seconds (server_time - local_time)
  * @param {object} [payload]  booking payload for slotName injection
  * @param {Client} [client]  for 30s quota snapshot fetch
+ * @param {boolean} [quotaRefresh=true]  false skips the quota snapshot fetch
+ * @param {number} [quotaRefreshSeconds=30]  seconds before release to fetch it
  */
-async function wait_for_release(releaseTime, serverClockOffset, payload = null, client = null, leadMs = 1000, warmLeadMs = 0, warmCount = 0) {
+async function wait_for_release(releaseTime, serverClockOffset, payload = null, client = null, leadMs = 1000, warmLeadMs = 0, warmCount = 0, quotaRefresh = true, quotaRefreshSeconds = 30) {
   const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec(releaseTime.trim());
   if (!m) {
     ok(`Unrecognized release time format: ${JSON.stringify(releaseTime)}. Use HH:MM:SS.`);
@@ -1507,10 +1509,10 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     }
 
     // At 30 seconds remaining, fetch live quota snapshot and inject slotName.
-    if (!slotFetched && rem_s <= 30.0 && client) {
+    if (quotaRefresh && !slotFetched && rem_s <= quotaRefreshSeconds && client) {
       slotFetched = true;
       try {
-        detail('30 s to release: fetching live quota snapshot from server...');
+        detail(`${quotaRefreshSeconds} s to release: fetching live quota snapshot from server...`);
         const snap = object_response(
           await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
           'quota'
@@ -1526,7 +1528,7 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
           }
         }
       } catch (err) {
-        ok(`Could not fetch quota snapshot at 30 s (${err.message}).`);
+        ok(`Could not fetch quota snapshot at ${quotaRefreshSeconds} s (${err.message}).`);
       }
     }
 
@@ -2211,6 +2213,8 @@ async function submit(config, client, attemptFile, paymentFile, payload, {
   leadMs = 1000,
   warmLeadMs = 0,
   warmCount = 0,
+  quotaRefresh = true,
+  quotaRefreshSeconds = 30,
   capture = null,
 } = {}) {
   configuredGateway(config); // validate gateway name early
@@ -2221,7 +2225,7 @@ async function submit(config, client, attemptFile, paymentFile, payload, {
     try {
       await _submit_once(
         config, client, attemptFile, paymentFile, payload,
-        { revealAadhaar, useNtp, ntpServer, leadMs, warmLeadMs, warmCount, capture }
+        { revealAadhaar, useNtp, ntpServer, leadMs, warmLeadMs, warmCount, quotaRefresh, quotaRefreshSeconds, capture }
       );
     } catch (err) {
       if (err && err.name === 'PaymentError') {
@@ -2241,6 +2245,8 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   leadMs = 1000,
   warmLeadMs = 0,
   warmCount = 0,
+  quotaRefresh = true,
+  quotaRefreshSeconds = 30,
   capture = null,
 } = {}) {
   validate_declarations(config);
@@ -2254,7 +2260,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   // PHASE 2 — countdown (skipped when quota is already available and there is
   // no release time: prep_before_release returns release=null in that case).
   if (release) {
-    await wait_for_release(release, offset, payload, client, leadMs, warmLeadMs, warmCount);
+    await wait_for_release(release, offset, payload, client, leadMs, warmLeadMs, warmCount, quotaRefresh, quotaRefreshSeconds);
   } else {
     ok('No release time to wait for; quota already available — booking immediately.');
   }
@@ -2614,6 +2620,8 @@ function parseCli(argv) {
     ntpServer: null,
     force: false,
     leadMs: null,
+    quotaRefresh: true,
+    quotaRefreshSeconds: null,
     continueRaceCount: null,
     verbose: false,
     debug: true,
@@ -2644,6 +2652,8 @@ function parseCli(argv) {
       '  --ntp-server <host>     NTP server host (default: time.google.com)\n' +
       '  --force                 Delete existing attempt/payment markers before run\n' +
       '  --lead-ms <ms>          Fire /dms/continue this many ms before release (default: 1000)\n' +
+      '  --no-quota-refresh      Skip the quota snapshot refresh before release (default: refresh)\n' +
+      '  --quota-refresh-seconds N  Refresh quota N s before release (1-600, default: 30)\n' +
       '  --continue-race-count N Total /dms/continue attempts, one at a time, each after the previous reply (1-100)\n' +
       '  --verbose, -v           Print the full numbered transcript on the console too\n' +
       '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
@@ -2707,6 +2717,22 @@ function parseCli(argv) {
       i++;
     } else if (f === '--force') {
       args.force = true;
+      i++;
+    } else if (f === '--quota-refresh-seconds') {
+      const raw = flags[++i] ?? usage('--quota-refresh-seconds requires a value');
+      let n;
+      try {
+        n = integer(raw, 'quota_refresh_seconds', 1);
+      } catch {
+        usage('--quota-refresh-seconds must be an integer >= 1');
+      }
+      if (n > 600) {
+        usage('--quota-refresh-seconds must be between 1 and 600');
+      }
+      args.quotaRefreshSeconds = n;
+      i++;
+    } else if (f === '--no-quota-refresh') {
+      args.quotaRefresh = false;
       i++;
     } else if (f === '--lead-ms') {
       const raw = flags[++i] ?? usage('--lead-ms requires a value');
@@ -2966,6 +2992,13 @@ async function main() {
         leadMs: resolvedLeadMs,
         warmLeadMs: resolvedWarmLeadMs,
         warmCount: resolvedWarmCount,
+        quotaRefresh: args.quotaRefresh,
+        quotaRefreshSeconds: (() => {
+          if (args.quotaRefreshSeconds !== null) return args.quotaRefreshSeconds; // CLI wins
+          const cfg = config.quota_refresh_seconds;
+          if (Number.isInteger(cfg) && cfg >= 1 && cfg <= 600) return cfg;
+          return 30;                                                              // default
+        })(),
         capture,
       });
     }

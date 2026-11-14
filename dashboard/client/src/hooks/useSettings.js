@@ -47,8 +47,24 @@ export function saveConfigSettings({ branch, gateway }) {
 
 // Save only the Settings-tab fields (flags, retry times, continue lead). Theme
 // persists independently. Returns false when storage is unavailable.
-export function saveAppSettings({ show_aadhaar, retry_count, continue_lead_ms }) {
-  return mergeSettings({ show_aadhaar, retry_count, continue_lead_ms });
+export function saveAppSettings({
+  show_aadhaar,
+  retry_count,
+  continue_lead_ms,
+  quota_refresh_seconds,
+  show_upi,
+  hide_pilgrims,
+  quota_refresh,
+}) {
+  return mergeSettings({
+    show_aadhaar,
+    retry_count,
+    continue_lead_ms,
+    quota_refresh_seconds,
+    show_upi,
+    hide_pilgrims,
+    quota_refresh,
+  });
 }
 
 // Read the persisted theme ('dark' | 'light'), defaulting to 'light'.

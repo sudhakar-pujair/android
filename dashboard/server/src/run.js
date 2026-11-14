@@ -106,7 +106,9 @@ export function buildArgv(
   inject_position,
   continue_race_count = null,
   gateway = null,
-  continue_lead_ms = null
+  continue_lead_ms = null,
+  quota_refresh = true,
+  quota_refresh_seconds = null
 ) {
   if (!(branch in BRANCHES)) {
     throw new BranchError(`invalid branch: '${branch}'`);
@@ -149,6 +151,16 @@ export function buildArgv(
       throw new BranchError(`invalid bank: '${gateway}'`);
     }
     argv.push('--gateway', gateway);
+  }
+  // Quota refresh 30 s before release is on by default; the js engine skips it
+  // when this flag is passed.
+  if (branch === 'js' && quota_refresh === false) argv.push('--no-quota-refresh');
+  if (branch === 'js' && quota_refresh !== false && quota_refresh_seconds != null) {
+    const secs = _toInt(quota_refresh_seconds);
+    if (secs === null || secs < 1 || secs > 600) {
+      throw new BranchError('Quota refresh (s) must be an integer between 1 and 600');
+    }
+    argv.push('--quota-refresh-seconds', String(secs));
   }
   return argv;
 }
@@ -327,7 +339,9 @@ export function createRunner(state, deps = {}) {
     gateway = null,
     env = null,
     continue_lead_ms = null,
-    tickets = 0
+    tickets = 0,
+    quota_refresh = true,
+    quota_refresh_seconds = null
   ) {
     // Remember the branch so the booked/unlock hooks can resolve its web app.
     currentBranch = branch;
@@ -351,7 +365,9 @@ export function createRunner(state, deps = {}) {
       inject_position,
       continue_race_count,
       gateway,
-      continue_lead_ms
+      continue_lead_ms,
+      quota_refresh,
+      quota_refresh_seconds
     );
 
     // Ensure the payment checkout browser is live BEFORE we create any order.

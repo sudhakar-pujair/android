@@ -87,6 +87,31 @@ test('buildArgv: continue-race-count, lead-ms, gateway', () => {
   );
 });
 
+test('buildArgv: quota_refresh=false adds --no-quota-refresh (js only); default does not', () => {
+  assert.deepEqual(
+    buildArgv('js', 'A1', false, false, false, 2, null, null, null, false),
+    [...BASE, '--no-quota-refresh']
+  );
+  assert.deepEqual(buildArgv('js', 'A1', false, false, false, 2, null, null, null, true), BASE);
+});
+test('buildArgv: quota_refresh_seconds is passed, validated, and dropped when refresh is off', () => {
+  assert.deepEqual(
+    buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, 45),
+    [...BASE, '--quota-refresh-seconds', '45']
+  );
+  assert.deepEqual(
+    buildArgv('js', 'A1', false, false, false, 2, null, null, null, false, 45),
+    [...BASE, '--no-quota-refresh']
+  );
+  assert.throws(
+    () => buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, 0),
+    /Quota refresh/
+  );
+  assert.throws(
+    () => buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, 601),
+    /Quota refresh/
+  );
+});
 test('buildArgv: inject is ignored', () => {
   assert.deepEqual(buildArgv('js', 'A1', false, false, true, 5), BASE);
 });

@@ -13,12 +13,16 @@ export default function SettingsPanel({
   onShowUpiChange,
   hidePilgrims,
   onHidePilgrimsChange,
+  quotaRefresh,
+  onQuotaRefreshChange,
   supportsRetryCount,
   retryCount,
   onRetryCountChange,
   supportsContinueLead,
   continueLead,
   onContinueLeadChange,
+  quotaRefreshSeconds,
+  onQuotaRefreshSecondsChange,
   theme,
   onThemeChange,
   onSave,
@@ -58,11 +62,11 @@ export default function SettingsPanel({
             <input
               type="checkbox"
               id="show_aadhaar"
-              aria-label="Show Aadhaar / ID proof"
+              aria-label="Show Aadhaar"
               checked={showAadhaar}
               onChange={(e) => onShowAadhaarChange(e.target.checked)}
             />
-            <span className="flag-text">Show Aadhaar / ID proof</span>
+            <span className="flag-text">Show Aadhaar</span>
           </div>
           <div className="flag">
             <input
@@ -77,12 +81,22 @@ export default function SettingsPanel({
           <div className="flag">
             <input
               type="checkbox"
-              id="hide_pilgrims"
-              aria-label="Hide pilgrims details"
-              checked={!!hidePilgrims}
-              onChange={(e) => onHidePilgrimsChange(e.target.checked)}
+              id="show_pilgrims"
+              aria-label="Show Pilgrims"
+              checked={!hidePilgrims}
+              onChange={(e) => onHidePilgrimsChange(!e.target.checked)}
             />
-            <span className="flag-text">Hide pilgrims details</span>
+            <span className="flag-text">Show Pilgrims</span>
+          </div>
+          <div className="flag">
+            <input
+              type="checkbox"
+              id="quota_refresh"
+              aria-label="Quota Refresh"
+              checked={quotaRefresh !== false}
+              onChange={(e) => onQuotaRefreshChange(e.target.checked)}
+            />
+            <span className="flag-text">Quota Refresh</span>
           </div>
         </div>
       </div>
@@ -111,6 +125,20 @@ export default function SettingsPanel({
             step="50"
             value={continueLead}
             onChange={(e) => onContinueLeadChange(e.target.value)}
+          />
+        </div>
+
+        <div className="field" id="quota-refresh-group" hidden={!supportsContinueLead}>
+          <label htmlFor="quota-refresh-seconds">Quota refresh (s)</label>
+          <input
+            type="number"
+            id="quota-refresh-seconds"
+            min="1"
+            max="600"
+            step="1"
+            disabled={quotaRefresh === false}
+            value={quotaRefreshSeconds}
+            onChange={(e) => onQuotaRefreshSecondsChange(e.target.value)}
           />
         </div>
 

@@ -736,7 +736,7 @@ describe('Show UPI ID setting', () => {
     rerender(<ConfigurationPanel {...props} showUpi={true} />);
     expect(document.getElementById('upi').textContent).toBe('anand@okicici');
   });
-  it('has a checkbox in Settings, next to Show Aadhaar / ID proof, that reports changes', () => {
+  it('has a checkbox in Settings, next to Show Aadhaar, that reports changes', () => {
     const onShowUpiChange = vi.fn();
     render(
       <SettingsPanel
@@ -755,7 +755,7 @@ describe('Show UPI ID setting', () => {
     );
     const box = screen.getByLabelText('Show UPI ID');
     expect(box).not.toBeChecked();
-    expect(screen.getByLabelText('Show Aadhaar / ID proof')).toBeChecked();
+    expect(screen.getByLabelText('Show Aadhaar')).toBeChecked();
     fireEvent.click(box);
     expect(onShowUpiChange).toHaveBeenCalledWith(true);
   });
@@ -774,6 +774,9 @@ describe('Show UPI ID setting', () => {
     await screen.findByText(/No run yet/);
     expect(document.getElementById('show_upi')).not.toBeChecked();
     fireEvent.click(document.getElementById('show_upi'));
+    // Not persisted until Save is clicked.
+    expect(localStorage.getItem('bookingLauncherSettings')).toBeNull();
+    fireEvent.click(document.getElementById('save-app-settings'));
     expect(JSON.parse(localStorage.getItem('bookingLauncherSettings')).show_upi).toBe(true);
     first.unmount();
     cleanup();
@@ -800,27 +803,33 @@ describe('Hide pilgrims details setting', () => {
       })
     );
   };
-  it('the Settings checkbox hides and shows the list, it is remembered, and there is no Hide/Show button', async () => {
+  it('the Settings checkbox hides and shows the list only after Save, it is remembered, and there is no Hide/Show button', async () => {
     stub();
     const first = render(<Dashboard />);
     await screen.findByText(/No run yet/);
     const list = () => document.getElementById('pilgrims-list');
     expect(document.getElementById('toggle-pilgrims')).toBeNull();
     expect(screen.queryByRole('button', { name: /^(hide|show)$/i })).toBeNull();
-    expect(document.getElementById('hide_pilgrims')).not.toBeChecked();
+    expect(document.getElementById('show_pilgrims')).toBeChecked();
     expect(list()).toBeVisible();
-    fireEvent.click(document.getElementById('hide_pilgrims'));
+    const save = () => fireEvent.click(document.getElementById('save-app-settings'));
+    fireEvent.click(document.getElementById('show_pilgrims'));
+    expect(list()).toBeVisible(); // not applied until Save
+    save();
     expect(list()).not.toBeVisible();
-    fireEvent.click(document.getElementById('hide_pilgrims'));
+    fireEvent.click(document.getElementById('show_pilgrims'));
+    expect(list()).not.toBeVisible();
+    save();
     expect(list()).toBeVisible();
-    // hide again, reload: still hidden
-    fireEvent.click(document.getElementById('hide_pilgrims'));
+    // untick again, reload: still hidden
+    fireEvent.click(document.getElementById('show_pilgrims'));
+    save();
     expect(JSON.parse(localStorage.getItem('bookingLauncherSettings')).hide_pilgrims).toBe(true);
     first.unmount();
     cleanup();
     render(<Dashboard />);
     await screen.findByText(/No run yet/);
-    expect(document.getElementById('hide_pilgrims')).toBeChecked();
+    expect(document.getElementById('show_pilgrims')).not.toBeChecked();
     expect(document.getElementById('pilgrims-list')).not.toBeVisible();
   });
   it('sits in the Settings flag row, right after Show UPI ID', () => {
@@ -830,7 +839,7 @@ describe('Hide pilgrims details setting', () => {
         onSave={() => {}} onKill={() => {}} onThemeChange={() => {}} onClearAttempt={async () => ({})} running={false} />
     );
     const ids = [...document.querySelectorAll('.flag-row input')].map((e) => e.id);
-    expect(ids).toEqual(['show_aadhaar', 'show_upi', 'hide_pilgrims']);
+    expect(ids).toEqual(['show_aadhaar', 'show_upi', 'show_pilgrims', 'quota_refresh']);
   });
 });
 

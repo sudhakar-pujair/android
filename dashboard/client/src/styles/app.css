@@ -1571,60 +1571,91 @@ body.theme-dark summary:focus-visible { filter: brightness(1.2); }
 .flag-text { font-size: 0.9rem; font-weight: 600; color: var(--neu-fg, var(--fg)); cursor: default; user-select: none; }
 
 /* Run result: macOS-style notification, top right. */
+/* Result notification: neumorphic (soft, extruded surface lit from the top left).
+   Colours come from the variables on .toast so the dark theme only swaps them. */
 .toast {
+  --nm-bg: #e6e9ef;
+  --nm-light: #ffffff;
+  --nm-dark: #c3c8d2;
+  --nm-text: #2d3340;
   position: fixed;
   top: 1rem;
   right: 1rem;
   z-index: 1000;
-  width: min(24rem, calc(100vw - 2rem));
+  width: min(25rem, calc(100vw - 2rem));
   display: flex;
-  gap: 0.75rem;
+  gap: 0.95rem;
   align-items: flex-start;
-  padding: 0.75rem 0.9rem;
-  border-radius: 14px;
-  background: rgba(246, 246, 248, 0.88);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
-  color: #1d1d1f;
+  padding: 1rem 1.1rem;
+  border-radius: 22px;
+  background: var(--nm-bg);
+  border: 0;
+  box-shadow: 9px 9px 18px var(--nm-dark), -9px -9px 18px var(--nm-light);
+  color: var(--nm-text);
   animation: toast-in 0.3s ease-out;
 }
+/* Icon sits in a pressed-in round well; the glyph carries the status colour. */
 .toast-icon {
   flex: none;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 8px;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
   display: grid;
   place-items: center;
+  font-size: 1.1rem;
   font-weight: 800;
-  color: #fff;
-  background: #6b7280;
+  color: #6b7280;
+  background: var(--nm-bg);
+  box-shadow: inset 4px 4px 8px var(--nm-dark), inset -4px -4px 8px var(--nm-light);
 }
-.toast.success .toast-icon { background: #22a559; }
-.toast.failed .toast-icon { background: #e11d1d; }
-.toast.warn .toast-icon { background: #e69b00; }
+.toast.success .toast-icon { color: #1f9d55; }
+.toast.failed .toast-icon { color: #e11d1d; }
+.toast.warn .toast-icon { color: #d98a00; }
 .toast-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.toast-title { font-size: 0.9rem; font-weight: 700; }
-.toast.failed .toast-title { color: #e11d1d; }
-.toast-line { margin-top: 0.15rem; font-size: 0.82rem; opacity: 0.85; }
+.toast-title { font-size: 0.95rem; font-weight: 700; }
+.toast.failed .toast-title { color: #d61f1f; }
+.toast-reason { margin-top: 0.3rem; font-size: 0.9rem; font-weight: 600; }
+.toast-line { margin-top: 0.2rem; font-size: 0.82rem; opacity: 0.8; }
+/* Note footer: a small engraved groove instead of a flat rule. */
+.toast-note {
+  margin-top: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--nm-dark);
+  box-shadow: inset 0 1px 0 var(--nm-light);
+  font-size: 0.76rem;
+  opacity: 0.65;
+}
+/* Close: a small raised round button that sinks in when pressed. */
 .toast-close {
   flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
   border: 0;
-  background: transparent;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--nm-bg);
+  box-shadow: 3px 3px 6px var(--nm-dark), -3px -3px 6px var(--nm-light);
   color: inherit;
-  font-size: 1.2rem;
+  font-size: 1.1rem;
   line-height: 1;
   cursor: pointer;
-  opacity: 0.55;
+  opacity: 0.8;
 }
 .toast-close:hover { opacity: 1; }
-body.theme-dark .toast {
-  background: rgba(44, 44, 48, 0.88);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: #f5f5f7;
+.toast-close:active {
+  box-shadow: inset 2px 2px 5px var(--nm-dark), inset -2px -2px 5px var(--nm-light);
 }
-body.theme-dark .toast.failed .toast-title { color: #ff4d4d; }
+body.theme-dark .toast {
+  --nm-bg: #2b303b;
+  --nm-light: #363c4a;
+  --nm-dark: #1e2229;
+  --nm-text: #e8eaf0;
+}
+body.theme-dark .toast.failed .toast-title { color: #ff6b6b; }
+body.theme-dark .toast.failed .toast-icon { color: #ff6b6b; }
+body.theme-dark .toast.success .toast-icon { color: #3ddc84; }
+body.theme-dark .toast.warn .toast-icon { color: #ffb020; }
 @keyframes toast-in {
   from { transform: translateX(110%); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }

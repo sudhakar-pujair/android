@@ -36,6 +36,8 @@ export const DEFAULT_CONTINUE_RACE_COUNT = 5;
 // Default continue_lead_ms used when the branch config omits it.
 export const DEFAULT_CONTINUE_LEAD_MS = 0;
 
+// Default seconds before release at which the quota is refreshed.
+export const DEFAULT_QUOTA_REFRESH_SECONDS = 30;
 // Default inject position; accepted but ignored (queue injection removed).
 export const DEFAULT_INJECT_POSITION = 2;
 
@@ -119,6 +121,7 @@ export function loadBranchConfig(branch) {
     // Continue lead (ms) supported on the js engine.
     continue_lead_ms: config.continue_lead_ms ?? DEFAULT_CONTINUE_LEAD_MS,
     supports_continue_lead: branch === 'js',
+    quota_refresh_seconds: config.quota_refresh_seconds ?? DEFAULT_QUOTA_REFRESH_SECONDS,
     payment_gateway: normalizeGateway(config.payment_gateway),
     gateways: [...ALLOWED_GATEWAYS],
   };

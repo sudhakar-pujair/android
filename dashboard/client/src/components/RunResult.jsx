@@ -22,6 +22,14 @@ export default function RunResult({ run, note }) {
 
   if (!showing) return null;
   const info = outcomeInfo(result.status);
+  // When TTD gave a reason, show it on its own line and keep the rest of the
+  // message ("No payment was started.") as a quieter line below it.
+  let reason = '';
+  let detail = result.message || '';
+  if (result.ttdMessage && detail.startsWith('TTD says: "' + result.ttdMessage + '"')) {
+    reason = result.ttdMessage;
+    detail = detail.slice(('TTD says: "' + result.ttdMessage + '"').length).replace(/^[.\s]+/, '');
+  }
 
   return (
     <div
@@ -30,13 +38,14 @@ export default function RunResult({ run, note }) {
       role={result.status === 'failed' || result.status === 'uncertain' ? 'alert' : 'status'}
     >
       <div className="toast-icon" aria-hidden="true">
-        {result.status === 'success' ? '✓' : result.status === 'failed' ? '✕' : '!'}
+        {result.status === 'success' ? '✓' : '!'}
       </div>
       <div className="toast-body">
         <div className="toast-title">{result.title}</div>
-        {result.message ? <div className="toast-line">{result.message}</div> : null}
-        {note ? <div className="toast-line">{note}</div> : null}
+        {reason ? <div className="toast-reason">{reason}</div> : null}
+        {detail ? <div className="toast-line">{detail}</div> : null}
         {run.orderId ? <div className="toast-line">Order ID: {run.orderId}</div> : null}
+        {note ? <div className="toast-note">{note}</div> : null}
       </div>
       <button type="button" className="toast-close" aria-label="Dismiss notification" onClick={() => setDismissed(key)}>
         ×

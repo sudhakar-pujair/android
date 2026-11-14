@@ -1405,9 +1405,9 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
    * User-adjustable via --lead-ms or config continue_lead_ms (default 1000).
    * The booking POST follows the continue nonce; starting the continue slightly
    * early lands the request at the backend right as quota opens instead of
-   * joining the rush a beat late. If the server rejects an early /dms/continue
-   * with "Booking opens at ...; try again later", the race retries until a
-   * deadline a few seconds past release (see continueNonceRace).
+   * joining the rush a beat late. The /dms/continue attempts are spread evenly
+   * from (release - lead) to the release time (see continueNonceRace); there
+   * are no retries beyond the configured attempt count.
    */
   const LEAD_MS = Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000;
 
@@ -1468,7 +1468,7 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
   let lastShown = null;
   let slotFetched = false;
   // Pre-establish pooled TLS connections once, shortly before release, so the
-  // release-time snapshot, every /dms/continue racer and the booking POST all
+  // release-time snapshot, every /dms/continue request and the booking POST all
   // start on an already-handshaked socket. Latched so it fires exactly once.
   let poolWarmed = false;
 
@@ -2274,7 +2274,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     }
   }
 
-  // Step A: /dms/continue race
+  // Step A: /dms/continue, one request at a time
   const raceCount = integer(
     config.continue_race_count !== undefined ? config.continue_race_count : 3,
     'continue_race_count',
@@ -2286,14 +2286,6 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
       : 4.0
   ) || 4.0;
 
-  // Retry window: keep re-firing /dms/continue until this many seconds past
-  // the release time if TTD keeps answering "Booking opens at ...; try again
-  // later" (an early-fire 403). User-adjustable via config continue_retry_grace_seconds.
-  const retryGraceSeconds = (() => {
-    const cfg = config.continue_retry_grace_seconds;
-    if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
-    return 5.0;
-  })();
   // Server-clock "now" in Unix seconds, matching wait_for_release's serverTime().
   const serverNow = () => Date.now() / 1000 + offset;
   // Prefer the release time just reported by the at-release quota snapshot;
@@ -2302,37 +2294,39 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     typeof snap.quotaReleaseTime === 'string' && snap.quotaReleaseTime.trim()
       ? snap.quotaReleaseTime.trim()
       : release;
-  let retryDeadline = releaseInstantServerClock(liveRelease, offset, retryGraceSeconds);
-  // No release time anywhere (quota-already-available path): still allow a
-  // short retry window measured from now, so a transient 403 is retried.
-  if (!Number.isFinite(retryDeadline)) {
-    retryDeadline = serverNow() + retryGraceSeconds;
-  }
+  // The attempts are spread evenly from (release - Continue lead) to the release
+  // time itself, so the lead decides the gap: attempts = 16, lead = 3000 ms
+  // -> one every 200 ms, the last exactly at release. No release time known
+  // (quota already open): no window, the attempts go back to back.
+  const leadSeconds = (Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000) / 1000;
+  const releaseInstant = releaseInstantServerClock(liveRelease, offset, 0);
+  const spreadTo = Number.isFinite(releaseInstant) ? releaseInstant : null;
+  const spreadFrom = spreadTo === null ? null : spreadTo - leadSeconds;
 
   let contResult;
   try {
     contResult = await client.continueNonceRace({
       count: raceCount,
       perRequestTimeout: raceTimeout,
-      retryDeadline: Number.isFinite(retryDeadline) ? retryDeadline : null,
+      spreadFrom,
+      spreadTo,
       serverNow,
     });
   } catch (err) {
-    // If the race failed due to "Too many hits", print each racer's TTD response
-    // in the same styled block as BOOKING RESPONSE so it's easy to read.
+    // If the attempts failed due to "Too many hits", print each attempt's TTD response
     const msg = err && typeof err.message === 'string' ? err.message : '';
     if (msg.toLowerCase().includes('too many hits')) {
       process.stdout.write('---------------------------------------------------------------\n\n');
       process.stdout.write('TTD RATE LIMIT RESPONSE (srivani-response):\n\n');
-      // Each racer line format: "  racer N: HTTP 200 after X ms — TTD response: <body>"
-      const racerPattern = /racer (\d+):.*?TTD response:\s*(.+?)(?=\n\s*racer |\s*$)/gs;
+      // Each attempt line format: "  attempt N: HTTP 200 after X ms — TTD response: <body>"
+      const attemptPattern = /attempt (\d+):.*?TTD response:\s*(.+?)(?=\n\s*attempt |\s*$)/gs;
       let match;
       let found = false;
-      while ((match = racerPattern.exec(msg)) !== null) {
+      while ((match = attemptPattern.exec(msg)) !== null) {
         found = true;
-        const racerNum = match[1];
+        const attemptNum = match[1];
         const raw = match[2].trim();
-        process.stdout.write(`Racer ${racerNum}:\n`);
+        process.stdout.write(`Attempt ${attemptNum}:\n`);
         try {
           process.stdout.write(JSON.stringify(JSON.parse(raw), null, 2) + '\n\n');
         } catch {
@@ -2659,7 +2653,7 @@ function parseCli(argv) {
       '  --ntp-server <host>     NTP server host (default: time.google.com)\n' +
       '  --force                 Delete existing attempt/payment markers before run\n' +
       '  --lead-ms <ms>          Fire /dms/continue this many ms before release (default: 1000)\n' +
-      '  --continue-race-count N Concurrent /dms/continue attempts at release (1-100)\n' +
+      '  --continue-race-count N Total /dms/continue attempts, one at a time, spread over --lead-ms (1-100)\n' +
       '  --verbose, -v           Print the full numbered transcript on the console too\n' +
       '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
       '                          also enabled by VERBOSE=1)\n' +

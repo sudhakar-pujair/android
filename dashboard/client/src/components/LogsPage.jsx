@@ -3,6 +3,7 @@ import RecentRuns from './RecentRuns.jsx';
 import LogFilesPanel from './LogFilesPanel.jsx';
 import LogFileView from './LogFileView.jsx';
 import ClearLogsButton from './ClearLogsButton.jsx';
+import CopyButton from './CopyButton.jsx';
 import Modal from './Modal.jsx';
 import { useRecentRuns } from '../hooks/useRunSummary.js';
 import { useLogFiles } from '../hooks/useLogFiles.js';
@@ -16,6 +17,7 @@ export default function LogsPage({ running }) {
   const { files, loading: filesLoading, error, refresh: refreshFiles } = useLogFiles(running);
   const [open, setOpen] = useState(null); // { kind, name } while a popup is open
   const [refreshTick, setRefreshTick] = useState(0); // bumped by the popup's Refresh
+  const [logText, setLogText] = useState(''); // the text shown in the popup, for Copy
 
   const view = useCallback((kind) => (name) => {
     setRefreshTick(0);
@@ -100,9 +102,12 @@ export default function LogsPage({ running }) {
         onClose={close}
         wide
         actions={
-          <button type="button" className="btn-mini" onClick={() => setRefreshTick((t) => t + 1)}>
-            Refresh
-          </button>
+          <>
+            <button type="button" className="btn-mini" onClick={() => setRefreshTick((t) => t + 1)}>
+              Refresh
+            </button>
+            <CopyButton text={logText} />
+          </>
         }
       >
         {open ? (
@@ -111,6 +116,7 @@ export default function LogsPage({ running }) {
             kind={open.kind}
             name={open.name}
             refreshToken={refreshTick}
+            onTextChange={setLogText}
           />
         ) : null}
       </Modal>

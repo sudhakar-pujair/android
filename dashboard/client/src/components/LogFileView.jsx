@@ -5,8 +5,10 @@ import { formatSize } from '../format.js';
 // The contents of ONE log file, for the popup. The server masks secrets and
 // returns at most the last 256 KB of a large file. The popup's Refresh button
 // bumps `refreshToken`, which re-reads the file (handy for the log of a run that
-// is still going).
-export default function LogFileView({ kind, name, refreshToken = 0 }) {
+// is still going). `onTextChange` reports the text on screen to the popup header,
+// so its Copy button copies exactly what is shown (masked, and the end of a very
+// large file).
+export default function LogFileView({ kind, name, refreshToken = 0, onTextChange = null }) {
   const [state, setState] = useState({ loading: true, error: '', data: null });
   const seq = useRef(0);
 
@@ -35,6 +37,16 @@ export default function LogFileView({ kind, name, refreshToken = 0 }) {
 
   const { loading, error, data } = state;
   const text = data ? data.text : '';
+  // Tell the popup header what is on screen; clear it when the popup closes.
+  useEffect(() => {
+    if (onTextChange) onTextChange(text);
+  }, [text, onTextChange]);
+  useEffect(
+    () => () => {
+      if (onTextChange) onTextChange('');
+    },
+    [onTextChange]
+  );
   const when = data && data.mtimeMs ? new Date(data.mtimeMs).toLocaleString() : '';
 
   return (

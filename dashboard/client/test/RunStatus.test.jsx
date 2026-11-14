@@ -7,6 +7,7 @@ import Modal from '../src/components/Modal.jsx';
 import Dashboard from '../src/components/Dashboard.jsx';
 import ConfigurationPanel from '../src/components/ConfigurationPanel.jsx';
 import SettingsPanel from '../src/components/SettingsPanel.jsx';
+import CopyButton from '../src/components/CopyButton.jsx';
 
 // jsdom has no scrolling; page changes call window.scrollTo.
 window.scrollTo = () => {};
@@ -666,10 +667,16 @@ describe('Dashboard home page', () => {
     let dialog = await screen.findByRole('dialog', { name: 'run-1.log' });
     await waitFor(() => expect(within(dialog).getByLabelText('Contents of run-1.log')).toHaveTextContent('FULL LOG TEXT'));
 
-    // Refresh and the red X share one header row: Refresh first, X last.
+    // Refresh, Copy and the red X share one header row: Refresh first, Copy beside it, X last.
     const headButtons = within(dialog.querySelector('.modal-head')).getAllByRole('button');
-    expect(headButtons.map((b) => b.textContent)).toEqual(['Refresh', '✕']);
-    expect(headButtons[1]).toHaveAttribute('aria-label', 'Close run-1.log');
+    expect(headButtons.map((b) => b.textContent)).toEqual(['Refresh', 'Copy', '✕']);
+    expect(headButtons[2]).toHaveAttribute('aria-label', 'Close run-1.log');
+    // Copy puts the text on screen on the clipboard.
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    fireEvent.click(headButtons[1]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('FULL LOG TEXT'));
+    expect(await within(dialog).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
     expect(within(dialog).queryByText('Close')).toBeNull(); // no text "Close" button any more
     // Refresh re-reads the file.
     const reads = () =>
@@ -836,6 +843,50 @@ describe('maskUpi', () => {
     expect(maskUpi('noatsign')).toBe('********');
     expect(maskUpi('')).toBe('');
     expect(maskUpi(null)).toBe('');
+  });
+});
+
+describe('CopyButton', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    delete navigator.clipboard;
+    delete document.execCommand;
+  });
+  it('is disabled while there is nothing to copy', () => {
+    render(<CopyButton text="" />);
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+  });
+  it('copies the text, says Copied, then goes back to Copy after two seconds', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<CopyButton text="hello log" />);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument());
+    expect(writeText).toHaveBeenCalledWith('hello log');
+    await act(async () => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+  });
+  it('says Copy failed when the browser refuses', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn(async () => { throw new Error('denied'); }) },
+      configurable: true,
+    });
+    render(<CopyButton text="x" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(await screen.findByRole('button', { name: 'Copy failed' })).toBeInTheDocument();
+  });
+  it('falls back to the old copy command where the clipboard API is hidden (plain http)', async () => {
+    delete navigator.clipboard;
+    document.execCommand = vi.fn(() => true);
+    render(<CopyButton text="over http" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(document.execCommand).toHaveBeenCalledWith('copy');
+    expect(document.querySelector('textarea')).toBeNull(); // the helper textarea is removed again
   });
 });
 

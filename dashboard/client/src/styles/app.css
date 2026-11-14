@@ -1630,3 +1630,7 @@ body.theme-dark .toast.failed .toast-title { color: #ff4d4d; }
   to { transform: translateX(0); opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+
+/* Copy button in the log popup: the label changes (Copy / Copied / Copy failed),
+   so keep one width and the header does not jump. */
+.modal-head .copy-btn { min-width: 5.4rem; }

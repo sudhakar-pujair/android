@@ -2266,13 +2266,18 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   }
 
   // PHASE 3 — at release time
-  stepDetail('Fetching fresh quota snapshot at release time...');
-  const snap = object_response(
-    await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
-    'quota'
-  );
-  printQuotaSnapshot(snap, { quiet: true });
-  if (!payload.slotName) {
+  // When the slot name is already known (custom Slot name or config), nothing is
+  // read from the website here, so /dms/continue starts without waiting for it.
+  let snap = null;
+  if (payload.slotName) {
+    ok(`Reporting Time (slotName) fixed: ${payload.slotName} — not read from the website.`);
+  } else {
+    stepDetail('Fetching fresh quota snapshot at release time...');
+    snap = object_response(
+      await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
+      'quota'
+    );
+    printQuotaSnapshot(snap, { quiet: true });
     const liveSlot = snap.slottime;
     if (typeof liveSlot === 'string' && liveSlot.trim()) {
       payload.slotName = liveSlot.trim();
@@ -2297,7 +2302,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   // Prefer the release time just reported by the at-release quota snapshot;
   // fall back to the one measured during prep.
   const liveRelease =
-    typeof snap.quotaReleaseTime === 'string' && snap.quotaReleaseTime.trim()
+    snap && typeof snap.quotaReleaseTime === 'string' && snap.quotaReleaseTime.trim()
       ? snap.quotaReleaseTime.trim()
       : release;
   // The attempts start now (the Continue lead before release) and go one at a
@@ -2612,6 +2617,7 @@ function parseCli(argv) {
     noCapture: false,
     tab: null,
     gateway: null,
+    slotName: null,
     releaseTime: null,
     attemptFile: DEFAULT_ATTEMPT_FILE,
     paymentFile: 'srivani-payment.json',
@@ -2642,6 +2648,7 @@ function parseCli(argv) {
       '  --submit                Wait for release, submit once, open checkout\n' +
       '  --tab <name>            Google Sheet tab name\n' +
       '  --gateway <name>        Override payment_gateway in config\n' +
+      '  --slot-name "HH:MM AM|PM" Use this reporting time instead of reading it from the website\n' +
       '  --release-time HH:MM:SS Override quota_release_time\n' +
       '  --attempt-file <path>   Booking attempt marker (default: srivani-attempt.json)\n' +
       '  --payment-file <path>   Payment marker (default: srivani-payment.json)\n' +
@@ -2687,6 +2694,13 @@ function parseCli(argv) {
       i++;
     } else if (f === '--tab') {
       args.tab = flags[++i] ?? usage('--tab requires a value');
+      i++;
+    } else if (f === '--slot-name') {
+      const raw = (flags[++i] ?? usage('--slot-name requires a value')).trim();
+      if (!/^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(raw)) {
+        usage('--slot-name must look like "04:00 PM"');
+      }
+      args.slotName = raw.toUpperCase().replace(/^(\d):/, '0$1:').replace(/\s?(AM|PM)$/, ' $1');
       i++;
     } else if (f === '--gateway') {
       args.gateway = flags[++i] ?? usage('--gateway requires a value');
@@ -2881,6 +2895,9 @@ async function main() {
     }
 
     const payload = validate_config(config);
+    // A reporting time given on the command line (the dashboard's Slot name) wins
+    // over the config and over the website's live value.
+    if (args.slotName) payload.slotName = args.slotName;
     fileOnly(() =>
       process.stdout.write(
         `${payload.darshanDate}: ${payload.noOfPersons} pilgrims; ` +

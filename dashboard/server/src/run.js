@@ -108,7 +108,8 @@ export function buildArgv(
   gateway = null,
   continue_lead_ms = null,
   quota_refresh = true,
-  quota_refresh_seconds = null
+  quota_refresh_seconds = null,
+  slot_name = null
 ) {
   if (!(branch in BRANCHES)) {
     throw new BranchError(`invalid branch: '${branch}'`);
@@ -161,6 +162,14 @@ export function buildArgv(
       throw new BranchError('Quota refresh (s) must be an integer between 1 and 600');
     }
     argv.push('--quota-refresh-seconds', String(secs));
+  }
+  // Custom reporting time (e.g. "04:00 PM"); empty means read it from the website.
+  if (branch === 'js' && slot_name != null && String(slot_name).trim() !== '') {
+    const slot = String(slot_name).trim();
+    if (!/^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(slot)) {
+      throw new BranchError('Slot name must look like "04:00 PM"');
+    }
+    argv.push('--slot-name', slot);
   }
   return argv;
 }
@@ -341,7 +350,8 @@ export function createRunner(state, deps = {}) {
     continue_lead_ms = null,
     tickets = 0,
     quota_refresh = true,
-    quota_refresh_seconds = null
+    quota_refresh_seconds = null,
+    slot_name = null
   ) {
     // Remember the branch so the booked/unlock hooks can resolve its web app.
     currentBranch = branch;
@@ -367,7 +377,8 @@ export function createRunner(state, deps = {}) {
       gateway,
       continue_lead_ms,
       quota_refresh,
-      quota_refresh_seconds
+      quota_refresh_seconds,
+      slot_name
     );
 
     // Ensure the payment checkout browser is live BEFORE we create any order.

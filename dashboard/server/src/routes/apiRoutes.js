@@ -384,6 +384,7 @@ export function createApiRouter({
       // Quota refresh 30 s before release: on unless explicitly turned off.
       const quota_refresh = body.quota_refresh !== false;
       const quota_refresh_seconds = body.quota_refresh_seconds ?? null;
+      const slot_name = body.slot_name ?? null;
 
       // Bank (payment gateway): default when omitted, else must be allowed.
       let gateway = body.gateway;
@@ -450,7 +451,8 @@ export function createApiRouter({
           continue_lead_ms,
           tickets,
           quota_refresh,
-          quota_refresh_seconds
+          quota_refresh_seconds,
+          slot_name
         );
       } catch (exc) {
         if (exc instanceof BranchError) {

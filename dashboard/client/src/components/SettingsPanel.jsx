@@ -5,6 +5,15 @@ import React, { useState } from 'react';
 // only when the config supports them, prefilled from /api/config), the theme
 // select, and the Settings-tab Save button. There is intentionally NO NTP
 // control.
+// Reporting-time choices for the Slot name dropdown. "Auto" (empty value) reads
+// the slot from the website; a fixed time skips that read at release time.
+export const SLOT_NAMES = [
+  { value: '', label: 'Auto' },
+  { value: '04:00 PM', label: '04:00 PM' },
+  { value: '02:00 PM', label: '02:00 PM' },
+  { value: '03:00 PM', label: '03:00 PM' },
+  { value: '03:30 PM', label: '03:30 PM' },
+];
 export default function SettingsPanel({
   hidden,
   showAadhaar,
@@ -23,6 +32,8 @@ export default function SettingsPanel({
   onContinueLeadChange,
   quotaRefreshSeconds,
   onQuotaRefreshSecondsChange,
+  slotName,
+  onSlotNameChange,
   theme,
   onThemeChange,
   onSave,
@@ -142,6 +153,20 @@ export default function SettingsPanel({
           />
         </div>
 
+        <div className="field" id="slot-name-group" hidden={!supportsContinueLead}>
+          <label htmlFor="slot-name">Slot name</label>
+          <select
+            id="slot-name"
+            value={slotName || ''}
+            onChange={(e) => onSlotNameChange(e.target.value)}
+          >
+            {SLOT_NAMES.map((o) => (
+              <option key={o.label} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="field theme-field">
           <label htmlFor="theme-select">Theme</label>
           <select

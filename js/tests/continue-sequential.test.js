@@ -1,13 +1,14 @@
 /**
- * /dms/continue is sent ONE REQUEST AT A TIME, at most `count` times, each as
- * soon as the previous reply arrives.
+ * /dms/continue is sent ONE REQUEST AT A TIME, at most `count` times, spread
+ * automatically over the Continue lead window.
  *
  * Rules pinned here:
  *   - never two requests in flight together;
  *   - stops at the first success;
  *   - exactly `count` attempts when nothing succeeds, then it fails: NO
  *     further rounds, even for "booking not open yet" answers;
- *   - no fixed gap: the next attempt goes out right after the previous reply;
+ *   - attempt k goes out at spreadFrom + k * (spreadTo - spreadFrom)/(count-1),
+ *     so the lead (the width of the window) sets the gap;
  *   - a dead session stops at once; a rate limit pauses the next attempt.
  * The network is replaced by a stub for Client#_continueAttempt.
  */
@@ -31,6 +32,7 @@ const RATE_LIMITED = {
   elapsedMs: 5,
 };
 const DEAD_SESSION = { success: false, reason: 'no usable nonce', status: 401, body: '{"message":"Unauthorized"}', elapsedMs: 5 };
+const nowSec = () => Date.now() / 1000;
 
 /** A client whose attempts answer from `script` after `takesMs`, recording when each was sent. */
 function scripted(script, takesMs = 5) {
@@ -66,24 +68,38 @@ test('exactly `count` attempts, then it fails: no second round, even for "bookin
   assert.equal(seen.maxInFlight, 1);
 });
 
-test('the next attempt goes out as soon as the previous reply arrives (no fixed gap)', async () => {
-  const { c, seen } = scripted([NOT_OPEN], 40); // each reply takes ~40 ms
-  await assert.rejects(() => c.continueNonceRace({ count: 5, perRequestTimeout: 1 }));
-  assert.equal(seen.calls, 5);
-  assert.equal(seen.maxInFlight, 1);
-  const gaps = seen.sentAt.slice(1).map((t, i) => t - seen.sentAt[i]);
-  for (const g of gaps) {
-    // the gap is the reply time (~40 ms) and nothing more
-    assert.ok(g >= 35 && g < 80, `gap between attempts was ${g} ms, expected about the 40 ms reply time`);
+test('the attempts are spread evenly over the window: the lead sets the gap', async () => {
+  for (const windowMs of [150, 300]) {
+    const { c, seen } = scripted([NOT_OPEN]);
+    const from = nowSec();
+    await assert.rejects(() =>
+      c.continueNonceRace({
+        count: 4,
+        perRequestTimeout: 1,
+        spreadFrom: from,
+        spreadTo: from + windowMs / 1000,
+        serverNow: nowSec,
+      })
+    );
+    assert.equal(seen.calls, 4);
+    const gap = windowMs / 3; // 4 attempts -> 3 gaps
+    const gaps = seen.sentAt.slice(1).map((t, i) => t - seen.sentAt[i]);
+    for (const g of gaps) {
+      assert.ok(Math.abs(g - gap) <= 35, `window ${windowMs} ms: gap ${g} ms, expected about ${gap} ms`);
+    }
+    const span = seen.sentAt[3] - seen.sentAt[0];
+    assert.ok(Math.abs(span - windowMs) <= 50, `first to last took ${span} ms, expected about ${windowMs} ms`);
   }
 });
 
-test('a slow reply just delays the next attempt; it is never sent early or alongside', async () => {
-  const { c, seen } = scripted([NOT_OPEN], 120);
-  await assert.rejects(() => c.continueNonceRace({ count: 3, perRequestTimeout: 1 }));
+test('a slow answer never causes overlap or extra attempts: late attempts follow back to back', async () => {
+  const { c, seen } = scripted([NOT_OPEN], 60); // each takes 60 ms but the gap is only ~7 ms
+  const from = nowSec();
+  await assert.rejects(() =>
+    c.continueNonceRace({ count: 4, perRequestTimeout: 1, spreadFrom: from, spreadTo: from + 0.02, serverNow: nowSec })
+  );
+  assert.equal(seen.calls, 4);
   assert.equal(seen.maxInFlight, 1);
-  const gaps = seen.sentAt.slice(1).map((t, i) => t - seen.sentAt[i]);
-  for (const g of gaps) assert.ok(g >= 115, `next attempt went out ${g} ms after, before the reply came`);
 });
 
 test('a dead session (401) stops at once', async () => {

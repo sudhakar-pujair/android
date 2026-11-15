@@ -21,7 +21,7 @@ import {
 import {
   step, ok, detail, stepDetail, fileOnly, consoleOnly, conciseLine, isVerbose, setVerbose,
   installConsoleTee, startBookingLog, printBookingResponse, responseSummary,
-  logRoot, nowIstIso,
+  logRoot, nowIstIso, istTime,
 } from './log.js';
 import { Client } from './http.js';
 import { RunCapture } from './collectPaymentApi.js';
@@ -1465,9 +1465,9 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
    * User-adjustable via --lead-ms or config continue_lead_ms (default 1000).
    * The booking POST follows the continue nonce; starting the continue slightly
    * early lands the request at the backend right as quota opens instead of
-   * joining the rush a beat late. From there the /dms/continue attempts go one
-   * at a time, each as soon as the previous reply arrives (see
-   * continueNonceRace); there are no retries beyond the configured attempt count.
+   * joining the rush a beat late. The /dms/continue attempts are spread evenly
+   * from (release - lead) to the release time (see continueNonceRace); there
+   * are no retries beyond the configured attempt count.
    */
   const LEAD_MS = Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000;
 
@@ -1764,8 +1764,21 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
   }
 
   stepDetail('[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...');
-  const trusts = await client.call('POST', '/eDonation/trustsandsubtrusts');
-  detail('Trust list fetched.');
+  // TTD sometimes answers HTTP 200 with {"trusts":null}. Refetch up to 3 times,
+  // 1 s apart, before giving up; the payment check later needs trust 23.
+  const TRUST_ATTEMPTS = 3;
+  let trusts = null;
+  for (let attempt = 1; attempt <= TRUST_ATTEMPTS; attempt += 1) {
+    trusts = await client.call('POST', '/eDonation/trustsandsubtrusts');
+    const list = trusts && Array.isArray(trusts.trusts) ? trusts.trusts : null;
+    if (list && list.length > 0) {
+      detail(`${istTime()} Trust list fetched (${list.length} trusts).`);
+      break;
+    }
+    const shown = trusts && trusts.trusts === null ? 'a null' : 'an empty';
+    detail(`${istTime()} TTD returned ${shown} trust list (attempt ${attempt} of ${TRUST_ATTEMPTS}).`);
+    if (attempt < TRUST_ATTEMPTS) await new Promise((r) => setTimeout(r, 1000));
+  }
 
   stepDetail(`[prep 5/7] Donation entitlement (/dms/getnoOfPersons/${donation})...`);
   // TTD returns {"NoOfPersons":"null"} before the quota is published.
@@ -2363,14 +2376,23 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     snap && typeof snap.quotaReleaseTime === 'string' && snap.quotaReleaseTime.trim()
       ? snap.quotaReleaseTime.trim()
       : release;
-  // The attempts start now (the Continue lead before release) and go one at a
-  // time: each is sent as soon as TTD answers the previous one.
+  // The attempts are spread evenly from (release - Continue lead) to the release
+  // time itself, so the lead decides the gap: attempts = 16, lead = 3000 ms
+  // -> one every 200 ms, the last exactly at release. No release time known
+  // (quota already open): no window, the attempts go back to back.
+  const leadSeconds = (Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000) / 1000;
+  const releaseInstant = releaseInstantServerClock(liveRelease, offset, 0);
+  const spreadTo = Number.isFinite(releaseInstant) ? releaseInstant : null;
+  const spreadFrom = spreadTo === null ? null : spreadTo - leadSeconds;
 
   let contResult;
   try {
     contResult = await client.continueNonceRace({
       count: raceCount,
       perRequestTimeout: raceTimeout,
+      spreadFrom,
+      spreadTo,
+      serverNow,
     });
   } catch (err) {
     // If the attempts failed due to "Too many hits", print each attempt's TTD response
@@ -2719,7 +2741,7 @@ function parseCli(argv) {
       '  --lead-ms <ms>          Fire /dms/continue this many ms before release (default: 1000)\n' +
       '  --no-quota-refresh      Skip the quota snapshot refresh before release (default: refresh)\n' +
       '  --quota-refresh-seconds N  Refresh quota N s before release (1-600, default: 30)\n' +
-      '  --continue-race-count N Total /dms/continue attempts, one at a time, each after the previous reply (1-100)\n' +
+      '  --continue-race-count N Total /dms/continue attempts, one at a time, spread over --lead-ms (1-100)\n' +
       '  --verbose, -v           Print the full numbered transcript on the console too\n' +
       '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
       '                          also enabled by VERBOSE=1)\n' +

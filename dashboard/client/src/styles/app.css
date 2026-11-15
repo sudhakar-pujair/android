@@ -1680,3 +1680,21 @@ body.theme-dark .toast.warn .toast-icon { color: #ffb020; }
 @media (max-width: 480px) {
   #tab-settings .field-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Continue schedule preview in Settings: one compact chip per attempt. */
+.schedule-list {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.45rem;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+.schedule-list li {
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+  border: 1px solid rgba(127, 127, 127, 0.3);
+}
+.schedule-n { opacity: 0.6; }

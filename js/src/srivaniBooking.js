@@ -21,7 +21,7 @@ import {
 import {
   step, ok, detail, stepDetail, fileOnly, consoleOnly, conciseLine, isVerbose, setVerbose,
   installConsoleTee, startBookingLog, printBookingResponse, responseSummary,
-  logRoot, nowIstIso,
+  logRoot, nowIstIso, istTime,
 } from './log.js';
 import { Client } from './http.js';
 import { RunCapture } from './collectPaymentApi.js';
@@ -1706,8 +1706,21 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
   }
 
   stepDetail('[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...');
-  const trusts = await client.call('POST', '/eDonation/trustsandsubtrusts');
-  detail('Trust list fetched.');
+  // TTD sometimes answers HTTP 200 with {"trusts":null}. Refetch up to 3 times,
+  // 1 s apart, before giving up; the payment check later needs trust 23.
+  const TRUST_ATTEMPTS = 3;
+  let trusts = null;
+  for (let attempt = 1; attempt <= TRUST_ATTEMPTS; attempt += 1) {
+    trusts = await client.call('POST', '/eDonation/trustsandsubtrusts');
+    const list = trusts && Array.isArray(trusts.trusts) ? trusts.trusts : null;
+    if (list && list.length > 0) {
+      detail(`${istTime()} Trust list fetched (${list.length} trusts).`);
+      break;
+    }
+    const shown = trusts && trusts.trusts === null ? 'a null' : 'an empty';
+    detail(`${istTime()} TTD returned ${shown} trust list (attempt ${attempt} of ${TRUST_ATTEMPTS}).`);
+    if (attempt < TRUST_ATTEMPTS) await new Promise((r) => setTimeout(r, 1000));
+  }
 
   stepDetail(`[prep 5/7] Donation entitlement (/dms/getnoOfPersons/${donation})...`);
   // TTD returns {"NoOfPersons":"null"} before the quota is published.

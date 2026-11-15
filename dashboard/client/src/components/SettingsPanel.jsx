@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { continueSchedule, formatOffset } from '../format.js';
 
 // Settings panel mirroring #tab-settings in index.html: the Show Aadhaar / ID
 // proof flag (default checked), the retry-times and continue-lead inputs (shown
@@ -30,6 +31,8 @@ export default function SettingsPanel({
   onClearAttempt,
   running,
 }) {
+  const schedule =
+    supportsRetryCount && supportsContinueLead ? continueSchedule(retryCount, continueLead) : null;
   // "Clear previous attempt": asks first, then shows the result beside the button.
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -155,6 +158,31 @@ export default function SettingsPanel({
           </select>
         </div>
       </div>
+
+      {schedule ? (
+        <div className="field" id="continue-schedule">
+          <span className="group-label">Continue schedule</span>
+          <span className="hint">
+            {schedule.count === 1
+              ? `1 attempt at ${formatOffset(schedule.offsets[0])}.`
+              : schedule.gapMs === 0
+                ? `${schedule.count} attempts, back to back from the release time.`
+                : `${schedule.count} attempts, one every ${Math.round(schedule.gapMs)} ms, ` +
+                  `from ${formatOffset(schedule.offsets[0])} to the release time.`}
+          </span>
+          <ol className="schedule-list">
+            {schedule.offsets.map((ms, i) => (
+              <li key={i}>
+                <span className="schedule-n">#{i + 1}</span> {formatOffset(ms)}
+              </li>
+            ))}
+          </ol>
+          <span className="hint">
+            Times are relative to TTD&apos;s release time. A slow reply or a &quot;Too many hits&quot;
+            pause pushes later attempts back; they are never sent in parallel.
+          </span>
+        </div>
+      ) : null}
 
       <div className="actions">
         <button

@@ -81,6 +81,11 @@ function _istTimeString() {
   return `${hh}:${mm}:${ss}.${ms}`;
 }
 
+/** Current IST time as "HH:MM:SS.mmm", same format as the step lines. */
+export function istTime() {
+  return _istTimeString();
+}
+
 /**
  * Print a numbered step line: "[NN] HH:MM:SS.mmm msg\n"
  * Increments the module-level step counter.

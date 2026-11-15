@@ -44,3 +44,27 @@ export function maskUpi(value) {
   if (at === -1) return '*'.repeat(text.length);
   return '*'.repeat(at) + text.slice(at);
 }
+
+/**
+ * The /dms/continue schedule the engine uses for these Settings values:
+ * `count` attempts spread evenly from (release - leadMs) to the release time,
+ * attempt k at -leadMs + k * leadMs / (count - 1). Returns null when the
+ * values are not valid numbers (count 1-100, lead 0-10000).
+ * Offsets are ms relative to the release time (negative = before release).
+ */
+export function continueSchedule(count, leadMs) {
+  const n = Number(count);
+  const lead = Number(leadMs);
+  if (!Number.isInteger(n) || n < 1 || n > 100) return null;
+  if (!Number.isFinite(lead) || lead < 0 || lead > 10000) return null;
+  if (n === 1) return { count: 1, gapMs: 0, offsets: [-lead] };
+  const gapMs = lead / (n - 1);
+  const offsets = Array.from({ length: n }, (_, k) => Math.round(-lead + k * gapMs));
+  return { count: n, gapMs, offsets };
+}
+
+/** -1000 -> "-1000 ms", 0 -> "0 ms (release)". */
+export function formatOffset(ms) {
+  if (ms === 0) return '0 ms (release)';
+  return `${ms < 0 ? '\u2212' : '+'}${Math.abs(ms)} ms`;
+}

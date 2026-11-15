@@ -17,7 +17,7 @@
 
 import https from 'node:https';
 import { BookingError, UncertainResult } from './errors.js';
-import { step, ok, stepDetail, printBookingResponse, responseSummary } from './log.js';
+import { step, ok, stepDetail, printBookingResponse, responseSummary, istTime } from './log.js';
 import { applyDnsCache } from './dns.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
 
@@ -260,6 +260,22 @@ function _isTooManyHitsBody(body) {
 }
 
 /**
+ * One short label for a /dms/continue attempt, for the per-attempt log line.
+ * @param {{success:boolean, reason?:string, status:number|null, body:string|null}} o
+ * @returns {string}
+ */
+function _attemptResult(o) {
+  if (!o) return 'no outcome';
+  if (o.success) return 'SUCCESS (nonce received)';
+  if (o.status === null || o.status === undefined) return `NO RESPONSE (${o.reason || 'error'})`;
+  if (_isTooManyHitsBody(o.body)) return `HTTP ${o.status} Too many hits`;
+  if (_isBookingNotOpenYet(o.status, o.body)) return `HTTP ${o.status} booking not open yet`;
+  let text = htmlToText(o.body || '').trim();
+  if (text.length > 120) text = text.slice(0, 120) + '...';
+  return `HTTP ${o.status}${text ? ` ${text}` : ''}`;
+}
+
+/**
  * Is a failed attempt outcome GENUINELY fatal — i.e. retrying cannot help?
  *
  * The only fatal /dms/continue failure is a real session rejection: HTTP 401,
@@ -484,8 +500,14 @@ export class Client {
         waitMs = Math.max(waitMs, slotMs);
       }
       if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      const sentAt = istTime();
       const outcome = await this._continueAttempt(perRequestTimeout);
       outcomes.push(outcome);
+      ok(
+        `/dms/continue attempt ${idx + 1} of ${count}: sent ${sentAt}, reply ${istTime()}` +
+          (Number.isFinite(outcome.elapsedMs) ? ` (${outcome.elapsedMs} ms)` : '') +
+          ` — ${_attemptResult(outcome)}`
+      );
       if (outcome.success) {
         stepDetail(`/dms/continue attempt ${idx + 1} of ${count} succeeded in ${outcome.elapsedMs} ms.`);
         return outcome.data;

@@ -433,19 +433,31 @@ export class Client {
    * Each request is sent only after the previous one was answered (or timed
    * out), so two /dms/continue requests are never in flight together.
    *
-   * No fixed spacing: the next attempt goes out as soon as TTD's reply to the
-   * previous one arrives (or it times out). The caller decides when the first
-   * attempt starts (the Continue lead before release).
+   * Spacing is automatic. When `spreadFrom` / `spreadTo` (server-clock Unix
+   * seconds, with `serverNow()`) are given, attempt k is scheduled at
+   *   spreadFrom + k * (spreadTo - spreadFrom) / (count - 1)
+   * so the attempts are evenly spread over that window: the first at
+   * `spreadFrom`, the last at `spreadTo`. Callers pass (release - lead) and
+   * release, so the Continue lead decides the gap. An attempt whose slot has
+   * already passed (the previous answer was slow) is sent immediately after
+   * that answer; it never overlaps another request. Without a window the
+   * attempts go back to back.
    *
    * Stops early, without using the remaining attempts, only on a genuinely
    * fatal answer (a dead session: 401, or a 403 that is not "booking opens
    * at ..."). After a "Too many hits" rate limit the next attempt waits at
    * least 500 ms.
    *
-   * @param {{ count?: number, perRequestTimeout?: number }} opts
+   * @param {{ count?: number, perRequestTimeout?: number, spreadFrom?: number|null, spreadTo?: number|null, serverNow?: (() => number)|null }} opts
    * @returns {Promise<object>}  Winning /dms/continue JSON response
    */
-  async continueNonceRace({ count = 3, perRequestTimeout = 4 } = {}) {
+  async continueNonceRace({
+    count = 3,
+    perRequestTimeout = 4,
+    spreadFrom = null,
+    spreadTo = null,
+    serverNow = null,
+  } = {}) {
     const RATE_LIMIT_PAUSE_MS = 500;
     count = Math.max(1, Math.trunc(count));
     if (count === 1) {
@@ -455,14 +467,22 @@ export class Client {
       }
       return result;
     }
+    const scheduled =
+      typeof serverNow === 'function' && Number.isFinite(spreadFrom) && Number.isFinite(spreadTo);
+    const gapMs = scheduled ? Math.max(0, ((spreadTo - spreadFrom) / (count - 1)) * 1000) : 0;
     stepDetail(
-      `Sending /dms/continue one at a time: up to ${count} attempts, each sent as soon as ` +
-        `the previous reply arrives (per-request timeout ${perRequestTimeout}s), no further retries.`
+      `Sending /dms/continue one at a time: ${count} attempts` +
+        (scheduled ? `, one every ${Math.round(gapMs)} ms` : ', back to back') +
+        ` (per-request timeout ${perRequestTimeout}s), no further retries.`
     );
     const outcomes = [];
     let notBefore = 0; // earliest local time (ms) the next attempt may go out
     for (let idx = 0; idx < count; idx += 1) {
-      const waitMs = notBefore - Date.now(); // only after a "Too many hits"
+      let waitMs = notBefore - Date.now();
+      if (scheduled) {
+        const slotMs = (spreadFrom + (idx * (spreadTo - spreadFrom)) / (count - 1) - serverNow()) * 1000;
+        waitMs = Math.max(waitMs, slotMs);
+      }
       if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
       const outcome = await this._continueAttempt(perRequestTimeout);
       outcomes.push(outcome);

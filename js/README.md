@@ -24,7 +24,7 @@ Edit `srivani-config.json`:
 | `darshan_date` | `"today"` or `DD-MMM-YYYY` |
 | `darshan_price_per_person` | per-person darshan price |
 | `donation_per_person` | per-person donation |
-| `continue_race_count` | total `/dms/continue` attempts (default 3), sent one at a time starting `continue_lead_ms` before release; each goes out as soon as the previous reply arrives; never more than this many |
+| `continue_race_count` | total `/dms/continue` attempts (default 3), sent one at a time and spread evenly from `continue_lead_ms` before the release time to the release time; never more than this many |
 | `continue_timeout_seconds` | per-request timeout (50 — server can be slow at release) |
 | `continue_lead_ms` | fire `/dms/continue` this many ms before release (0 = at release) |
 | `warm_lead_ms` | pre-establish pooled TLS connections this many ms before release so release-time requests skip the handshake (default 3000; 0 disables) |
@@ -63,9 +63,9 @@ npm run book -- --force               # clear markers before this run
 1. **Prep** — logs in and runs the 7 prerequisite calls, resolves the bank
    (`pgId`) from TTD's live list, measures the clock offset.
 2. **Countdown** — waits to `continue_lead_ms` before the server release time.
-3. **Continue** — at `continue_lead_ms` before release, sends `/dms/continue` one
-   request at a time, at most N times in total. Each attempt goes out as soon as
-   TTD answers the previous one (no fixed gap). The first `SUCCESS` with a
+3. **Continue** — sends `/dms/continue` one request at a time, at most N times in
+   total, evenly spaced from `continue_lead_ms` before release up to the release
+   time (N=16, lead 3000 ms: one every 200 ms). The first `SUCCESS` with a
    `paymentNonce` ends it and no more are sent; after N attempts it stops.
 4. **Book** — one `POST /dms/srivaniCurrentDayDarshanBooking` with that nonce.
 5. **Pay** — on an `orderId`, opens the bank checkout in a browser; you pay

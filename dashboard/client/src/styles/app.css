@@ -634,12 +634,13 @@ pre#log::-webkit-scrollbar-thumb { background: #273150; border-radius: 6px; }
    <body class="theme-dark"> both inherit them. */
 
 /* A — dark neumorphism */
+/* Neutral charcoal, the same palette as the result notification. */
 .theme-dark {
-  --neu-surface: #1b2236;
-  --neu-fg: #e8ecf6;
-  --neu-muted: #9aa6c4;
-  --neu-shadow-dark: #141926;
-  --neu-shadow-light: #222c46;
+  --neu-surface: #2b303b;
+  --neu-fg: #e8eaf0;
+  --neu-muted: #a3a9b6;
+  --neu-shadow-dark: #1e2229;
+  --neu-shadow-light: #363c4a;
   --neu-accent: #4f7cff;
   --neu-accent-2: #6a5cff;
 }
@@ -1152,7 +1153,7 @@ body.theme-light:not(.login-body) pre#log {
   --track: #cbd3e6;
   --rule: rgba(120, 132, 168, 0.28);
 }
-body.theme-dark { --track: #3a4566; --rule: rgba(154, 166, 196, 0.22); }
+body.theme-dark { --track: #454b59; --rule: rgba(163, 169, 182, 0.22); }
 
 .sr-only {
   position: absolute;
@@ -1288,7 +1289,7 @@ body.theme-dark .run-badge.running,
 body.theme-dark .run-badge.success { color: #8ee6b4; background: #1c3a2c; }
 body.theme-dark .run-badge.failed { color: #ffb4ae; background: #432225; }
 body.theme-dark .run-badge.warn { color: #f3cf8a; background: #43361b; }
-body.theme-dark .run-badge.muted { color: #c2cbe3; background: #2a3350; }
+body.theme-dark .run-badge.muted { color: #cfd3dc; background: #363c48; }
 
 .run-empty { margin: 0.2rem 0; font-size: 0.9rem; color: var(--neu-muted, var(--muted)); }
 
@@ -1381,7 +1382,7 @@ body.theme-dark .run-badge.muted { color: #c2cbe3; background: #2a3350; }
 body.theme-dark .banner.success { background: #1c3a2c; color: #b5efcf; }
 body.theme-dark .banner.failed { background: #3d2024; color: #ffc9c4; }
 body.theme-dark .banner.warn { background: #3d3219; color: #f6dca4; }
-body.theme-dark .banner.muted { background: #262f4a; color: #cdd5ea; }
+body.theme-dark .banner.muted { background: #323844; color: #d3d7df; }
 
 @media (max-width: 820px) {
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 1rem; }
@@ -1665,3 +1666,17 @@ body.theme-dark .toast.warn .toast-icon { color: #ffb020; }
 /* Copy button in the log popup: the label changes (Copy / Copied / Copy failed),
    so keep one width and the header does not jump. */
 .modal-head .copy-btn { min-width: 5.4rem; }
+
+/* Settings dialog: wide enough for its five fields on one row. Every label stays
+   on one line and the boxes line up along the bottom, so one long label such as
+   "Quota refresh (s)" can never push its box lower than the others. */
+.modal:has(#tab-settings) { max-width: 860px; }
+#tab-settings .field-row { align-items: flex-end; }
+#tab-settings .field-row > .field > label { white-space: nowrap; }
+@media (max-width: 760px) {
+  /* Narrow window: an even grid, three fields per line (two on a phone). */
+  #tab-settings .field-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 0.9rem; }
+}
+@media (max-width: 480px) {
+  #tab-settings .field-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

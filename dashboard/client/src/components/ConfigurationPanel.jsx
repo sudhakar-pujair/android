@@ -131,7 +131,7 @@ export default function ConfigurationPanel({
             <button
               id="release"
               type="button"
-              className="btn-mini btn-toggle"
+              className="btn btn-ghost btn-toggle"
               disabled={releaseDisabled}
               onClick={onRelease}
             >
@@ -141,7 +141,7 @@ export default function ConfigurationPanel({
             <button
               id="lock"
               type="button"
-              className="btn-mini btn-toggle"
+              className="btn btn-ghost btn-toggle"
               disabled={lockDisabled}
               onClick={onLock}
             >

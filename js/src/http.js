@@ -182,18 +182,58 @@ function htmlToText(body) {
  */
 function _formatContinueFailure(outcomes, perRequestTimeout) {
   const MAX_BODY = 2000; // cap each body so the message stays readable
-  const lines = outcomes.map((o, i) => {
+  const MAX_HTML_TEXT = 160; // an HTML error page is shown as one short line
+  // TTD's gateway answers with a full HTML error page. Show only its visible
+  // text, shortened, and merge identical pages from consecutive attempts into one
+  // line ("attempts 1-3: HTTP 502 after 20-25 ms") instead of repeating it.
+  const looksLikeHtml = (text) => /<\s*(!doctype|html|body)\b/i.test(text);
+  const entries = []; // built in attempt order
+  outcomes.forEach((o, i) => {
     const n = i + 1;
-    if (!o) return `  attempt ${n}: no outcome recorded`;
+    if (!o) {
+      entries.push({ text: `  attempt ${n}: no outcome recorded` });
+      return;
+    }
     const ms = (o.elapsedMs === null || o.elapsedMs === undefined) ? '' : ` after ${o.elapsedMs} ms`;
     if (o.status === null || o.status === undefined) {
       // No server response (timeout / connection failure).
-      return `  attempt ${n}: NO RESPONSE (${o.reason})${ms}`;
+      entries.push({ text: `  attempt ${n}: NO RESPONSE (${o.reason})${ms}` });
+      return;
     }
-    let body = (o.body === null || o.body === undefined) ? '' : htmlToText(o.body);
-    if (body.length > MAX_BODY) body = body.slice(0, MAX_BODY) + `... [truncated, ${o.body.length} bytes total]`;
+    const raw = (o.body === null || o.body === undefined) ? '' : o.body;
+    if (looksLikeHtml(raw)) {
+      const visible = htmlToText(raw);
+      const summary =
+        '(HTML error page) ' +
+        (visible.length > MAX_HTML_TEXT ? visible.slice(0, MAX_HTML_TEXT) + '...' : visible);
+      const key = `${o.status}|${summary}`;
+      const last = entries[entries.length - 1];
+      if (last && last.key === key) {
+        last.ns.push(n);
+        if (typeof o.elapsedMs === 'number') last.ms.push(o.elapsedMs);
+        return;
+      }
+      entries.push({
+        key,
+        status: o.status,
+        summary,
+        ns: [n],
+        ms: typeof o.elapsedMs === 'number' ? [o.elapsedMs] : [],
+      });
+      return;
+    }
+    let body = raw;
+    if (body.length > MAX_BODY) body = body.slice(0, MAX_BODY) + `... [truncated, ${raw.length} bytes total]`;
     const bodyText = body.trim() ? body : '(empty body)';
-    return `  attempt ${n}: HTTP ${o.status}${ms} — TTD response: ${bodyText}`;
+    entries.push({ text: `  attempt ${n}: HTTP ${o.status}${ms} — TTD response: ${bodyText}` });
+  });
+  const lines = entries.map((e) => {
+    if (e.text) return e.text;
+    const who = e.ns.length === 1 ? `attempt ${e.ns[0]}` : `attempts ${e.ns[0]}-${e.ns[e.ns.length - 1]}`;
+    const lo = e.ms.length ? Math.min(...e.ms) : null;
+    const hi = e.ms.length ? Math.max(...e.ms) : null;
+    const ms = lo === null ? '' : lo === hi ? ` after ${lo} ms` : ` after ${lo}-${hi} ms`;
+    return `  ${who}: HTTP ${e.status}${ms} — TTD response: ${e.summary}`;
   });
   return (
     `All ${outcomes.length} /dms/continue attempts failed to return a usable paymentNonce ` +

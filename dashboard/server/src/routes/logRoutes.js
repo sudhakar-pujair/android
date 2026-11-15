@@ -10,10 +10,11 @@
  *   booking  <logRoot>/booking/*.log            per-run booking transcript
  *   debug    <logRoot>/debug/*.log              per-run network debug logs
  *   payment  srivani-payment*.json in the engine dir (live marker) and in
- *            <logRoot>/srivani-log/ (archived markers)
+ *            <logRoot>/payment/ (archived markers; older ones in <logRoot>/srivani-log/)
  *   payapi   <logRoot>/payment-api-logs/*.json   payment API captures
- *   srivani  <logRoot>/srivani-log/*.json        archived attempt records
- *            (the payment markers there are listed under "payment")
+ *   srivani  <logRoot>/attempt/*.json            archived attempt records
+ *            (older ones in <logRoot>/srivani-log/; payment markers there are
+ *            listed under "payment")
  *   server   <logRoot>/server/*.log              dashboard access.log / error.log (+ rotated)
  *            The two live files are emptied, not deleted: the running server keeps
  *            them open, and deleting would silently stop its logging.
@@ -59,7 +60,11 @@ const KINDS = {
   },
   payment: {
     label: 'Payment log',
-    dirs: ({ logRoot, markerDirs }) => [...markerDirs, path.join(logRoot, 'srivani-log')],
+    dirs: ({ logRoot, markerDirs }) => [
+      ...markerDirs,
+      path.join(logRoot, 'payment'),
+      path.join(logRoot, 'srivani-log'), // older archives
+    ],
     pattern: /srivani-payment[A-Za-z0-9._-]*\.json$/,
   },
   payapi: {
@@ -69,7 +74,8 @@ const KINDS = {
   },
   srivani: {
     label: 'Srivani logs',
-    dirs: ({ logRoot }) => [path.join(logRoot, 'srivani-log')],
+    // Archived attempts: logs/attempt now, logs/srivani-log for older ones.
+    dirs: ({ logRoot }) => [path.join(logRoot, 'attempt'), path.join(logRoot, 'srivani-log')],
     pattern: /^(?!.*srivani-payment)[A-Za-z0-9][A-Za-z0-9._-]*\.json$/,
   },
   server: {

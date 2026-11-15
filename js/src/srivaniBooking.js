@@ -1047,25 +1047,13 @@ async function archiveCompletedAttempt(attemptFile, paymentFile = null) {
       sources.push(paymentFile);
     }
 
-    const now = nowIst();
-    const stamp = (
-      String(now.getUTCFullYear()) +
-      String(now.getUTCMonth() + 1).padStart(2, '0') +
-      String(now.getUTCDate()).padStart(2, '0') +
-      '-' +
-      String(now.getUTCHours()).padStart(2, '0') +
-      String(now.getUTCMinutes()).padStart(2, '0') +
-      String(now.getUTCSeconds()).padStart(2, '0') +
-      '-' +
-      crypto.randomBytes(4).toString('hex')
-    );
-
+    const stamp = markerStamp();
     const archives = [];
-    // Establish every hard-link before removing any active file. Archives go to
-    // the single root logs dir (<repo>/logs/srivani-log), same place the server
-    // archives markers, rather than a per-package "log" dir next to the source.
-    const archiveDir = path.join(logRoot(), 'srivani-log');
+    // Establish every hard-link before removing any active file. The attempt
+    // marker is archived to <logs>/attempt and the payment marker to
+    // <logs>/payment, under the single root logs dir (<repo>/logs).
     for (const src of sources) {
+      const archiveDir = markerArchiveDir(src === attemptFile ? 'attempt' : 'payment');
       fs.mkdirSync(archiveDir, { recursive: true });
       const ext = path.extname(src);
       const base = path.basename(src, ext);
@@ -1138,6 +1126,52 @@ async function prepareDefaultAttemptFile(attemptFile) {
  * @param {object} opts
  * @param {boolean} [opts.force]
  */
+/**
+ * Where old markers are kept: the attempt marker goes to <logs>/attempt and the
+ * payment marker to <logs>/payment (not deleted, not overwritten).
+ * @param {'attempt'|'payment'} kind
+ * @returns {string}
+ */
+function markerArchiveDir(kind) {
+  return path.join(logRoot(), kind);
+}
+
+/** Timestamp used in archived marker names, e.g. 20261115-110609-89ed43e1. */
+function markerStamp() {
+  const now = nowIst();
+  return (
+    String(now.getUTCFullYear()) +
+    String(now.getUTCMonth() + 1).padStart(2, '0') +
+    String(now.getUTCDate()).padStart(2, '0') +
+    '-' +
+    String(now.getUTCHours()).padStart(2, '0') +
+    String(now.getUTCMinutes()).padStart(2, '0') +
+    String(now.getUTCSeconds()).padStart(2, '0') +
+    '-' +
+    crypto.randomBytes(4).toString('hex')
+  );
+}
+
+/**
+ * Move a marker file into its archive folder as <name>-<stamp>.<ext>.
+ * Rename when possible; copy then remove if the folders are on different disks.
+ * @returns {string} destination path
+ */
+function moveMarkerToArchive(src, kind, stamp) {
+  const dir = markerArchiveDir(kind);
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = path.extname(src);
+  const dest = path.join(dir, `${path.basename(src, ext)}-${stamp}${ext}`);
+  try {
+    fs.renameSync(src, dest);
+  } catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL);
+    fs.unlinkSync(src);
+  }
+  return dest;
+}
+
 async function prepareSubmissionFiles(attemptFile, paymentFile, { force = false } = {}) {
   if (path.resolve(attemptFile) === path.resolve(paymentFile)) {
     throw new BookingError('Booking and payment markers must use different file paths.');
@@ -1146,17 +1180,41 @@ async function prepareSubmissionFiles(attemptFile, paymentFile, { force = false 
   try {
     await prepareDefaultAttemptFile(attemptFile);
 
-    // --force: wipe both markers inside the lock so no stale state blocks this run.
-    if (force) {
-      for (const f of [attemptFile, paymentFile]) {
-        try {
-          fs.unlinkSync(f);
-          process.stderr.write(`WARNING: --force deleted ${f} before this run.\n`);
-        } catch (e) {
-          if (e.code !== 'ENOENT') throw e;
+    // Every execution starts with fresh markers. The previous run's
+    // srivani-attempt.json moves to <logs>/attempt and srivani-payment.json to
+    // <logs>/payment (kept as history, never deleted or overwritten), so an old
+    // marker never blocks or leaks into this run. Done inside the lock.
+    const stamp = markerStamp();
+    stepDetail(`Checking for previous markers (${path.basename(attemptFile)}, ${path.basename(paymentFile)})...`);
+    let movedAny = false;
+    for (const [f, kind] of [[attemptFile, 'attempt'], [paymentFile, 'payment']]) {
+      let st = null;
+      try { st = fs.lstatSync(f); } catch { st = null; }
+      // Any existing marker is moved, whatever it holds (empty, failed, success,
+      // unknown). The lock itself uses separate sidecar files, so an empty marker
+      // here is a leftover, not part of the lock.
+      if (!st) {
+        detail(`${path.basename(f)}: not present.`);
+        continue;
+      }
+      try {
+        const dest = moveMarkerToArchive(f, kind, stamp);
+        movedAny = true;
+        detail(`${path.basename(f)}: found, moved to ${dest}.`);
+        if (force) process.stderr.write(`WARNING: --force moved ${f} out of the way before this run.\n`);
+      } catch (e) {
+        if (e.code === 'ENOENT') {
+          detail(`${path.basename(f)}: not present.`);
+          continue;
         }
+        // Could not move it: stop here rather than start with an old marker in place.
+        throw new BookingError(
+          `Could not move the previous ${path.basename(f)} to ${markerArchiveDir(kind)} (${e.message}). ` +
+          'Fix the folder permissions and start again.'
+        );
       }
     }
+    if (!movedAny) detail('No previous markers; starting clean.');
 
     const record = _attemptRecord(attemptFile);
 
@@ -1222,7 +1280,7 @@ async function archiveTerminalOutcome(attemptFile, paymentFile) {
     } else {
       await archiveCompletedAttempt(attemptFile);
     }
-    stepDetail(`Terminal outcome reached; markers archived to ${path.join(path.dirname(attemptFile), 'log')}.`);
+    stepDetail(`Terminal outcome reached; markers archived to ${markerArchiveDir('attempt')} and ${markerArchiveDir('payment')}.`);
   } catch (err) {
     ok(`Could not archive the booking markers (${err.message}); guards retained for review.`);
   }
@@ -3072,4 +3130,4 @@ if (
 // dispatch predicate and the N/A quota-gating logic directly without a live
 // run. Non-behavioural: the CLI entry point above is unchanged and these
 // symbols keep their internal definitions/usages.
-export { WLPG_PG_IDS, usesRazorpay, waitForQuota, prep_before_release, wait_for_release };
+export { WLPG_PG_IDS, usesRazorpay, waitForQuota, prep_before_release, wait_for_release, prepareSubmissionFiles };

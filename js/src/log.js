@@ -24,7 +24,7 @@ const __dirname = path.dirname(__filename);
 
 /**
  * Resolve the single root log directory for the whole project: <repo>/logs.
- * The engine's logs (debug/, payment-api-logs/, srivani-log/, marker
+ * The engine's logs (debug/, payment-api-logs/, attempt/, payment/, srivani-log/, marker
  * archives) all live directly under it — no per-package "log" dir, no symlink.
  *
  * Resolution order:

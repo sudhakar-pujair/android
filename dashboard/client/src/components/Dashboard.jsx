@@ -784,7 +784,7 @@ export default function Dashboard() {
     return {
       text:
         data.cleared > 0
-          ? `Previous attempt cleared (${data.cleared} file${data.cleared === 1 ? '' : 's'} moved to Srivani logs).`
+          ? `Previous attempt cleared (${data.cleared} file${data.cleared === 1 ? '' : 's'} moved to logs/attempt and logs/payment).`
           : 'No previous attempt files were found.',
       error: false,
     };

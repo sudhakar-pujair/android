@@ -35,7 +35,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Marker files the engine writes in the branch dir. When present from a prior
 // run they trip the engine's "Attempt already exists" guard. On every Start we
-// MOVE (not delete) any that exist into <branch>/log/srivani-log/ with a
+// MOVE (not delete) any that exist into <logs>/attempt/ and <logs>/payment/ with a
 // timestamp, so a fresh run is never blocked and the old markers are retained
 // for review. These names match the engine's DEFAULT_ATTEMPT_FILE /
 // DEFAULT_PAYMENT_FILE (and their lockfiles).
@@ -49,7 +49,7 @@ const MARKER_NAMES = ['srivani-attempt.json', 'srivani-payment.json'];
 
 /**
  * Move any existing booking marker files out of the branch dir into
- * <branch>/log/srivani-log/ before a run, so the engine's "Attempt already
+ * <logs>/attempt/ and <logs>/payment/ before a run, so the engine's "Attempt already
  * exists" guard never blocks a fresh Start. Markers are MOVED (archived with a
  * UTC timestamp prefix), never deleted, so a prior attempt can still be
  * reviewed. Best-effort: any failure is logged and does not abort the start
@@ -61,11 +61,16 @@ const MARKER_NAMES = ['srivani-attempt.json', 'srivani-payment.json'];
 export function archiveMarkers(branch) {
   const dir = BRANCHES[branch];
   if (!dir) return [];
-  // Archive into the single root logs dir (<repo>/logs/srivani-log), matching
-  // the engine's own archive location. PROJECT_ROOT comes from config.js.
-  const archiveDir = process.env.LOG_ROOT
-    ? path.join(path.resolve(process.env.LOG_ROOT), 'srivani-log')
-    : path.join(PROJECT_ROOT, 'logs', 'srivani-log');
+  // Archive under the single root logs dir (<repo>/logs), matching the engine:
+  // srivani-attempt.json -> logs/attempt, srivani-payment.json -> logs/payment.
+  // PROJECT_ROOT comes from config.js.
+  const logsDir = process.env.LOG_ROOT
+    ? path.resolve(process.env.LOG_ROOT)
+    : path.join(PROJECT_ROOT, 'logs');
+  const archiveDirs = {
+    'srivani-attempt.json': path.join(logsDir, 'attempt'),
+    'srivani-payment.json': path.join(logsDir, 'payment'),
+  };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const moved = [];
   for (const name of MARKER_NAMES) {
@@ -80,6 +85,7 @@ export function archiveMarkers(branch) {
     }
     if (!exists) continue;
     try {
+      const archiveDir = archiveDirs[name];
       fs.mkdirSync(archiveDir, { recursive: true });
       const dest = path.join(archiveDir, `${stamp}-${name}`);
       fs.renameSync(src, dest);
@@ -392,7 +398,7 @@ export function createRunner(state, deps = {}) {
       return { ok: false, error: 'a run is already in progress' };
     }
 
-    // Move any leftover markers from a prior run into log/srivani-log/ so the
+    // Move any leftover markers from a prior run into logs/attempt and logs/payment so the
     // engine's "Attempt already exists" guard does not block this fresh Start.
     // Archived (not deleted), so a prior attempt can still be reviewed.
     archiveMarkers(branch);

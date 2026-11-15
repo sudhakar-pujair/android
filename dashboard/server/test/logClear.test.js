@@ -151,3 +151,24 @@ test('server logs: rotated files are deleted, the live access/error logs are emp
     cleanup();
   }
 });
+
+test('the new archive folders are listed: logs/attempt under Srivani logs, logs/payment under Payment log', async () => {
+  const { app, root, cleanup } = setup();
+  try {
+    fs.mkdirSync(path.join(root, 'attempt'));
+    fs.mkdirSync(path.join(root, 'payment'));
+    fs.writeFileSync(path.join(root, 'attempt', 'srivani-attempt-20261115-110609-89ed43e1.json'), '{}');
+    fs.writeFileSync(path.join(root, 'payment', 'srivani-payment-20261115-110609-89ed43e1.json'), '{}');
+    const list = (await request(app).get('/api/logs')).body;
+    assert.ok(list.srivani.some((f) => f.name === 'srivani-attempt-20261115-110609-89ed43e1.json'));
+    assert.ok(list.payment.some((f) => f.name === 'srivani-payment-20261115-110609-89ed43e1.json'));
+    // older archives in srivani-log are still listed too
+    assert.ok(list.payment.some((f) => f.name === 'srivani-payment-1.json'));
+    // and Clear all empties the new folders
+    await request(app).delete('/api/logs');
+    assert.deepEqual(fs.readdirSync(path.join(root, 'attempt')), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'payment')), []);
+  } finally {
+    cleanup();
+  }
+});

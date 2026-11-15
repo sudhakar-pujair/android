@@ -1698,3 +1698,31 @@ body.theme-dark .toast.warn .toast-icon { color: #ffb020; }
   border: 1px solid rgba(127, 127, 127, 0.3);
 }
 .schedule-n { opacity: 0.6; }
+
+/* Copy (UPI row) and Load (Pilgrims row) start in the same column. Both rows
+   start at the card's left edge, and the part before the button gets the same
+   fixed width in each: "UPI ID:" + the ID, and "PILGRIMS (n)". A very long UPI
+   ID can still push Copy further right. */
+.tab-panel, #tab-configuration { --action-col: 18rem; }
+.upi-line .upi-row { gap: 0; }
+.upi-line .upi-row > .upi-label { width: 3.6rem; }
+.upi-line .upi-value {
+  flex: 0 0 auto;
+  min-width: calc(var(--action-col) - 3.6rem);
+  padding-right: 0.6rem;
+  box-sizing: border-box;
+}
+.upi-line .upi-row > .upi-status { margin-left: 0.6rem; }
+.pilgrims-head .group-title {
+  flex: 0 0 auto;
+  min-width: var(--action-col);
+  margin-right: -0.5rem; /* cancels the row gap, so Load starts exactly at --action-col */
+}
+/* Pilgrim rows: the gender column starts in the same column as Load and Copy.
+   The name takes exactly the space before it (ellipsised if longer). */
+#tab-configuration .pilgrim-name {
+  flex: 0 0 auto;
+  width: calc(var(--action-col) - 0.6rem); /* minus the row gap before gender */
+  margin-right: 0;
+}
+#tab-configuration .pilgrim-gender { text-align: left; }

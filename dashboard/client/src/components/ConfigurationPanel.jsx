@@ -205,7 +205,7 @@ export default function ConfigurationPanel({
               {pilgrimCount > 0 ? ` (${pilgrimCount})` : ''}
             </span>
           </h3>
-          <span className="spacer" />
+          {/* Load / Clear sit right beside the Pilgrims title. */}
           <button
             id="load-pilgrims"
             type="button"

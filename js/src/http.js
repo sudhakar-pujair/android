@@ -20,6 +20,10 @@ import { BookingError, UncertainResult } from './errors.js';
 import { step, ok, stepDetail, printBookingResponse, responseSummary, istTime } from './log.js';
 import { applyDnsCache } from './dns.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
+import { serverDateIst, formatTiming } from './timing.js';
+export { formatTiming };
+// Exported for tests only: lets them aim one request at a local server.
+export { _request as _requestForTest };
 
 const BASE = 'https://tirupatibalaji.ap.gov.in';
 const BOOKING_PATH = '/dms/srivaniCurrentDayDarshanBooking';
@@ -90,6 +94,23 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
     applyDnsCache(options);
 
     const started = Date.now();
+    // Timing breakdown, filled from socket lifecycle events. `stage` records how
+    // far the request got, so a timeout's cause (no connection vs TTD never
+    // replied) is clear. See formatTiming() for how this reads.
+    const timing = {
+      queuedMs: null,
+      reused: null,
+      tcpMs: null,
+      tlsMs: null,
+      ttfbMs: null,
+      downloadMs: null,
+      serverDate: null,
+      stage: 'queued',
+    };
+    let socketAt = null;
+    let connectAt = null;
+    let firstByteAt = null;
+
     if (isDebug()) {
       logRequest({
         method, url,
@@ -101,9 +122,20 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
 
     const req = https.request(options, (res) => {
       const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('data', (chunk) => {
+        if (firstByteAt === null) {
+          firstByteAt = Date.now();
+          // request fully sent -> first byte: almost all of this is TTD working.
+          timing.ttfbMs = firstByteAt - (connectAt ?? socketAt ?? started);
+          timing.stage = 'receiving';
+        }
+        chunks.push(chunk);
+      });
       res.on('end', () => {
         const bodyBuf = Buffer.concat(chunks);
+        if (firstByteAt !== null) timing.downloadMs = Date.now() - firstByteAt;
+        timing.serverDate = serverDateIst(res.headers && res.headers['date']);
+        timing.stage = 'done';
         if (isDebug()) {
           logResponse({
             method, url,
@@ -111,36 +143,61 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
             headers: res.headers,
             body: bodyBuf,
             elapsedMs: Date.now() - started,
+            timing,
           });
         }
         resolve({
           status: res.statusCode,
           headers: res.headers,
           body: bodyBuf,
+          timing,
         });
       });
       res.on('error', (err) => {
-        if (isDebug()) logFailure({ method, url, kind: 'connect', error: err.message, elapsedMs: Date.now() - started });
-        reject({ kind: 'connect', error: err });
+        if (isDebug()) logFailure({ method, url, kind: 'connect', error: err.message, elapsedMs: Date.now() - started, timing });
+        reject({ kind: 'connect', error: err, timing });
+      });
+    });
+
+    req.on('socket', (socket) => {
+      socketAt = Date.now();
+      timing.queuedMs = socketAt - started;
+      // A pooled keep-alive socket that is already connected: reused, no handshake.
+      if (socket.connecting === false || (socket.readyState && socket.readyState !== 'opening')) {
+        timing.reused = true;
+        connectAt = socketAt;
+        timing.stage = 'sent';
+        return;
+      }
+      timing.reused = false;
+      timing.stage = 'connecting';
+      socket.once('connect', () => {
+        timing.tcpMs = Date.now() - socketAt;
+      });
+      socket.once('secureConnect', () => {
+        connectAt = Date.now();
+        // TLS time is from TCP established to handshake done.
+        if (timing.tcpMs !== null) timing.tlsMs = connectAt - socketAt - timing.tcpMs;
+        timing.stage = 'sent';
       });
     });
 
     req.setTimeout(timeoutMs, () => {
       req.destroy();
-      if (isDebug()) logFailure({ method, url, kind: 'timeout', elapsedMs: Date.now() - started });
-      reject({ kind: 'timeout' });
+      if (isDebug()) logFailure({ method, url, kind: 'timeout', elapsedMs: Date.now() - started, timing });
+      reject({ kind: 'timeout', timing });
     });
 
     req.on('error', (err) => {
       // A winner aborted this request: surface it as 'aborted', not a failure.
       if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) {
-        reject({ kind: 'aborted', error: err });
+        reject({ kind: 'aborted', error: err, timing });
         return;
       }
       // ECONNRESET and similar after timeout destruction come through here too;
       // treat them all as connection failures.
-      if (isDebug()) logFailure({ method, url, kind: 'connect', error: err.message, elapsedMs: Date.now() - started });
-      reject({ kind: 'connect', error: err });
+      if (isDebug()) logFailure({ method, url, kind: 'connect', error: err.message, elapsedMs: Date.now() - started, timing });
+      reject({ kind: 'connect', error: err, timing });
     });
 
     if (body) {
@@ -304,6 +361,27 @@ function _isTooManyHitsBody(body) {
  * @param {{success:boolean, reason?:string, status:number|null, body:string|null}} o
  * @returns {string}
  */
+/**
+ * "Where the time went" for one request, for the run log. For a request that got
+ * no reply, says how far it got instead (so a timeout is not a mystery).
+ * @param {object|null|undefined} timing  from _request
+ * @param {string} [reason]  failure kind ('timeout', 'connect', ...), when no reply
+ * @returns {string} '' when there is nothing useful to say
+ */
+function _timingLine(timing, reason = '') {
+  if (!timing) return '';
+  const base = formatTiming(timing);
+  if (timing.stage === 'done') return base;
+  const how = {
+    queued: 'no connection was available',
+    connecting: 'still opening the connection',
+    sent: 'request was sent, TTD had not started replying',
+    receiving: 'TTD started replying but the reply did not finish',
+  }[timing.stage];
+  if (!how) return base;
+  return `${reason || 'no reply'}: ${how}${base ? `; ${base}` : ''}`;
+}
+
 function _attemptResult(o) {
   if (!o) return 'no outcome';
   if (o.success) return 'SUCCESS (nonce received)';
@@ -548,6 +626,8 @@ export class Client {
           (Number.isFinite(outcome.elapsedMs) ? ` (${outcome.elapsedMs} ms)` : '') +
           ` — ${_attemptResult(outcome)}`
       );
+      const where = _timingLine(outcome.timing, outcome.reason);
+      if (where) ok(`  where the time went: ${where}`);
       if (outcome.success) {
         stepDetail(`/dms/continue attempt ${idx + 1} of ${count} succeeded in ${outcome.elapsedMs} ms.`);
         return outcome.data;
@@ -586,16 +666,20 @@ export class Client {
     } catch (err) {
       // No server response: timeout or connection failure.
       const kind = err && err.kind ? err.kind : 'error';
-      return { success: false, reason: kind, status: null, body: null, elapsedMs: Date.now() - start };
+      return {
+        success: false, reason: kind, status: null, body: null,
+        elapsedMs: Date.now() - start, timing: err && err.timing ? err.timing : null,
+      };
     }
     // Exact TTD response: HTTP status and raw body, kept verbatim.
     const rawBody = res.body.toString('utf8');
     const elapsedMs = Date.now() - start;
+    const timing = res.timing || null;
     let data;
     try {
       data = rawBody.trim() ? JSON.parse(rawBody) : null;
     } catch {
-      return { success: false, reason: 'json-parse-error', status: res.status, body: rawBody, elapsedMs };
+      return { success: false, reason: 'json-parse-error', status: res.status, body: rawBody, elapsedMs, timing };
     }
     const nonce = data && typeof data === 'object' ? data.paymentNonce : null;
     if (
@@ -605,12 +689,12 @@ export class Client {
       typeof nonce === 'string' &&
       nonce
     ) {
-      return { success: true, data, elapsedMs };
+      return { success: true, data, elapsedMs, timing };
     }
     if (_isTooManyHitsBody(rawBody)) {
-      return { success: false, reason: 'rate-limited (Too many hits)', status: res.status, body: rawBody, elapsedMs };
+      return { success: false, reason: 'rate-limited (Too many hits)', status: res.status, body: rawBody, elapsedMs, timing };
     }
-    return { success: false, reason: 'no usable nonce', status: res.status, body: rawBody, elapsedMs };
+    return { success: false, reason: 'no usable nonce', status: res.status, body: rawBody, elapsedMs, timing };
   }
 
   /**
@@ -674,6 +758,8 @@ export class Client {
           `${method.toUpperCase()} ${path} (attempt ${attempt + 1}): ` +
             `request/response failed (${err.kind}); elapsed ${elapsed.toFixed(1)} ms (local IST).`
         );
+        const where = _timingLine(err && err.timing, err && err.kind);
+        if (where) step(`  where the time went: ${where}`);
       }
       if (booking) {
         throw new UncertainResult(
@@ -693,6 +779,8 @@ export class Client {
         `${method.toUpperCase()} ${path} (attempt ${attempt + 1}): ` +
           `response received, HTTP ${status}; elapsed ${((t1 - t0) * 1000).toFixed(1)} ms (local IST).`
       );
+      const where = _timingLine(res.timing);
+      if (where) stepDetail(`  where the time went: ${where}`);
     }
 
     // ---------- Non-2xx status handling ----------

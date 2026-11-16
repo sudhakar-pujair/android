@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { logRoot } from './log.js';
+import { formatTiming } from './timing.js';
 
 let _enabled = false;
 /** @type {number|null} */
@@ -171,10 +172,13 @@ export function logRequest({ method, url, connectHost, connectPort, headers = {}
  * @param {Buffer|string} [info.body]  raw server response body
  * @param {number} [info.elapsedMs]
  */
-export function logResponse({ method, url, status, headers = {}, body = '', elapsedMs }) {
+export function logResponse({ method, url, status, headers = {}, body = '', elapsedMs, timing = null }) {
   if (!_enabled) return;
   const ms = (elapsedMs === undefined || elapsedMs === null) ? '' : `  (${elapsedMs} ms)`;
   _emit(`[NET  <<] ${method} ${url} — HTTP ${status}${ms}`);
+  // Where the time went: connection setup vs TTD's processing vs download.
+  const where = formatTiming(timing);
+  if (where) _emit(`[NET  <<]   timing: ${where}`);
   for (const [k, v] of Object.entries(headers)) {
     const val = Array.isArray(v) ? v.join(', ') : v;
     _emit(`[NET  <<]   ${k}: ${val}`);
@@ -193,8 +197,20 @@ export function logResponse({ method, url, status, headers = {}, body = '', elap
  * @param {string} [info.error]        underlying error message, if any
  * @param {number} [info.elapsedMs]
  */
-export function logFailure({ method, url, kind, error, elapsedMs }) {
+export function logFailure({ method, url, kind, error, elapsedMs, timing = null }) {
   if (!_enabled) return;
   const ms = (elapsedMs === undefined || elapsedMs === null) ? '' : `  (${elapsedMs} ms)`;
   _emit(`[NET  !!] ${method} ${url} — NO SERVER RESPONSE: ${kind}${error ? ` (${error})` : ''}${ms}`);
+  // How far it got before failing, e.g. "connected and sent, TTD never replied".
+  if (timing && timing.stage) {
+    const how = {
+      queued: 'no connection was available',
+      connecting: 'still opening the connection',
+      sent: 'request sent, TTD had not started replying',
+      receiving: 'TTD had started replying, but the reply did not finish',
+      done: 'reply finished',
+    }[timing.stage];
+    const where = formatTiming(timing);
+    _emit(`[NET  !!]   stage: ${how || timing.stage}${where ? `; ${where}` : ''}`);
+  }
 }

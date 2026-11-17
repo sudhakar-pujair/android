@@ -56,6 +56,7 @@ export function saveAppSettings({
   hide_pilgrims,
   quota_refresh,
   slot_name,
+  continue_parallel,
 }) {
   return mergeSettings({
     show_aadhaar,
@@ -66,6 +67,7 @@ export function saveAppSettings({
     hide_pilgrims,
     quota_refresh,
     slot_name,
+    continue_parallel,
   });
 }
 

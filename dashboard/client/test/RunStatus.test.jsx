@@ -839,7 +839,7 @@ describe('Hide pilgrims details setting', () => {
         onSave={() => {}} onKill={() => {}} onThemeChange={() => {}} onClearAttempt={async () => ({})} running={false} />
     );
     const ids = [...document.querySelectorAll('.flag-row input')].map((e) => e.id);
-    expect(ids).toEqual(['show_aadhaar', 'show_upi', 'show_pilgrims', 'quota_refresh']);
+    expect(ids).toEqual(['show_aadhaar', 'show_upi', 'show_pilgrims', 'quota_refresh', 'continue_parallel']);
   });
 });
 
@@ -995,5 +995,191 @@ describe('Settings: Clear previous attempt', () => {
   it('is disabled while a run is active', () => {
     render(<SettingsPanel {...base} running={true} onClearAttempt={async () => ({})} />);
     expect(screen.getByRole('button', { name: 'Clear previous attempt' })).toBeDisabled();
+  });
+});
+
+describe('Parallel Continue setting', () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  // A Dashboard whose API is stubbed; every POST /api/start body is recorded.
+  function stubApi() {
+    const starts = [];
+    vi.stubGlobal('EventSource', class { addEventListener() {} close() {} });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, opts = {}) => {
+        const json = (body) => ({ ok: true, status: 200, json: async () => body });
+        if (url.startsWith('/api/config/js')) {
+          return json({ tabs: ['A1'], gateways: ['ICICI'], payment_gateway: 'ICICI', supports_retry_count: true, supports_continue_lead: true });
+        }
+        if (url.startsWith('/api/usernames/js')) return json({ usernames: ['u1@x.com'] });
+        if (url === '/api/run') return json({ steps: [], result: { status: 'idle' } });
+        if (url === '/api/lock') return json({ ok: true });
+        if (url === '/api/start') {
+          starts.push(JSON.parse(opts.body));
+          return json({ ok: true });
+        }
+        return json({});
+      })
+    );
+    return starts;
+  }
+
+  // Pick a sheet and username and lock it, so only the saved state decides if Start is enabled.
+  async function pickAndLock() {
+    await screen.findByText(/No run yet/);
+    await waitFor(() => expect(document.querySelector('#tab option[value="A1"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('#username option[value="u1@x.com"]')).not.toBeNull());
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    fireEvent.change(document.getElementById('username'), { target: { value: 'u1@x.com' } });
+    fireEvent.click(document.getElementById('lock'));
+    await waitFor(() => expect(document.getElementById('release')).not.toBeNull());
+  }
+
+  const saveForm = () => fireEvent.click(document.getElementById('save-settings'));
+  const saveSettings = () => fireEvent.click(document.getElementById('save-app-settings'));
+  const stored = () => JSON.parse(localStorage.getItem('bookingLauncherSettings') || '{}');
+
+  it('is a Settings checkbox that is ticked by default, and a normal Start sends it', async () => {
+    const starts = stubApi();
+    render(<Dashboard />);
+    await pickAndLock();
+    const box = document.getElementById('continue_parallel');
+    expect(box).not.toBeNull();
+    expect(box).toBeChecked();
+    expect(screen.getByText('Parallel Continue')).toBeInTheDocument();
+    saveForm(); // Start needs the form saved first
+    await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
+    fireEvent.click(document.getElementById('start'));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect(starts[0].continue_parallel).toBe(true);
+  });
+
+  it('only turns off after Save: then Start stops sending it, and "off" is remembered', async () => {
+    const starts = stubApi();
+    const first = render(<Dashboard />);
+    await pickAndLock();
+    fireEvent.click(document.getElementById('continue_parallel'));
+    expect(document.getElementById('continue_parallel')).not.toBeChecked();
+    // not saved yet: nothing stored, and the unsaved change keeps Start blocked
+    expect(localStorage.getItem('bookingLauncherSettings')).toBeNull();
+    expect(document.getElementById('start')).toBeDisabled();
+    saveSettings();
+    expect(stored().continue_parallel).toBe(false);
+    await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
+    fireEvent.click(document.getElementById('start'));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect('continue_parallel' in starts[0]).toBe(false);
+    // still unticked after a reload
+    first.unmount();
+    cleanup();
+    stubApi();
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.getElementById('continue_parallel')).not.toBeChecked();
+  });
+
+  it('settings saved before this option existed come up ticked; only an explicit saved "off" is off', async () => {
+    stubApi();
+    localStorage.setItem('bookingLauncherSettings', JSON.stringify({ show_upi: true, retry_count: '5' }));
+    const old = render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.getElementById('continue_parallel')).toBeChecked();
+    old.unmount();
+    cleanup();
+    stubApi();
+    localStorage.setItem('bookingLauncherSettings', JSON.stringify({ continue_parallel: false }));
+    render(<Dashboard />);
+    await screen.findByText(/No run yet/);
+    expect(document.getElementById('continue_parallel')).not.toBeChecked();
+  });
+
+  describe('Start warns when the burst would go out too early', () => {
+    async function startWith({ lead, tick = true }) {
+      const starts = stubApi();
+      if (!tick) localStorage.setItem('bookingLauncherSettings', JSON.stringify({ continue_parallel: false }));
+      render(<Dashboard />);
+      await pickAndLock();
+      fireEvent.change(document.getElementById('continue-lead'), { target: { value: String(lead) } });
+      saveSettings();
+      await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
+      fireEvent.click(document.getElementById('start'));
+      await waitFor(() => expect(starts).toHaveLength(1));
+      await waitFor(() => expect(document.getElementById('status').textContent).toMatch(/Launched/));
+      return document.getElementById('status').textContent;
+    }
+
+    it('with Continue above 2000 ms: a note says so, naming the number', async () => {
+      const text = await startWith({ lead: 2500 });
+      expect(text).toMatch(/Note: Parallel Continue sends everything 2500 ms before the release/);
+      expect(text).toMatch(/Use 2000 ms or less/);
+    });
+
+    it('with Continue at 2000 ms or below: no note', async () => {
+      expect(await startWith({ lead: 2000 })).toBe('Launched: A1');
+    });
+
+    it('with Parallel Continue off: no note, however large Continue is', async () => {
+      expect(await startWith({ lead: 3000, tick: false })).toBe('Launched: A1');
+    });
+  });
+
+  describe('the Continue schedule preview', () => {
+    const panel = (extra) =>
+      render(
+        <SettingsPanel
+          hidden={false}
+          theme="light"
+          showAadhaar
+          supportsRetryCount
+          supportsContinueLead
+          retryCount="16"
+          continueLead="1000"
+          onShowAadhaarChange={() => {}}
+          onSave={() => {}}
+          onKill={() => {}}
+          onThemeChange={() => {}}
+          onClearAttempt={async () => ({})}
+          running={false}
+          {...extra}
+        />
+      );
+
+    it('one at a time: a chip per attempt, spaced out', () => {
+      panel({ continueParallel: false });
+      expect(screen.getByText(/16 attempts, one every 67 ms/)).toBeInTheDocument();
+      expect(document.querySelectorAll('.schedule-list li')).toHaveLength(16);
+      expect(screen.queryByText(/all at once/)).toBeNull();
+    });
+
+    it('parallel: one burst and no per-attempt list; no warning at 1000 ms', () => {
+      panel({ continueParallel: true, continueLead: '1000' });
+      expect(screen.getByText(/16 requests all at once, at .*1000 ms/)).toBeInTheDocument();
+      expect(screen.getByText(/The first success wins and the rest are cancelled/)).toBeInTheDocument();
+      expect(document.querySelectorAll('.schedule-list li')).toHaveLength(0);
+      expect(document.getElementById('continue-parallel-warning')).toBeNull();
+      expect(screen.queryByText(/never sent in parallel/)).toBeNull();
+    });
+
+    it('parallel: warns above 2000 ms with what earlier runs showed, and not at 2000 or below', () => {
+      panel({ continueParallel: true, continueLead: '2500' });
+      const warning = document.getElementById('continue-parallel-warning');
+      expect(warning).not.toBeNull();
+      expect(warning.textContent).toMatch(/2500 ms before the release/);
+      expect(warning.textContent).toMatch(/about 2\.5 s early/);
+      expect(warning.textContent).toMatch(/Use 2000 ms or less/);
+      cleanup();
+      for (const lead of ['2000', '100', '0']) {
+        panel({ continueParallel: true, continueLead: lead });
+        expect(document.getElementById('continue-parallel-warning')).toBeNull();
+        cleanup();
+      }
+      panel({ continueParallel: true, continueLead: '0' });
+      expect(screen.getAllByText(/16 requests all at once, at 0 ms \(release\)/).length).toBeGreaterThan(0);
+    });
   });
 });

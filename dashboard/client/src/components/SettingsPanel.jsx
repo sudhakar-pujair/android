@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { continueSchedule, formatOffset } from '../format.js';
+import { continueSchedule, formatOffset, PARALLEL_EARLY_MS } from '../format.js';
 
 // Settings panel mirroring #tab-settings in index.html: the Show Aadhaar / ID
 // proof flag (default checked), the retry-times and continue-lead inputs (shown
@@ -25,6 +25,8 @@ export default function SettingsPanel({
   onHidePilgrimsChange,
   quotaRefresh,
   onQuotaRefreshChange,
+  continueParallel,
+  onContinueParallelChange,
   supportsRetryCount,
   retryCount,
   onRetryCountChange,
@@ -112,6 +114,16 @@ export default function SettingsPanel({
             />
             <span className="flag-text">Quota Refresh</span>
           </div>
+          <div className="flag">
+            <input
+              type="checkbox"
+              id="continue_parallel"
+              aria-label="Parallel Continue"
+              checked={continueParallel === true}
+              onChange={(e) => onContinueParallelChange(e.target.checked)}
+            />
+            <span className="flag-text">Parallel Continue</span>
+          </div>
         </div>
       </div>
 
@@ -187,25 +199,48 @@ export default function SettingsPanel({
       {schedule ? (
         <div className="field" id="continue-schedule">
           <span className="group-label">Continue schedule</span>
-          <span className="hint">
-            {schedule.count === 1
-              ? `1 attempt at ${formatOffset(schedule.offsets[0])}.`
-              : schedule.gapMs === 0
-                ? `${schedule.count} attempts, back to back from the release time.`
-                : `${schedule.count} attempts, one every ${Math.round(schedule.gapMs)} ms, ` +
-                  `from ${formatOffset(schedule.offsets[0])} to the release time.`}
-          </span>
-          <ol className="schedule-list">
-            {schedule.offsets.map((ms, i) => (
-              <li key={i}>
-                <span className="schedule-n">#{i + 1}</span> {formatOffset(ms)}
-              </li>
-            ))}
-          </ol>
-          <span className="hint">
-            Times are relative to TTD&apos;s release time. A slow reply or a &quot;Too many hits&quot;
-            pause pushes later attempts back; they are never sent in parallel.
-          </span>
+          {continueParallel === true ? (
+            <>
+              <span className="hint" id="continue-schedule-text">
+                {schedule.count === 1
+                  ? `1 request at ${formatOffset(schedule.offsets[0])}.`
+                  : `${schedule.count} requests all at once, at ${formatOffset(schedule.offsets[0])}. ` +
+                    'The first success wins and the rest are cancelled.'}
+              </span>
+              {schedule.count > 1 && schedule.offsets[0] < -PARALLEL_EARLY_MS ? (
+                <span className="hint" id="continue-parallel-warning">
+                  The burst goes out {Math.abs(schedule.offsets[0])} ms before the release. In earlier
+                  runs TTD answered &quot;not open yet&quot; to requests sent about 2.5 s early, but
+                  served ones sent about 1.5 to 2 s early. Use {PARALLEL_EARLY_MS} ms or less.
+                </span>
+              ) : null}
+              <span className="hint">
+                Sent once, with no second round, so Retry times is the most requests a run sends.
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="hint">
+                {schedule.count === 1
+                  ? `1 attempt at ${formatOffset(schedule.offsets[0])}.`
+                  : schedule.gapMs === 0
+                    ? `${schedule.count} attempts, back to back from the release time.`
+                    : `${schedule.count} attempts, one every ${Math.round(schedule.gapMs)} ms, ` +
+                      `from ${formatOffset(schedule.offsets[0])} to the release time.`}
+              </span>
+              <ol className="schedule-list">
+                {schedule.offsets.map((ms, i) => (
+                  <li key={i}>
+                    <span className="schedule-n">#{i + 1}</span> {formatOffset(ms)}
+                  </li>
+                ))}
+              </ol>
+              <span className="hint">
+                Times are relative to TTD&apos;s release time. A slow reply or a &quot;Too many hits&quot;
+                pause pushes later attempts back; they are never sent in parallel.
+              </span>
+            </>
+          )}
         </div>
       ) : null}
 

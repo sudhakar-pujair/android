@@ -68,3 +68,9 @@ export function formatOffset(ms) {
   if (ms === 0) return '0 ms (release)';
   return `${ms < 0 ? '\u2212' : '+'}${Math.abs(ms)} ms`;
 }
+
+// Parallel Continue sends every request at once, at Continue (ms) before the
+// release. In earlier runs TTD answered "not open yet" to requests sent about
+// 2.5 s early, and held then served ones sent about 1.5 to 2 s early. Above this
+// many ms the Settings preview and Start warn that the burst may be refused.
+export const PARALLEL_EARLY_MS = 2000;

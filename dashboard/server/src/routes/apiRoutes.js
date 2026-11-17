@@ -385,6 +385,7 @@ export function createApiRouter({
       const quota_refresh = body.quota_refresh !== false;
       const quota_refresh_seconds = body.quota_refresh_seconds ?? null;
       const slot_name = body.slot_name ?? null;
+      const continue_parallel = body.continue_parallel === true;
 
       // Bank (payment gateway): default when omitted, else must be allowed.
       let gateway = body.gateway;
@@ -452,7 +453,8 @@ export function createApiRouter({
           tickets,
           quota_refresh,
           quota_refresh_seconds,
-          slot_name
+          slot_name,
+          continue_parallel
         );
       } catch (exc) {
         if (exc instanceof BranchError) {

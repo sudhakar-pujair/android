@@ -123,6 +123,14 @@ test('buildArgv: slot_name is passed to js, validated, and ignored when empty', 
     /Slot name/
   );
 });
+test('buildArgv: continue_parallel adds --continue-parallel only when exactly true', () => {
+  const args = (parallel) =>
+    buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, null, null, parallel);
+  assert.deepEqual(args(true), [...BASE, '--continue-parallel']);
+  // off, absent or not strictly true: the default one-by-one argv is unchanged
+  for (const off of [false, undefined, null, 'true', 1]) assert.deepEqual(args(off), BASE);
+  assert.deepEqual(buildArgv('js', 'A1', false, false, false, 2), BASE);
+});
 test('buildArgv: inject is ignored', () => {
   assert.deepEqual(buildArgv('js', 'A1', false, false, true, 5), BASE);
 });

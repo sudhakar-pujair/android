@@ -25,6 +25,7 @@ Edit `srivani-config.json`:
 | `darshan_price_per_person` | per-person darshan price |
 | `donation_per_person` | per-person donation |
 | `continue_race_count` | total `/dms/continue` attempts (default 3), sent one at a time and spread evenly from `continue_lead_ms` before the release time to the release time; never more than this many |
+| `continue_parallel` | `true` sends all `continue_race_count` attempts at once (first success wins, the rest are cancelled) instead of one at a time. One burst, no second round. Set by the dashboard's "Parallel Continue" checkbox (ticked by default there) or by `--continue-parallel`. When the engine is run directly it stays off unless given |
 | `continue_timeout_seconds` | per-request timeout (50 — server can be slow at release) |
 | `continue_lead_ms` | fire `/dms/continue` this many ms before release (0 = at release) |
 | `warm_lead_ms` | pre-establish pooled TLS connections this many ms before release so release-time requests skip the handshake (default 3000; 0 disables) |
@@ -67,6 +68,12 @@ npm run book -- --force               # clear markers before this run
    total, evenly spaced from `continue_lead_ms` before release up to the release
    time (N=16, lead 3000 ms: one every 200 ms). The first `SUCCESS` with a
    `paymentNonce` ends it and no more are sent; after N attempts it stops.
+   With `continue_parallel` (the dashboard's default) the N requests go out together
+   instead, at `continue_lead_ms` before release: the first `SUCCESS` wins and the others
+   are cancelled. There is no spacing and no second round, so a burst sent too early is
+   refused as "not open yet". In earlier runs requests sent about 2.5 s before release were
+   refused, and ones sent about 1.5 to 2 s before were held and then served; keep the lead
+   at 2000 ms or less.
 4. **Book** — one `POST /dms/srivaniCurrentDayDarshanBooking` with that nonce.
 5. **Pay** — on an `orderId`, opens the bank checkout in a browser; you pay
    manually. The app passively observes the result.

@@ -2393,6 +2393,8 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
       spreadFrom,
       spreadTo,
       serverNow,
+      // "Parallel Continue": all attempts at once instead of one at a time.
+      parallel: config.continue_parallel === true,
     });
   } catch (err) {
     // If the attempts failed due to "Too many hits", print each attempt's TTD response
@@ -2709,6 +2711,7 @@ function parseCli(argv) {
     quotaRefresh: true,
     quotaRefreshSeconds: null,
     continueRaceCount: null,
+    continueParallel: false,
     verbose: false,
     debug: true,
     debugFile: null,
@@ -2742,6 +2745,7 @@ function parseCli(argv) {
       '  --no-quota-refresh      Skip the quota snapshot refresh before release (default: refresh)\n' +
       '  --quota-refresh-seconds N  Refresh quota N s before release (1-600, default: 30)\n' +
       '  --continue-race-count N Total /dms/continue attempts, one at a time, spread over --lead-ms (1-100)\n' +
+      '  --continue-parallel     Send all those attempts at once instead (first success wins, rest cancelled)\n' +
       '  --verbose, -v           Print the full numbered transcript on the console too\n' +
       '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
       '                          also enabled by VERBOSE=1)\n' +
@@ -2827,6 +2831,9 @@ function parseCli(argv) {
       i++;
     } else if (f === '--no-quota-refresh') {
       args.quotaRefresh = false;
+      i++;
+    } else if (f === '--continue-parallel') {
+      args.continueParallel = true;
       i++;
     } else if (f === '--lead-ms') {
       const raw = flags[++i] ?? usage('--lead-ms requires a value');
@@ -2953,6 +2960,9 @@ async function main() {
     }
     if (args.continueRaceCount != null) {
       config.continue_race_count = args.continueRaceCount;
+    }
+    if (args.continueParallel) {
+      config.continue_parallel = true;
     }
 
     // Load sheet if configured

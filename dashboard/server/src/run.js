@@ -115,7 +115,8 @@ export function buildArgv(
   continue_lead_ms = null,
   quota_refresh = true,
   quota_refresh_seconds = null,
-  slot_name = null
+  slot_name = null,
+  continue_parallel = false
 ) {
   if (!(branch in BRANCHES)) {
     throw new BranchError(`invalid branch: '${branch}'`);
@@ -177,6 +178,8 @@ export function buildArgv(
     }
     argv.push('--slot-name', slot);
   }
+  // Parallel Continue: send all the attempts at once instead of one at a time.
+  if (branch === 'js' && continue_parallel === true) argv.push('--continue-parallel');
   return argv;
 }
 
@@ -357,7 +360,8 @@ export function createRunner(state, deps = {}) {
     tickets = 0,
     quota_refresh = true,
     quota_refresh_seconds = null,
-    slot_name = null
+    slot_name = null,
+    continue_parallel = false
   ) {
     // Remember the branch so the booked/unlock hooks can resolve its web app.
     currentBranch = branch;
@@ -384,7 +388,8 @@ export function createRunner(state, deps = {}) {
       continue_lead_ms,
       quota_refresh,
       quota_refresh_seconds,
-      slot_name
+      slot_name,
+      continue_parallel
     );
 
     // Ensure the payment checkout browser is live BEFORE we create any order.

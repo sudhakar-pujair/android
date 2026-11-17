@@ -103,6 +103,7 @@ fields for your booking:
   "corpus_split_accepted": true,
   "terms_accepted": true,
   "continue_race_count": 10,          // total /dms/continue attempts, one at a time, spread over the lead window (1-100)
+  "continue_parallel": false,         // true = send those attempts all at once (first success wins) instead of one at a time; the dashboard ticks this by default
   "continue_timeout_seconds": 30,     // per-request timeout (server is slow at release)
   "continue_lead_ms": 100,            // fire /dms/continue this many ms before release
   "booking_parameters": {

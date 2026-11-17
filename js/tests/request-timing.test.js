@@ -52,10 +52,10 @@ after(() => {
 
 // _request always uses the shared agent and BASE-agnostic URL, so aim at localhost
 // by overriding the agent through a tiny wrapper on https.request.
-function call(query, timeoutMs = 3000) {
+function call(query, timeoutMs = 3000, signal = null) {
   const orig = https.request;
   https.request = (options, cb) => orig({ ...options, agent, rejectUnauthorized: false, servername: 'localhost' }, cb);
-  return request('POST', `https://127.0.0.1:${port}/x?${query}`, {}, null, timeoutMs).finally(() => {
+  return request('POST', `https://127.0.0.1:${port}/x?${query}`, {}, null, timeoutMs, signal).finally(() => {
     https.request = orig;
   });
 }
@@ -112,4 +112,21 @@ test('TTD\'s GMT date header becomes an IST clock time', () => {
   assert.equal(serverDateIst('Sat, 14 Nov 2026 18:30:00 GMT'), '00:00:00 IST'); // wraps past midnight
   assert.equal(serverDateIst('not a date'), null);
   assert.equal(serverDateIst(undefined), null);
+});
+
+test('cancelling a request that TTD never answers ends it at once as "aborted" (parallel mode relies on this)', async () => {
+  const controller = new AbortController();
+  const t0 = Date.now();
+  setTimeout(() => controller.abort(), 80);
+  const err = await call('hang=1', 5000, controller.signal).then(() => null, (e) => e);
+  assert.ok(err, 'must reject');
+  assert.equal(err.kind, 'aborted');
+  assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms; it should not wait for the 5 s timeout`);
+});
+
+test('a request cancelled before it starts is rejected as "aborted" without touching the network', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const err = await call('delay=1', 5000, controller.signal).then(() => null, (e) => e);
+  assert.equal(err && err.kind, 'aborted');
 });

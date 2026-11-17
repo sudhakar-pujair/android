@@ -582,7 +582,11 @@ export class Client {
    * at ..."). After a "Too many hits" rate limit the next attempt waits at
    * least 500 ms.
    *
-   * @param {{ count?: number, perRequestTimeout?: number, spreadFrom?: number|null, spreadTo?: number|null, serverNow?: (() => number)|null }} opts
+   * With `parallel: true` the spacing is ignored: all `count` requests are sent
+   * at once when this is called, the first SUCCESS wins and the rest are
+   * cancelled. Still a single burst with no retries.
+   *
+   * @param {{ count?: number, perRequestTimeout?: number, spreadFrom?: number|null, spreadTo?: number|null, serverNow?: (() => number)|null, parallel?: boolean }} opts
    * @returns {Promise<object>}  Winning /dms/continue JSON response
    */
   async continueNonceRace({
@@ -591,6 +595,7 @@ export class Client {
     spreadFrom = null,
     spreadTo = null,
     serverNow = null,
+    parallel = false,
   } = {}) {
     const RATE_LIMIT_PAUSE_MS = 500;
     count = Math.max(1, Math.trunc(count));
@@ -601,6 +606,9 @@ export class Client {
       }
       return result;
     }
+    // Parallel mode (the "Parallel Continue" setting): one burst of `count`
+    // requests at once, instead of one at a time. No spacing applies.
+    if (parallel) return this._continueParallel({ count, perRequestTimeout });
     const scheduled =
       typeof serverNow === 'function' && Number.isFinite(spreadFrom) && Number.isFinite(spreadTo);
     const gapMs = scheduled ? Math.max(0, ((spreadTo - spreadFrom) / (count - 1)) * 1000) : 0;
@@ -642,13 +650,80 @@ export class Client {
   }
 
   /**
+   * Parallel mode: send all `count` /dms/continue requests at the same moment
+   * and take the first SUCCESS. As soon as there is a winner, a "Too many hits"
+   * answer or a dead session, the requests still waiting are cancelled on the
+   * wire. One burst only: no second round, so `count` is still a hard cap on how
+   * many requests a run sends.
+   * @private
+   */
+  async _continueParallel({ count, perRequestTimeout }) {
+    const controllers = Array.from({ length: count }, () => new AbortController());
+    const outcomes = new Array(count); // by attempt number, for the failure report
+    let winner = null;
+    let cancelReason = '';
+    const cancelOthers = (exceptIdx, why) => {
+      if (!cancelReason) cancelReason = why;
+      controllers.forEach((c, i) => {
+        if (i !== exceptIdx && !c.signal.aborted) c.abort();
+      });
+    };
+    stepDetail(
+      `Sending ${count} /dms/continue requests at once (parallel), ` +
+        `per-request timeout ${perRequestTimeout}s, no further retries.`
+    );
+    const sentAt = istTime();
+    await Promise.all(
+      controllers.map(async (c, idx) => {
+        let outcome = await this._continueAttempt(perRequestTimeout, c.signal);
+        if (outcome.reason === 'aborted') {
+          // Cancelled on purpose (see cancelOthers): kept for the report, not logged one by one.
+          outcomes[idx] = { ...outcome, reason: `cancelled: ${cancelReason || 'another attempt finished'}` };
+          return;
+        }
+        outcomes[idx] = outcome;
+        const late = outcome.success && winner !== null;
+        ok(
+          `/dms/continue attempt ${idx + 1} of ${count}: sent ${sentAt}, reply ${istTime()}` +
+            (Number.isFinite(outcome.elapsedMs) ? ` (${outcome.elapsedMs} ms)` : '') +
+            ` — ${_attemptResult(outcome)}` +
+            (late ? ' (not used: another attempt won first)' : '')
+        );
+        const where = _timingLine(outcome.timing, outcome.reason);
+        if (where) ok(`  where the time went: ${where}`);
+        if (outcome.success) {
+          if (winner === null) {
+            winner = outcome;
+            cancelOthers(idx, 'another attempt won');
+          }
+          return;
+        }
+        if (_isFatalContinueOutcome(outcome)) {
+          cancelOthers(idx, 'session rejected');
+        } else if (_isTooManyHitsBody(outcome.body)) {
+          step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); cancelling the other requests.`);
+          cancelOthers(idx, 'TTD rate limit');
+        }
+      })
+    );
+    if (winner) {
+      const cancelled = outcomes.filter((o) => o && /^cancelled/.test(o.reason || '')).length;
+      stepDetail(
+        `/dms/continue won in ${winner.elapsedMs} ms; ${cancelled} other request${cancelled === 1 ? '' : 's'} cancelled.`
+      );
+      return winner.data;
+    }
+    throw new BookingError(_formatContinueFailure(outcomes, perRequestTimeout));
+  }
+
+  /**
    * Send ONE POST /dms/continue and wait for its answer.
    * Returns { success: true, data, elapsedMs } or { success: false, reason,
    * status, body, elapsedMs } with the exact TTD status and body when there was
    * a response.
    * @private
    */
-  async _continueAttempt(perRequestTimeout) {
+  async _continueAttempt(perRequestTimeout, signal = null) {
     const headers = {
       Accept: 'application/json, text/plain, */*',
       'Content-Type': 'application/json',
@@ -662,9 +737,9 @@ export class Client {
     const start = Date.now();
     let res;
     try {
-      res = await _request('POST', url, headers, null, perRequestTimeout * 1000);
+      res = await _request('POST', url, headers, null, perRequestTimeout * 1000, signal);
     } catch (err) {
-      // No server response: timeout or connection failure.
+      // No server response: timeout, connection failure, or cancelled (parallel mode).
       const kind = err && err.kind ? err.kind : 'error';
       return {
         success: false, reason: kind, status: null, body: null,

@@ -29,6 +29,16 @@ const BASE = 'https://tirupatibalaji.ap.gov.in';
 const BOOKING_PATH = '/dms/srivaniCurrentDayDarshanBooking';
 
 /**
+ * Browser User-Agent sent on every TTD API call. Since 19 Nov 2026 TTD's front
+ * end answers some endpoints (e.g. /dms/darshansummarySrivaniCurrentDay) with
+ * an HTML 403 page when the request has no User-Agent. Matches login's header.
+ */
+export const USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ' +
+  'AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  'Chrome/124.0.0.0 Safari/537.36';
+
+/**
  * One shared keep-alive HTTPS agent for every booking-path request.
  *
  * Node's default global agent uses `keepAlive: false`, so each `https.request`
@@ -519,6 +529,7 @@ export class Client {
     const headers = {
       Accept: 'text/html,application/xhtml+xml,*/*',
       'ttd-auth-token': this.token,
+      'User-Agent': USER_AGENT,
       'Cache-Control': 'no-cache, no-store, max-age=0',
       Pragma: 'no-cache',
     };
@@ -724,6 +735,7 @@ export class Client {
       Origin: BASE,
       Referer: BASE + '/',
       'ttd-auth-token': this.token,
+      'User-Agent': USER_AGENT,
       'Cache-Control': 'no-cache, no-store, max-age=0',
       Pragma: 'no-cache',
     };
@@ -789,6 +801,7 @@ export class Client {
       Origin: BASE,
       Referer: BASE + '/',
       'ttd-auth-token': this.token,
+      'User-Agent': USER_AGENT,
       'Cache-Control': 'no-cache, no-store, max-age=0',
       Pragma: 'no-cache',
     };
@@ -906,6 +919,22 @@ export class Client {
 
       // Non-booking: session rejection — no retry.
       if (status === 401 || status === 403) {
+        // TTD's front end returns an HTML error page (not a JSON session error)
+        // when it blocks a request itself; say so instead of blaming the login.
+        let raw = '';
+        try { raw = res.body ? res.body.toString('utf8') : ''; } catch { raw = ''; }
+        if (/<\s*(!doctype|html)\b/i.test(raw)) {
+          const text = raw
+            .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 200);
+          throw new BookingError(
+            `TTD front end refused ${path} with HTTP ${status} (HTML error page, not a session error). ` +
+              `TTD response: ${text || '(no text)'}`
+          );
+        }
         throw new BookingError(
           'Session rejected. Complete official login/CAPTCHA again; supply the fresh token.'
         );

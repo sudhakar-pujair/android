@@ -1465,9 +1465,9 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
    * User-adjustable via --lead-ms or config continue_lead_ms (default 1000).
    * The booking POST follows the continue nonce; starting the continue slightly
    * early lands the request at the backend right as quota opens instead of
-   * joining the rush a beat late. The /dms/continue attempts are spread evenly
-   * from (release - lead) to the release time (see continueNonceRace); there
-   * are no retries beyond the configured attempt count.
+   * joining the rush a beat late. If the server rejects an early /dms/continue
+   * with "Booking opens at ...; try again later", the race retries until a
+   * deadline a few seconds past release (see continueNonceRace).
    */
   const LEAD_MS = Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000;
 
@@ -2356,7 +2356,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     }
   }
 
-  // Step A: /dms/continue, one request at a time
+  // Step A: /dms/continue race (concurrent rounds until release + grace)
   const raceCount = integer(
     config.continue_race_count !== undefined ? config.continue_race_count : 3,
     'continue_race_count',
@@ -2376,25 +2376,28 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     snap && typeof snap.quotaReleaseTime === 'string' && snap.quotaReleaseTime.trim()
       ? snap.quotaReleaseTime.trim()
       : release;
-  // The attempts are spread evenly from (release - Continue lead) to the release
-  // time itself, so the lead decides the gap: attempts = 16, lead = 3000 ms
-  // -> one every 200 ms, the last exactly at release. No release time known
-  // (quota already open): no window, the attempts go back to back.
-  const leadSeconds = (Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000) / 1000;
-  const releaseInstant = releaseInstantServerClock(liveRelease, offset, 0);
-  const spreadTo = Number.isFinite(releaseInstant) ? releaseInstant : null;
-  const spreadFrom = spreadTo === null ? null : spreadTo - leadSeconds;
+  // Retry window (as on auto-js-user): keep re-racing /dms/continue until this
+  // many seconds past the release time while TTD answers "Booking opens at
+  // ...; try again later" or "Too many hits". Config continue_retry_grace_seconds.
+  const retryGraceSeconds = (() => {
+    const cfg = config.continue_retry_grace_seconds;
+    if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
+    return 5.0;
+  })();
+  let retryDeadline = releaseInstantServerClock(liveRelease, offset, retryGraceSeconds);
+  // No release time anywhere (quota-already-available path): still allow a
+  // short retry window measured from now, so a transient 403 is retried.
+  if (!Number.isFinite(retryDeadline)) {
+    retryDeadline = serverNow() + retryGraceSeconds;
+  }
 
   let contResult;
   try {
     contResult = await client.continueNonceRace({
       count: raceCount,
       perRequestTimeout: raceTimeout,
-      spreadFrom,
-      spreadTo,
+      retryDeadline: Number.isFinite(retryDeadline) ? retryDeadline : null,
       serverNow,
-      // "Parallel Continue": all attempts at once instead of one at a time.
-      parallel: config.continue_parallel === true,
     });
   } catch (err) {
     // If the attempts failed due to "Too many hits", print each attempt's TTD response
@@ -2744,8 +2747,8 @@ function parseCli(argv) {
       '  --lead-ms <ms>          Fire /dms/continue this many ms before release (default: 1000)\n' +
       '  --no-quota-refresh      Skip the quota snapshot refresh before release (default: refresh)\n' +
       '  --quota-refresh-seconds N  Refresh quota N s before release (1-600, default: 30)\n' +
-      '  --continue-race-count N Total /dms/continue attempts, one at a time, spread over --lead-ms (1-100)\n' +
-      '  --continue-parallel     Send all those attempts at once instead (first success wins, rest cancelled)\n' +
+      '  --continue-race-count N Concurrent /dms/continue requests per round (1-100)\n' +
+      '  --continue-parallel     Accepted for compatibility; attempts are always sent at once, in rounds\n' +
       '  --verbose, -v           Print the full numbered transcript on the console too\n' +
       '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
       '                          also enabled by VERBOSE=1)\n' +

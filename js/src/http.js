@@ -417,6 +417,30 @@ function _isFatalContinueOutcome(o) {
 }
 
 /**
+ * Should a whole failed round be retried? Yes when NO outcome is genuinely
+ * fatal and at least one outcome is a positive transient signal
+ * (booking-not-open-yet or Too-many-hits). A round of only neutral failures
+ * (cancelled, timeout, connection error) is not retried.
+ *
+ * @param {Array<{status:number|null, body:string|null}>} outcomes
+ * @returns {{ retry: boolean, rateLimited: boolean }}
+ */
+function _classifyContinueFailure(outcomes) {
+  let anyFatal = false;
+  let anyNotOpen = false;
+  let anyRateLimited = false;
+  for (const o of outcomes || []) {
+    if (_isFatalContinueOutcome(o)) anyFatal = true;
+    if (o && _isBookingNotOpenYet(o.status, o.body)) anyNotOpen = true;
+    if (o && _isTooManyHitsBody(o.body)) anyRateLimited = true;
+  }
+  return {
+    retry: !anyFatal && (anyNotOpen || anyRateLimited),
+    rateLimited: anyRateLimited,
+  };
+}
+
+/**
  * HTTP client that carries a TTD session token and implements the full retry
  * table for the booking engine.
  */
@@ -559,105 +583,73 @@ export class Client {
   }
 
   /**
-   * Send POST /dms/continue ONE AT A TIME, at most `count` times in total, and
-   * return the first answer that succeeds (message === 'SUCCESS' with a
-   * non-empty paymentNonce). There is no second round: when `count` attempts
-   * have been made without a nonce the call fails.
+   * Fire `count` concurrent POST /dms/continue requests and return the first
+   * that wins (message === 'SUCCESS' with a non-empty paymentNonce). Same
+   * behaviour as the auto-js-user branch:
    *
-   * Each request is sent only after the previous one was answered (or timed
-   * out), so two /dms/continue requests are never in flight together.
+   *  - One round sends all `count` requests at once. The first SUCCESS wins and
+   *    the others are cancelled on the wire.
+   *  - If `retryDeadline` (server-clock Unix seconds) and `serverNow()` are
+   *    given, a failed round is raced again while the deadline has not passed,
+   *    provided nothing was fatal and at least one answer was transient
+   *    ("booking not open yet" 403 or "Too many hits"). The gap between rounds
+   *    is 200 ms, or 500 ms after "Too many hits".
+   *  - A genuine session rejection, or a round of only timeouts/connection
+   *    failures, is not retried.
    *
-   * Spacing is automatic. When `spreadFrom` / `spreadTo` (server-clock Unix
-   * seconds, with `serverNow()`) are given, attempt k is scheduled at
-   *   spreadFrom + k * (spreadTo - spreadFrom) / (count - 1)
-   * so the attempts are evenly spread over that window: the first at
-   * `spreadFrom`, the last at `spreadTo`. Callers pass (release - lead) and
-   * release, so the Continue lead decides the gap. An attempt whose slot has
-   * already passed (the previous answer was slow) is sent immediately after
-   * that answer; it never overlaps another request. Without a window the
-   * attempts go back to back.
-   *
-   * Stops early, without using the remaining attempts, only on a genuinely
-   * fatal answer (a dead session: 401, or a 403 that is not "booking opens
-   * at ..."). After a "Too many hits" rate limit the next attempt waits at
-   * least 500 ms.
-   *
-   * With `parallel: true` the spacing is ignored: all `count` requests are sent
-   * at once when this is called, the first SUCCESS wins and the rest are
-   * cancelled. Still a single burst with no retries.
-   *
-   * @param {{ count?: number, perRequestTimeout?: number, spreadFrom?: number|null, spreadTo?: number|null, serverNow?: (() => number)|null, parallel?: boolean }} opts
+   * @param {{ count?: number, perRequestTimeout?: number, retryDeadline?: number|null, serverNow?: (() => number)|null }} opts
    * @returns {Promise<object>}  Winning /dms/continue JSON response
    */
-  async continueNonceRace({
-    count = 3,
-    perRequestTimeout = 4,
-    spreadFrom = null,
-    spreadTo = null,
-    serverNow = null,
-    parallel = false,
-  } = {}) {
-    const RATE_LIMIT_PAUSE_MS = 500;
+  async continueNonceRace({ count = 3, perRequestTimeout = 4, retryDeadline = null, serverNow = null } = {}) {
+    const RETRY_SLEEP_MS = 200;       // gap between rounds for an early-fire 403
+    const RATE_LIMIT_SLEEP_MS = 500;  // longer backoff after "Too many hits"
     count = Math.max(1, Math.trunc(count));
-    if (count === 1) {
-      const result = await this.call('POST', '/dms/continue');
-      if (!result || typeof result !== 'object') {
-        throw new BookingError('Unexpected /dms/continue response schema.');
+    const canRetry =
+      typeof retryDeadline === 'number' &&
+      Number.isFinite(retryDeadline) &&
+      typeof serverNow === 'function';
+
+    let attemptNo = 0;
+    while (true) {
+      attemptNo += 1;
+      const outcome = await this._continueRound({ count, perRequestTimeout, round: attemptNo });
+      if (outcome.won) return outcome.data;
+
+      const { retry, rateLimited } = _classifyContinueFailure(outcome.outcomes);
+
+      if (canRetry && retry && serverNow() < retryDeadline) {
+        const sleepMs = rateLimited ? RATE_LIMIT_SLEEP_MS : RETRY_SLEEP_MS;
+        const remain = (retryDeadline - serverNow()).toFixed(1);
+        step(
+          `/dms/continue round ${attemptNo}: ` +
+            (rateLimited
+              ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
+              : `TTD says booking not open yet; retrying in ${sleepMs} ms`) +
+            ` (${remain}s before the retry deadline).`
+        );
+        await new Promise((r) => setTimeout(r, sleepMs));
+        continue;
       }
-      return result;
+
+      if (canRetry && retry) {
+        throw new BookingError(
+          `/dms/continue could not obtain a nonce within the retry window ` +
+            `after ${attemptNo} round(s) (deadline passed). No booking sent. ` +
+            `Last TTD responses:\n${_formatContinueFailure(outcome.outcomes, perRequestTimeout)}`
+        );
+      }
+      throw new BookingError(_formatContinueFailure(outcome.outcomes, perRequestTimeout));
     }
-    // Parallel mode (the "Parallel Continue" setting): one burst of `count`
-    // requests at once, instead of one at a time. No spacing applies.
-    if (parallel) return this._continueParallel({ count, perRequestTimeout });
-    const scheduled =
-      typeof serverNow === 'function' && Number.isFinite(spreadFrom) && Number.isFinite(spreadTo);
-    const gapMs = scheduled ? Math.max(0, ((spreadTo - spreadFrom) / (count - 1)) * 1000) : 0;
-    stepDetail(
-      `Sending /dms/continue one at a time: ${count} attempts` +
-        (scheduled ? `, one every ${Math.round(gapMs)} ms` : ', back to back') +
-        ` (per-request timeout ${perRequestTimeout}s), no further retries.`
-    );
-    const outcomes = [];
-    let notBefore = 0; // earliest local time (ms) the next attempt may go out
-    for (let idx = 0; idx < count; idx += 1) {
-      let waitMs = notBefore - Date.now();
-      if (scheduled) {
-        const slotMs = (spreadFrom + (idx * (spreadTo - spreadFrom)) / (count - 1) - serverNow()) * 1000;
-        waitMs = Math.max(waitMs, slotMs);
-      }
-      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
-      const sentAt = istTime();
-      const outcome = await this._continueAttempt(perRequestTimeout);
-      outcomes.push(outcome);
-      ok(
-        `/dms/continue attempt ${idx + 1} of ${count}: sent ${sentAt}, reply ${istTime()}` +
-          (Number.isFinite(outcome.elapsedMs) ? ` (${outcome.elapsedMs} ms)` : '') +
-          ` — ${_attemptResult(outcome)}`
-      );
-      const where = _timingLine(outcome.timing, outcome.reason);
-      if (where) ok(`  where the time went: ${where}`);
-      if (outcome.success) {
-        stepDetail(`/dms/continue attempt ${idx + 1} of ${count} succeeded in ${outcome.elapsedMs} ms.`);
-        return outcome.data;
-      }
-      if (_isFatalContinueOutcome(outcome)) break; // dead session: more attempts cannot help
-      if (_isTooManyHitsBody(outcome.body)) {
-        step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); pausing ${RATE_LIMIT_PAUSE_MS} ms.`);
-        notBefore = Date.now() + RATE_LIMIT_PAUSE_MS;
-      }
-    }
-    throw new BookingError(_formatContinueFailure(outcomes, perRequestTimeout));
   }
 
   /**
-   * Parallel mode: send all `count` /dms/continue requests at the same moment
-   * and take the first SUCCESS. As soon as there is a winner, a "Too many hits"
-   * answer or a dead session, the requests still waiting are cancelled on the
-   * wire. One burst only: no second round, so `count` is still a hard cap on how
-   * many requests a run sends.
+   * One round: send all `count` /dms/continue requests at the same moment and
+   * take the first SUCCESS. A winner, a "Too many hits" answer or a dead session
+   * cancels the requests still waiting. Resolves to { won: true, data } or
+   * { won: false, outcomes } with every attempt's exact outcome.
    * @private
    */
-  async _continueParallel({ count, perRequestTimeout }) {
+  async _continueRound({ count, perRequestTimeout, round = 1 }) {
     const controllers = Array.from({ length: count }, () => new AbortController());
     const outcomes = new Array(count); // by attempt number, for the failure report
     let winner = null;
@@ -669,13 +661,14 @@ export class Client {
       });
     };
     stepDetail(
-      `Sending ${count} /dms/continue requests at once (parallel), ` +
-        `per-request timeout ${perRequestTimeout}s, no further retries.`
+      `Racing ${count} concurrent /dms/continue requests` +
+        (round > 1 ? ` (round ${round})` : '') +
+        ` (per-request timeout ${perRequestTimeout}s)...`
     );
     const sentAt = istTime();
     await Promise.all(
       controllers.map(async (c, idx) => {
-        let outcome = await this._continueAttempt(perRequestTimeout, c.signal);
+        const outcome = await this._continueAttempt(perRequestTimeout, c.signal);
         if (outcome.reason === 'aborted') {
           // Cancelled on purpose (see cancelOthers): kept for the report, not logged one by one.
           outcomes[idx] = { ...outcome, reason: `cancelled: ${cancelReason || 'another attempt finished'}` };
@@ -684,7 +677,8 @@ export class Client {
         outcomes[idx] = outcome;
         const late = outcome.success && winner !== null;
         ok(
-          `/dms/continue attempt ${idx + 1} of ${count}: sent ${sentAt}, reply ${istTime()}` +
+          `/dms/continue attempt ${idx + 1} of ${count}` + (round > 1 ? ` (round ${round})` : '') +
+            `: sent ${sentAt}, reply ${istTime()}` +
             (Number.isFinite(outcome.elapsedMs) ? ` (${outcome.elapsedMs} ms)` : '') +
             ` — ${_attemptResult(outcome)}` +
             (late ? ' (not used: another attempt won first)' : '')
@@ -711,9 +705,9 @@ export class Client {
       stepDetail(
         `/dms/continue won in ${winner.elapsedMs} ms; ${cancelled} other request${cancelled === 1 ? '' : 's'} cancelled.`
       );
-      return winner.data;
+      return { won: true, data: winner.data };
     }
-    throw new BookingError(_formatContinueFailure(outcomes, perRequestTimeout));
+    return { won: false, outcomes };
   }
 
   /**

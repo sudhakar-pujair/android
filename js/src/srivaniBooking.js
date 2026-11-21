@@ -970,6 +970,38 @@ function createPrivateJson(filePath, data) {
   }
 }
 
+/**
+ * Undo the attempt guard written before the /dms/continue race when no
+ * booking was sent (no nonce): empty the marker back to the zero-byte
+ * placeholder it replaced. Only a marker that is still exactly ours (same
+ * payload fingerprint and state) is touched; anything else is left alone.
+ * Best-effort: a failure leaves the (safe-side) marker in place.
+ * @param {string} filePath
+ * @param {string} fingerprint
+ */
+function resetUnsentAttemptMarker(filePath, fingerprint) {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile()) return;
+    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (
+      !data ||
+      data.payload_sha256 !== fingerprint ||
+      data.state !== 'submission_may_have_been_sent_check_response_and_TTD_history'
+    ) {
+      return;
+    }
+    const fd = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_TRUNC);
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // leave the marker as it is
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Attempt record helpers
 // ---------------------------------------------------------------------------
@@ -2410,6 +2442,24 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     retryDeadline = serverNow() + retryGraceSeconds;
   }
 
+  // Exclusive attempt guard, written (and fsynced) BEFORE the race rather than
+  // between the nonce and the booking POST, so its ~2-4 ms disk flush is not
+  // on the hot path. It errs on the safe side: while it exists the attempt
+  // counts as possibly sent. If no booking is sent (no nonce), it is reset to
+  // the empty lock placeholder below, as if it was never written.
+  const fingerprint = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(
+      Object.keys(payload).sort().reduce((o, k) => { o[k] = payload[k]; return o; }, {})
+    ))
+    .digest('hex');
+  createPrivateJson(attemptFile, {
+    created_at: nowIstIso(),
+    payload_sha256: fingerprint,
+    state: 'submission_may_have_been_sent_check_response_and_TTD_history',
+  });
+  const resetAttemptGuard = () => resetUnsentAttemptMarker(attemptFile, fingerprint);
+
   let contResult;
   try {
     contResult = await client.continueNonceRace({
@@ -2444,10 +2494,12 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
       }
       process.stdout.write('---------------------------------------------------------------\n');
     }
+    resetAttemptGuard(); // no nonce, so no booking was sent
     throw err;
   }
   const nonce = contResult.paymentNonce;
   if (contResult.message !== 'SUCCESS' || typeof nonce !== 'string' || !nonce) {
+    resetAttemptGuard(); // no usable nonce, so no booking was sent
     // Print the raw TTD /dms/continue response so the real reason is visible
     // (e.g. {"message":"INTERNAL_ERROR"} or a quota/closed message).
     process.stdout.write('---------------------------------------------------------------\n\n');
@@ -2473,9 +2525,22 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   // the backend opened EARLY (before the published time); positive means late.
   // This reads only the response we already needed — it adds no extra hit — and
   // lets you tune continue_lead_ms from real evidence instead of guessing.
+  // Measured now (when the nonce arrived) but printed after the booking POST
+  // is sent, so the log line does not delay it.
   const publishedInstant = releaseInstantServerClock(liveRelease, offset, 0);
-  if (Number.isFinite(publishedInstant)) {
-    const gapMs = Math.round((serverNow() - publishedInstant) * 1000);
+  const gapMs = Number.isFinite(publishedInstant)
+    ? Math.round((serverNow() - publishedInstant) * 1000)
+    : null;
+  // When the winning /dms/continue reply finished arriving (set by the client).
+  const nonceAtMs = Number.isFinite(client.nonceReceivedAt) ? client.nonceReceivedAt : performance.now();
+
+  // Step B (the attempt guard) was written before the race, above.
+  // Step C: send once. client.call() writes the request to the socket before
+  // it returns, so everything below runs while TTD is working on it.
+  const bookingPending = client.call('POST', BOOKING_PATH, payload, nonce);
+  const sendMs = performance.now() - nonceAtMs;
+  detail(`Booking POST sent ${sendMs.toFixed(2)} ms after the nonce arrived.`);
+  if (gapMs !== null) {
     const when =
       gapMs < 0
         ? `${-gapMs} ms EARLY (backend opened before the published time)`
@@ -2489,22 +2554,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
         'open is a bit earlier than shown). Tune continue_lead_ms from this over several runs.'
     );
   }
-
-  // Step B: exclusive attempt guard BEFORE the booking POST
-  const fingerprint = crypto
-    .createHash('sha256')
-    .update(JSON.stringify(
-      Object.keys(payload).sort().reduce((o, k) => { o[k] = payload[k]; return o; }, {})
-    ))
-    .digest('hex');
-  createPrivateJson(attemptFile, {
-    created_at: nowIstIso(),
-    payload_sha256: fingerprint,
-    state: 'submission_may_have_been_sent_check_response_and_TTD_history',
-  });
-
-  // Step C: send once
-  const result = await client.call('POST', BOOKING_PATH, payload, nonce);
+  const result = await bookingPending;
   detail(`Booking response received; attempt marker: ${attemptFile}.`);
   // Log file: the full response block. Console: one line for a plain rejection
   // such as {"error":"Cannot book as quota exceeded"}, the full block otherwise.
@@ -3116,15 +3166,26 @@ async function main() {
         return 3000;                                             // default
       })();
       const resolvedWarmCount = (() => {
-        const cfg = config.warm_count;
-        if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) {
-          return Math.trunc(cfg);
-        }
-        // Default: continue_race_count + 1 (race_count default 3 when unset).
+        // One warmed connection per /dms/continue request plus one kept free
+        // for the booking POST, so nothing waits for a connection at release.
         const rc = config.continue_race_count;
         const raceCount =
           typeof rc === 'number' && Number.isFinite(rc) && rc >= 1 ? Math.trunc(rc) : 3;
-        return raceCount + 1;
+        const needed = raceCount + 1;
+        const cfg = config.warm_count;
+        if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) {
+          const n = Math.trunc(cfg);
+          if (n === 0) return 0; // 0 disables warming
+          if (n < needed) {
+            detail(
+              `warm_count ${n} raised to ${needed} (${raceCount} /dms/continue requests + 1 for the booking), ` +
+                'so no request waits for a free connection at release.'
+            );
+            return needed;
+          }
+          return n;
+        }
+        return needed;
       })();
       await submit(config, client, args.attemptFile, args.paymentFile, payload, {
         revealAadhaar: args.showAadhaar,

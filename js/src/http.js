@@ -126,13 +126,10 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
     let connectAt = null;
     let firstByteAt = null;
 
-    if (isDebug()) {
-      logRequest({
-        method, url,
-        connectHost: options.hostname,
-        connectPort: options.port,
-        headers, body,
-      });
+    // Send the body in one write with a Content-Length (as browsers do), not
+    // chunked in two writes, so the request is complete in a single segment.
+    if (body && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) {
+      options.headers = { ...headers, 'Content-Length': String(body.length) };
     }
 
     const req = https.request(options, (res) => {
@@ -184,6 +181,8 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
         socket[CONN_USES] = 0;
       }
       socket[CONN_USES] += 1;
+      // No Nagle delay: send each write immediately instead of waiting for an ACK.
+      if (typeof socket.setNoDelay === 'function') socket.setNoDelay(true);
       timing.connId = socket[CONN_ID];
       timing.connUses = socket[CONN_USES];
       // A pooled keep-alive socket that is already connected: reused, no handshake.
@@ -227,9 +226,21 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
     });
 
     if (body) {
-      req.write(body);
+      req.end(body);
+    } else {
+      req.end();
     }
-    req.end();
+
+    // Logged after the request is handed to the socket, so debug logging never
+    // delays the send.
+    if (isDebug()) {
+      logRequest({
+        method, url,
+        connectHost: options.hostname,
+        connectPort: options.port,
+        headers: options.headers, body,
+      });
+    }
   });
 }
 
@@ -693,7 +704,11 @@ export class Client {
         ` (per-request timeout ${perRequestTimeout}s)...`
     );
     const sentAt = istTime();
-    await Promise.all(
+    // Resolves the moment one attempt wins, so the booking is sent without
+    // waiting for the cancelled requests to finish closing.
+    let announceWin;
+    const won = new Promise((resolve) => { announceWin = resolve; });
+    const allDone = Promise.all(
       controllers.map(async (c, idx) => {
         const outcome = await this._continueAttempt(perRequestTimeout, c.signal);
         if (outcome.reason === 'aborted') {
@@ -716,6 +731,7 @@ export class Client {
           if (winner === null) {
             winner = outcome;
             cancelOthers(idx, 'another attempt won');
+            announceWin();
           }
           return;
         }
@@ -727,13 +743,19 @@ export class Client {
         }
       })
     );
+    await Promise.race([won, allDone]);
     if (winner) {
-      const cancelled = outcomes.filter((o) => o && /^cancelled/.test(o.reason || '')).length;
+      // The cancelled requests finish closing in the background.
+      allDone.catch(() => {});
+      // Not finished yet (still closing) or already recorded as cancelled.
+      const cancelled = Array.from(outcomes, (o) => o === undefined || /^cancelled/.test(o.reason || ''))
+        .filter(Boolean).length;
       stepDetail(
         `/dms/continue won in ${winner.elapsedMs} ms; ${cancelled} other request${cancelled === 1 ? '' : 's'} cancelled.`
       );
       return { won: true, data: winner.data };
     }
+    await allDone;
     return { won: false, outcomes };
   }
 
@@ -786,6 +808,11 @@ export class Client {
       typeof nonce === 'string' &&
       nonce
     ) {
+      // When the nonce arrived, for the "Booking POST sent N ms after the
+      // nonce" line. The latest success wins; only the first is used.
+      if (this.nonceReceivedAt === undefined || this.nonceReceivedAt === null) {
+        this.nonceReceivedAt = performance.now();
+      }
       return { success: true, data, elapsedMs, timing };
     }
     if (_isTooManyHitsBody(rawBody)) {
@@ -840,14 +867,16 @@ export class Client {
       url += (path.includes('?') ? '&' : '?') + '_=' + Date.now();
     }
 
+    const t0 = Date.now() / 1000;
+    // The request is written to the socket inside _request before it returns;
+    // the progress line comes after, so logging never delays the send.
+    const pending = _request(method, url, headers, payload, this.timeout * 1000);
     if (traceTiming) {
       stepDetail(`Starting ${method.toUpperCase()} ${path} (attempt ${attempt + 1}; local IST)...`);
     }
-
-    const t0 = Date.now() / 1000;
     let res;
     try {
-      res = await _request(method, url, headers, payload, this.timeout * 1000);
+      res = await pending;
     } catch (err) {
       // timeout or connect error
       const elapsed = (Date.now() / 1000 - t0) * 1000;

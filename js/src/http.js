@@ -21,6 +21,11 @@ import { step, ok, stepDetail, printBookingResponse, responseSummary, istTime } 
 import { applyDnsCache } from './dns.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
 import { serverDateIst, formatTiming } from './timing.js';
+
+// Per-connection id and request count, kept on the socket (debug log only).
+const CONN_ID = Symbol('connId');
+const CONN_USES = Symbol('connUses');
+let _connSeq = 0;
 export { formatTiming };
 // Exported for tests only: lets them aim one request at a local server.
 export { _request as _requestForTest };
@@ -172,9 +177,19 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
     req.on('socket', (socket) => {
       socketAt = Date.now();
       timing.queuedMs = socketAt - started;
+      // Number each pooled connection and count its requests, for the debug
+      // log's "cache:" line (which connection carried a request).
+      if (!socket[CONN_ID]) {
+        socket[CONN_ID] = ++_connSeq;
+        socket[CONN_USES] = 0;
+      }
+      socket[CONN_USES] += 1;
+      timing.connId = socket[CONN_ID];
+      timing.connUses = socket[CONN_USES];
       // A pooled keep-alive socket that is already connected: reused, no handshake.
       if (socket.connecting === false || (socket.readyState && socket.readyState !== 'opening')) {
         timing.reused = true;
+        timing.remote = socket.remoteAddress || null;
         connectAt = socketAt;
         timing.stage = 'sent';
         return;
@@ -183,6 +198,7 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
       timing.stage = 'connecting';
       socket.once('connect', () => {
         timing.tcpMs = Date.now() - socketAt;
+        timing.remote = socket.remoteAddress || null;
       });
       socket.once('secureConnect', () => {
         connectAt = Date.now();

@@ -22,6 +22,37 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { logRoot } from './log.js';
 import { formatTiming } from './timing.js';
+import { dnsCacheState } from './dns.js';
+
+/** Hostname of a URL, or '' when it does not parse. */
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * One "cache:" line for a response: TTD's cache status (x-cache-status), the
+ * connection that carried it, and the DNS warm-up state of its host.
+ */
+function cacheLine(url, headers, timing) {
+  const parts = [];
+  const lower = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const status = lower['x-cache-status'];
+  if (status) parts.push(`TTD cache ${Array.isArray(status) ? status.join(', ') : status}`);
+  if (timing && timing.connId) {
+    const via = timing.reused === true ? 'reused' : timing.reused === false ? 'new' : 'unknown';
+    parts.push(
+      `connection #${timing.connId} (${via}${timing.connUses ? `, request ${timing.connUses} on it` : ''}` +
+      `${timing.remote ? `, ${timing.remote}` : ''})`
+    );
+  }
+  const host = hostOf(url);
+  if (host) parts.push(dnsCacheState(host));
+  return parts.join('; ');
+}
 
 let _enabled = false;
 /** @type {number|null} */
@@ -179,6 +210,8 @@ export function logResponse({ method, url, status, headers = {}, body = '', elap
   // Where the time went: connection setup vs TTD's processing vs download.
   const where = formatTiming(timing);
   if (where) _emit(`[NET  <<]   timing: ${where}`);
+  const cache = cacheLine(url, headers, timing);
+  if (cache) _emit(`[NET  <<]   cache: ${cache}`);
   for (const [k, v] of Object.entries(headers)) {
     const val = Array.isArray(v) ? v.join(', ') : v;
     _emit(`[NET  <<]   ${k}: ${val}`);
@@ -213,4 +246,6 @@ export function logFailure({ method, url, kind, error, elapsedMs, timing = null 
     const where = formatTiming(timing);
     _emit(`[NET  !!]   stage: ${how || timing.stage}${where ? `; ${where}` : ''}`);
   }
+  const cache = cacheLine(url, {}, timing);
+  if (cache) _emit(`[NET  !!]   cache: ${cache}`);
 }

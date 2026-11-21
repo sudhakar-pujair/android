@@ -131,6 +131,19 @@ export function isWarm(hostname) {
 }
 
 /**
+ * The DNS warm-up state of a hostname for the debug log, e.g.
+ * "DNS warm (42 s left)", "DNS warm-up expired 3 s ago", "DNS not warmed".
+ * @param {string} hostname
+ * @returns {string}
+ */
+export function dnsCacheState(hostname) {
+  const warmUntil = _warmed.get(hostname);
+  if (!warmUntil) return 'DNS not warmed';
+  const left = Math.round((warmUntil - Date.now()) / 1000);
+  return left > 0 ? `DNS warm (${left} s left)` : `DNS warm-up expired ${-left} s ago`;
+}
+
+/**
  * No-op kept so existing https call sites can call it uniformly. All requests
  * connect by hostname; this never swaps in an IP, overrides TLS SNI, or sets
  * the Host header.

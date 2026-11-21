@@ -12,7 +12,8 @@
 #   ./run.sh start      # start in the background (no-op if already up)
 #   ./run.sh stop       # stop the running server
 #   ./run.sh status     # report running/stopped + PID + port
-#   ./run.sh restart    # stop (if running) then start
+#   ./run.sh restart    # build the client (npm run build), then stop and start
+#   ./run.sh build      # build the client only
 #   ./run.sh logs       # tail the server log (Ctrl+C to stop tailing)
 #
 # Environment overrides (passed through to the server; see README):
@@ -150,7 +151,29 @@ status() {
   return 1
 }
 
+# Build the React client (dashboard: npm run build -> client/dist).
+build() {
+  if ! command -v npm >/dev/null 2>&1; then
+    err "npm not found. Install Node.js 18+ (it includes npm)."
+    return 1
+  fi
+  if [[ ! -d "$SCRIPT_DIR/client/node_modules" ]]; then
+    err "Client dependencies are missing. Run: cd dashboard && npm run install:all"
+    return 1
+  fi
+  log "Building the client (npm run build) ..."
+  if ! npm run build --silent; then
+    err "Client build failed; see the errors above."
+    return 1
+  fi
+  log "Client built."
+}
 restart() {
+  # Build first: if the build fails, the running server is left as it is.
+  if ! build; then
+    err "Not restarting: the client build failed. The running server (if any) is unchanged."
+    exit 1
+  fi
   stop
   start
 }
@@ -174,9 +197,10 @@ case "${1:-}" in
   stop)    stop ;;
   status)  status ;;
   restart) restart ;;
+  build)   build ;;
   logs)    logs ;;
   *)
-    echo "Usage: $0 {start|stop|status|restart|logs}" >&2
+    echo "Usage: $0 {start|stop|status|restart|build|logs}" >&2
     exit 2
     ;;
 esac

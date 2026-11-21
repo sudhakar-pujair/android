@@ -422,7 +422,7 @@ export class CheckoutBrowser {
    * @param {Function|null} [onUpdate]  called with each completion snapshot
    * @returns {Promise<object|null>}  final completion snapshot or null
    */
-  async open(rawUrl, token, nonce, ids = {}, onUpdate = null) {
+  async open(rawUrl, token, nonce, ids = {}, onUpdate = null, capture = null) {
     if (!this.context) await this.start();
 
     const url = checkout_url(rawUrl);
@@ -488,6 +488,10 @@ export class CheckoutBrowser {
 
     const onFinished = completion ? (req) => completion.finished(req) : null;
     if (onFinished) this.context.on('requestfinished', onFinished);
+    // Record the checkout's gateway traffic in the run's API capture (null
+    // when capture is disabled), so the real payment endpoints are on file.
+    const { captureBrowser } = await import('./collectPaymentApi.js');
+    const browserCapture = captureBrowser(this.context, capture);
 
     // We now attach to the user's EXISTING context, which may already hold
     // unrelated tabs, so the pump can no longer wait on this.context.pages().
@@ -516,8 +520,14 @@ export class CheckoutBrowser {
         ok('Close all checkout tabs when finished, then check payment in TTD history.');
       }
 
-      // Pump events until the browser disconnects or all checkout tabs close.
-      while (this.browser.isConnected() && livePages().length > 0) {
+      // Pump events until the browser disconnects, all checkout tabs close, or
+      // the payment is confirmed complete. A failure keeps waiting, because the
+      // checkout lets the user retry with another payment option.
+      const completed = () => {
+        const snap = completion ? completion.snapshot() : null;
+        return !!snap && snap.state === 'payment_completion_observed';
+      };
+      while (this.browser.isConnected() && livePages().length > 0 && !completed()) {
         const waitingPage = livePages()[0];
         try {
           await waitingPage.waitForTimeout(250);
@@ -535,12 +545,18 @@ export class CheckoutBrowser {
         }
         if (completion) completion.publish();
       }
+      if (completed()) {
+        process.stdout.write(
+          'Payment confirmed; stopped watching the checkout. The tab is left open; close it when done.\n'
+        );
+      }
     } catch {
       throw new PaymentError(
         'Checkout browser closed or could not continue. Review saved payment evidence and ' +
           'TTD history; do not rerun booking/payment to reopen the page.'
       );
     } finally {
+      if (browserCapture) browserCapture.detach(this.context);
       if (onFinished) {
         this.context.off('requestfinished', onFinished);
         if (!completion.publish({ force: true })) {

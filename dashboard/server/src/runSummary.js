@@ -363,6 +363,33 @@ export class RunSummary {
       };
       return undefined;
     }
+    // Live update while the checkout tab is still open: the engine prints this
+    // as soon as the gateway success and TTD's acknowledgement are seen.
+    if (/payment success and the matching TTD acknowledgement were observed/.test(body)) {
+      this._advance('payment');
+      this._set('payment', 'done', 'Payment completed');
+      this.result = {
+        status: 'success',
+        title: 'Payment completed',
+        message: 'Payment success was observed and TTD acknowledged it. Check the darshan receipt in TTD transaction history.',
+      };
+      return undefined;
+    }
+    if (/reported payment success\. Waiting for the matching TTD acknowledgement/.test(body)) {
+      this._advance('payment');
+      this._set('payment', 'active', 'Gateway success; waiting for TTD');
+      return undefined;
+    }
+    if ((m = /^Payment failed:\s*(.*)$/.exec(body))) {
+      this._advance('payment');
+      this._set('payment', 'failed', 'Payment failed');
+      this.result = {
+        status: 'paymentFailed',
+        title: 'Payment failed',
+        message: hideLinks(clip(m[1], 400)) || 'The payment failed. Check TTD history before trying again.',
+      };
+      return undefined;
+    }
     if (/^Gateway success observed, but TTD acknowledgement was not observed/.test(body)) {
       return this._payUncertain(
         'Check TTD history',

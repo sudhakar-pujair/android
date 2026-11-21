@@ -2259,8 +2259,27 @@ function savePaymentObservation(paymentFile, pay, observation) {
       'Payment evidence contains conflicting transaction identities. ' +
       'Review the order in TTD history before taking further action.\n'
     );
+  } else if (state === 'payment_failed') {
+    // Paytm and then TTD usually report the same failure; print it once.
+    const line = `Payment failed: ${paymentFailureText(confirmation, gateway)}`;
+    const reason = `${confirmation.response_code}|${confirmation.response_message}`;
+    if (reason !== lastFailureReason) process.stdout.write(`${line}\n`);
+    lastFailureReason = reason;
   }
   return true;
+}
+
+// Reason of the last printed live payment failure (see savePaymentObservation).
+let lastFailureReason = null;
+
+/** One line describing a failed payment from the observed confirmation. */
+function paymentFailureText(confirmation, gateway = 'The gateway') {
+  const c = confirmation && typeof confirmation === 'object' ? confirmation : {};
+  const who = c.source === 'ttd_callback' ? 'TTD' : c.gateway || gateway;
+  const why = c.response_message ? ` "${c.response_message}"` : '';
+  const code = c.response_code ? ` (code ${c.response_code})` : '';
+  return `${who} reported the payment as failed${why}${code}. ` +
+    'The order is not paid; check TTD history before trying again.';
 }
 
 // ---------------------------------------------------------------------------
@@ -2570,7 +2589,8 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
         observation = await browser.open(
           pay.paymentUrl, client.token, nonce,
           { order_id: pay.orderId, amount: pay.amount },
-          onUpdate
+          onUpdate,
+          capture
         );
       }
       if (observation && typeof observation === 'object') {
@@ -2668,6 +2688,10 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   } else if (pay && pay.state === 'payment_confirmation_conflict') {
     process.stdout.write(
       'Conflicting payment evidence requires review in TTD history. Do not repeat payment/booking.\n'
+    );
+  } else if (pay && pay.state === 'payment_failed') {
+    process.stdout.write(
+      `Payment failed: ${paymentFailureText(pay.confirmation, pay.paymentGatewayName)}\n`
     );
   } else {
     process.stdout.write(

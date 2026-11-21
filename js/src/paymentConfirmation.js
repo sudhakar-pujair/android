@@ -18,6 +18,28 @@ import { PaymentError, PaymentUncertain } from './errors.js';
 
 const TTD = 'https://tirupatibalaji.ap.gov.in';
 const PAYTM = 'https://securegw.paytm.in';
+// Paytm serves checkout and its status poll from these origins. TTD's UNION
+// checkout payload currently points at secure.paytmpayments.com; the older
+// securegw.paytm.in host is kept for compatibility.
+export const PAYTM_ORIGINS = [
+  PAYTM,
+  'https://secure.paytmpayments.com',
+  'https://securegw.paytmpayments.com',
+];
+/** The Paytm transaction-status poll URL parsed, on any known Paytm origin. */
+export function paytmStatusUrl(url) {
+  for (const origin of PAYTM_ORIGINS) {
+    const parsed = endpoint_url(url, origin, STATUS_PATH);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+/** Short, single-line text from an untrusted gateway field. */
+function shortText(value) {
+  if (typeof value !== 'string') return null;
+  const t = value.replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, 200) : null;
+}
 const STATUS_PATH = '/theia/v1/transactionStatus';
 const CALLBACK_PATH = '/wlpgpayment/getPaymentResponsePaytm';
 // Razorpay (page-driven) finalize endpoint the TTD page itself POSTs after the
@@ -273,6 +295,9 @@ export class PaymentCompletion {
     this.callback_checksums = new Map();
     this.matched = false;
     this.conflict = false;
+    // Gateway or TTD evidence that THIS order's payment failed. A later
+    // success (the user retried in the same checkout) takes precedence.
+    this.failure = null;
     this.last_snapshot = null;
     this.retry_snapshot = null;
     this.retry_at = 0;
@@ -285,8 +310,28 @@ export class PaymentCompletion {
    * @returns {object|null}
    */
   snapshot() {
-    if (this.gateway === null) return null;
-    const complete = this.matched && !this.conflict;
+    if (this.gateway === null && this.callback === null) {
+      if (this.failure === null) return null;
+      return {
+        state: 'payment_failed',
+        confirmation: {
+          source: this.failure.source,
+          gateway: 'Paytm',
+          gateway_status: 'TXN_FAILURE',
+          response_code: this.failure.code,
+          response_message: this.failure.message,
+          amount: this.amount,
+          currency: 'INR',
+          ttd_callback_acknowledged: false,
+          receipt_verified: false,
+        },
+      };
+    }
+    // TTD's own 302 to the Srivani acknowledgement for this order and amount
+    // (with a complete TXN_SUCCESS form) is TTD accepting the payment, even
+    // when the Paytm status poll was not seen. With both seen, they must match.
+    const complete =
+      !this.conflict && (this.matched || (this.callback !== null && this.gateway === null));
     const state = this.conflict
       ? 'payment_confirmation_conflict'
       : complete
@@ -382,6 +427,12 @@ export class PaymentCompletion {
     return false;
   }
 
+  /** Record gateway/TTD evidence that this order's payment failed. */
+  _recordFailure(source, code, message) {
+    this.failure = { source, code: shortText(code), message: shortText(message) };
+    this.publish();
+  }
+
   /** Compare two identity tuples (arrays of strings). */
   _tupleEq(a, b) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -418,7 +469,7 @@ export class PaymentCompletion {
     if (method !== 'POST') return;
 
     // --- Paytm gateway status poll ---
-    const paytmParsed = endpoint_url(url, PAYTM, STATUS_PATH);
+    const paytmParsed = paytmStatusUrl(url);
     if (paytmParsed !== null && status === 200 && !paytmParsed.hash) {
       const query = new URLSearchParams(paytmParsed.search);
       const orderIds = query.getAll('orderId');
@@ -442,6 +493,16 @@ export class PaymentCompletion {
       if (body.isPollingRequired !== false) return;
       const txn = body.txnInfo;
       const info = body.resultInfo;
+      if (
+        txn && typeof txn === 'object' &&
+        txn.ORDERID === this.orderId &&
+        txn.MID === mids[0] &&
+        txn.STATUS === 'TXN_FAILURE'
+      ) {
+        this._recordFailure('gateway', txn.RESPCODE,
+          txn.RESPMSG || (info && typeof info === 'object' ? info.resultMsg : null));
+        return;
+      }
       if (
         !valid_transaction(txn, this.orderId, this.amount) ||
         txn.MID !== mids[0] ||
@@ -487,6 +548,10 @@ export class PaymentCompletion {
       keysSeen.add(k);
     }
     const location = responseHeaders['location'] || '';
+    if (txnObj.ORDERID === this.orderId && txnObj.STATUS === 'TXN_FAILURE') {
+      this._recordFailure('ttd_callback', txnObj.RESPCODE, txnObj.RESPMSG);
+      return;
+    }
     if (!valid_transaction(txnObj, this.orderId, this.amount) || !acknowledgement(location, this.orderId, this.amount)) {
       return;
     }
@@ -510,7 +575,7 @@ export class PaymentCompletion {
    */
   async finished(request) {
     if (request.method() !== 'POST') return;
-    const isPaytm = endpoint_url(request.url(), PAYTM, STATUS_PATH) !== null;
+    const isPaytm = paytmStatusUrl(request.url()) !== null;
     const isTtd = endpoint_url(request.url(), TTD, CALLBACK_PATH) !== null;
     if (!isPaytm && !isTtd) return;
     try {

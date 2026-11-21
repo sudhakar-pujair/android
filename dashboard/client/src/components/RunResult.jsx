@@ -35,7 +35,7 @@ export default function RunResult({ run, note }) {
     <div
       className={'toast ' + info.tone}
       id="run-result"
-      role={result.status === 'failed' || result.status === 'uncertain' ? 'alert' : 'status'}
+      role={['failed', 'uncertain', 'paymentFailed'].includes(result.status) ? 'alert' : 'status'}
     >
       <div className="toast-icon" aria-hidden="true">
         {result.status === 'success' ? '✓' : '!'}

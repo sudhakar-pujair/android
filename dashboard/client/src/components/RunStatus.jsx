@@ -7,6 +7,7 @@ const OUTCOMES = {
   failed: { badge: 'Not booked', tone: 'failed' },
   uncertain: { badge: 'Check TTD', tone: 'warn' },
   pending: { badge: 'Payment pending', tone: 'warn' },
+  paymentFailed: { badge: 'Payment failed', tone: 'failed' },
   stopped: { badge: 'Stopped', tone: 'muted' },
   incomplete: { badge: 'Incomplete', tone: 'muted' },
 };

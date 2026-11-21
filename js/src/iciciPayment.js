@@ -25,6 +25,261 @@ const PAYMENT_PATH = '/wlpgpayment/iciciPaymentDetails';
 const CHECKOUT_PATH = '/pg/sendWLPGRequest.jsp';
 
 // ---------------------------------------------------------------------------
+// UPI ID autofill for the Paytm checkout
+// ---------------------------------------------------------------------------
+
+/** A plausible UPI ID (VPA): handle@provider. */
+export function validUpi(value) {
+  return typeof value === 'string' &&
+    /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/.test(value.trim());
+}
+
+/** UPI ID with the handle masked for logs, e.g. "sa****86@ybl". */
+export function maskUpi(value) {
+  const [handle, provider] = String(value).split('@');
+  if (!provider) return '****';
+  const keep = handle.length > 4 ? `${handle.slice(0, 2)}****${handle.slice(-2)}` : '****';
+  return `${keep}@${provider}`;
+}
+
+// Inputs that take a UPI ID in Paytm's checkout (any frame).
+// Paytm's own box first: it drops its placeholder while focused, so the
+// placeholder selectors alone miss it then.
+const UPI_INPUT_SELECTORS = [
+  '#ptm-upi-input',
+  'input.ptm-upi-vpa-input',
+  'input[name*="vpa" i]',
+  'input[id*="vpa" i]',
+  'input[placeholder*="UPI ID" i]',
+  'input[placeholder*="VPA" i]',
+  'input[aria-label*="UPI ID" i]',
+  'input[placeholder*="UPI" i]',
+];
+// Option labels that reveal the UPI ID box, tried only when no box is visible.
+const UPI_OPTION_TEXT = /^\s*(enter upi id|pay (using|via|with) upi id|upi id|bhim upi|upi)\s*$/i;
+
+/**
+ * Types the UPI ID into Paytm's checkout when its UPI ID box appears. Never
+ * presses Pay or Verify: the user confirms the payment. Fills an empty box
+ * only, so a value the user typed is kept, and only `maxFills` times (once by
+ * default) so it never refills the box after Pay.
+ */
+export class UpiAutofill {
+  // Paytm may redraw its UPI section shortly after it first appears, which
+  // replaces the box with an empty one, so an emptied box is filled again (up
+  // to `maxFills` times). Once Pay is pressed, stop() is called and the box is
+  // never touched again: Paytm clears it on the next screen, and refilling
+  // there interrupts the payment.
+  //
+  // With `autoPay`, once the box has held the UPI ID for `settleMs`, it presses
+  // the "Pay Securely ₹<amount>" button once, only if the amount on the button
+  // equals this order's amount. The payment still needs approval in the UPI app.
+  constructor(vpa, {
+    maxFills = 5, autoPay = false, amount = null, settleMs = 1500,
+    write = (s) => process.stdout.write(s),
+  } = {}) {
+    this.vpa = vpa.trim();
+    this.maxFills = maxFills;
+    this.autoPay = autoPay;
+    this.amount = amount == null ? null : Math.round(Number(amount));
+    this.settleMs = settleMs;
+    this.write = write;
+    this.fills = 0;
+    this.lastFillAt = 0;
+    this.paid = false;
+    this.payWarned = false;
+    this.stopped = false;
+    this.clickedOption = false;
+    this.startedAt = Date.now();
+    this.busy = false;
+    this.lastTry = 0;
+  }
+
+  /** Never fill again (the user pressed Pay or the payment has a result). */
+  stop() {
+    this.stopped = true;
+  }
+
+  /** Run one non-blocking attempt at most every 700 ms. */
+  tick(pages) {
+    if (this.stopped || this.busy || Date.now() - this.lastTry < 700) return;
+    this.busy = true;
+    this.lastTry = Date.now();
+    this.attempt(pages)
+      .catch(() => {})
+      .finally(() => { this.busy = false; });
+  }
+
+  async attempt(pages) {
+    for (const page of pages) {
+      if (page.isClosed()) continue;
+      for (const frame of page.frames()) {
+        if (await this._fillIn(frame)) return true;
+      }
+    }
+    // No UPI box yet: after the checkout has had 3 s to render, select the UPI
+    // option once so the box appears.
+    if (!this.clickedOption && Date.now() - this.startedAt > 3000) {
+      for (const page of pages) {
+        if (page.isClosed()) continue;
+        for (const frame of page.frames()) {
+          if (await this._clickUpiOption(frame)) {
+            this.clickedOption = true;
+            return false;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  async _fillIn(frame) {
+    // Note clicks on a Pay button ("Pay Securely ₹…") in this frame; once one
+    // happens the autofill stops, even if Paytm's request was not seen.
+    const payClicked = await frame.evaluate(() => {
+      if (!window.__ttdUpiPayWatch) {
+        window.__ttdUpiPayWatch = true;
+        document.addEventListener('click', (e) => {
+          const b = e.target && e.target.closest && e.target.closest('button, [role="button"], a');
+          if (b && /\bpay\b/i.test(b.innerText || '')) window.__ttdUpiPayClicked = true;
+        }, true);
+      }
+      return !!window.__ttdUpiPayClicked;
+    }).catch(() => false);
+    if (payClicked) {
+      this.stop();
+      return false;
+    }
+    for (const selector of UPI_INPUT_SELECTORS) {
+      for (const input of await frame.$$(selector)) {
+        try {
+          if (!(await input.isVisible()) || !(await input.isEditable())) continue;
+          const value = (await input.inputValue()).trim();
+          if (value) {
+            // Our UPI ID is in place and has stayed there: press Pay.
+            if (value === this.vpa && this.fills > 0 && this.autoPay &&
+                Date.now() - this.lastFillAt >= this.settleMs) {
+              return this._pressPay(frame);
+            }
+            if (value === this.vpa && this.fills > 0) return true;
+            continue; // a value the user typed is kept
+          }
+          if (this.stopped || this.fills >= this.maxFills) return false;
+          // Type it key by key: Paytm (Preact) only keeps what arrives as key
+          // presses; a direct value set is wiped on its next redraw. Paytm
+          // redraws on every key and can drop one typed too fast, so type at a
+          // human pace and check the result; clear and retype if it differs.
+          await input.click({ timeout: 2000 });
+          const typed = await this._typeChecked(input);
+          this.fills += 1;
+          if (typed !== this.vpa) {
+            this.write('UPI ID could not be typed correctly in the checkout; type it yourself and press Pay.\n');
+            this.stop();
+            return true;
+          }
+          this.lastFillAt = Date.now();
+          if (this.fills === 1) {
+            this.write(
+              this.autoPay
+                ? `UPI ID ${maskUpi(this.vpa)} filled in the checkout. Pressing Pay Securely next.\n`
+                : `UPI ID ${maskUpi(this.vpa)} filled in the checkout. Check it and press Pay.\n`
+            );
+          }
+          return true;
+        } catch {
+          // element detached while checking; try the next one
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Type the UPI ID one key at a time, reading the box after each key. A key
+   * Paytm dropped (it redraws while starting up) is typed again; a wrong
+   * character is removed with Backspace. The ID is typed once, not retyped
+   * from scratch. Returns the final box text.
+   */
+  async _typeChecked(input) {
+    const target = this.vpa;
+    let value = '';
+    for (let steps = 0; steps < target.length * 4; steps += 1) {
+      value = await input.inputValue();
+      if (value === target) break;
+      if (!target.startsWith(value)) {
+        await input.press('End');
+        await input.press('Backspace');
+      } else {
+        await input.press(target[value.length] === ' ' ? 'Space' : target[value.length]);
+      }
+      await new Promise((r) => setTimeout(r, 35));
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    return (await input.inputValue()).trim();
+  }
+
+  /** Empty the box with key presses (Paytm ignores a direct value change). */
+  async _clearBox(input) {
+    await input.click({ timeout: 2000 });
+    await input.press('End');
+    for (let i = (await input.inputValue()).length; i > 0; i -= 1) {
+      await input.press('Backspace', { delay: 30 });
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+
+  /** Press "Pay Securely ₹<amount>" once, after checking the amount on it. */
+  async _pressPay(frame) {
+    if (this.paid || this.stopped) return true;
+    for (const button of await frame.$$('button, [role="button"]')) {
+      try {
+        const text = ((await button.innerText()) || '').replace(/\s+/g, ' ').trim();
+        if (!/^pay securely\b/i.test(text) || !(await button.isVisible())) continue;
+        if (!(await button.isEnabled())) return true; // not ready yet; try again later
+        const shown = Number((text.match(/[\d,]+(\.\d+)?/) || [''])[0].replace(/,/g, ''));
+        if (this.amount !== null && Math.round(shown) !== this.amount) {
+          if (!this.payWarned) {
+            this.write(
+              `Pay button shows INR ${text.replace(/^pay securely\s*₹?\s*/i, '')}, not INR ${this.amount}; ` +
+              'not pressed. Check the amount and press Pay yourself.\n'
+            );
+            this.payWarned = true;
+          }
+          this.stop();
+          return true;
+        }
+        this.paid = true;
+        this.stop();
+        await button.click({ timeout: 2000 });
+        this.write(
+          `Pressed Pay Securely for INR ${this.amount ?? shown}. ` +
+          'Approve the payment in your UPI app.\n'
+        );
+        return true;
+      } catch {
+        // button detached or not clickable; try the next one
+      }
+    }
+    return true;
+  }
+
+  async _clickUpiOption(frame) {
+    const candidates = await frame.$$('li, button, a, label, [role="tab"], [role="button"], div, span');
+    for (const el of candidates.slice(0, 2000)) {
+      try {
+        const text = await el.evaluate((n) => (n.children.length <= 3 ? n.innerText || '' : ''));
+        if (!UPI_OPTION_TEXT.test(text) || !(await el.isVisible())) continue;
+        await el.click({ timeout: 1000 });
+        return true;
+      } catch {
+        // not clickable; keep looking
+      }
+    }
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // payment_fields — ported verbatim from icici_payment.py
 // ---------------------------------------------------------------------------
 
@@ -433,7 +688,13 @@ export class CheckoutBrowser {
     step('UNION/ICICI payment checkout URL:');
     ok(url);
     const auth = session_headers(token, nonce);
-    const { order_id = null, amount = null } = ids || {};
+    const { order_id = null, amount = null, upi_vpa = null, upi_auto_pay = true } = ids || {};
+    let upi = null;
+    if (upi_vpa && validUpi(upi_vpa)) {
+      upi = new UpiAutofill(upi_vpa, { autoPay: upi_auto_pay !== false, amount });
+    } else if (upi_vpa) {
+      process.stdout.write('UPI ID in the sheet does not look like name@bank; not filled automatically.\n');
+    }
 
     let completion = null;
     if (order_id !== null || amount !== null) {
@@ -492,6 +753,14 @@ export class CheckoutBrowser {
     // when capture is disabled), so the real payment endpoints are on file.
     const { captureBrowser } = await import('./collectPaymentApi.js');
     const browserCapture = captureBrowser(this.context, capture);
+    // Pressing Pay makes Paytm validate the UPI ID and start the transaction;
+    // from then on the autofill must leave the box alone.
+    const onPaytmRequest = upi
+      ? (req) => {
+          if (/\/theia\/api\/v\d+\/(vpa\/validate|processTransaction)\b/.test(req.url())) upi.stop();
+        }
+      : null;
+    if (onPaytmRequest) this.context.on('request', onPaytmRequest);
 
     // We now attach to the user's EXISTING context, which may already hold
     // unrelated tabs, so the pump can no longer wait on this.context.pages().
@@ -521,13 +790,14 @@ export class CheckoutBrowser {
       }
 
       // Pump events until the browser disconnects, all checkout tabs close, or
-      // the payment is confirmed complete. A failure keeps waiting, because the
-      // checkout lets the user retry with another payment option.
-      const completed = () => {
+      // the payment has a final result (completed or failed).
+      const finalState = () => {
         const snap = completion ? completion.snapshot() : null;
-        return !!snap && snap.state === 'payment_completion_observed';
+        return snap && ['payment_completion_observed', 'payment_failed'].includes(snap.state)
+          ? snap.state
+          : null;
       };
-      while (this.browser.isConnected() && livePages().length > 0 && !completed()) {
+      while (this.browser.isConnected() && livePages().length > 0 && !finalState()) {
         const waitingPage = livePages()[0];
         try {
           await waitingPage.waitForTimeout(250);
@@ -544,10 +814,15 @@ export class CheckoutBrowser {
           }
         }
         if (completion) completion.publish();
+        if (upi) upi.tick(livePages());
       }
-      if (completed()) {
+      if (finalState() === 'payment_completion_observed') {
         process.stdout.write(
           'Payment confirmed; stopped watching the checkout. The tab is left open; close it when done.\n'
+        );
+      } else if (finalState() === 'payment_failed') {
+        process.stdout.write(
+          'Payment failed; stopped watching the checkout. The tab is left open; close it when done.\n'
         );
       }
     } catch {
@@ -557,6 +832,8 @@ export class CheckoutBrowser {
       );
     } finally {
       if (browserCapture) browserCapture.detach(this.context);
+      if (onPaytmRequest) this.context.off('request', onPaytmRequest);
+      if (upi) upi.stop();
       if (onFinished) {
         this.context.off('requestfinished', onFinished);
         if (!completion.publish({ force: true })) {

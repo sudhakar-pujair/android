@@ -327,7 +327,29 @@ export async function loadSheet(url, { timeout = 30 } = {}) {
   }
   const result = { pilgrims: parsePilgrims(rows) };
   Object.assign(result, parseCredentials(rows));
+  if (!result.upi_vpa) {
+    const upi = parseUpiRow(rows);
+    if (upi) result.upi_vpa = upi;
+  }
   return result;
+}
+
+/**
+ * UPI ID written as a label row: "UPI ID" (or "UPI"/"VPA") in column A and
+ * the value in column B. This is the layout the dashboard reads; the
+ * credentials header block (parseCredentials) is the other supported one.
+ * @param {string[][]} rows
+ * @returns {string|null}
+ */
+export function parseUpiRow(rows) {
+  for (const row of rows) {
+    if (!row || row.length < 2) continue;
+    if (['upiid', 'upi', 'vpa', 'upivpa'].includes(_norm(row[0]))) {
+      const value = (row[1] || '').trim();
+      if (value) return value;
+    }
+  }
+  return null;
 }
 
 /**

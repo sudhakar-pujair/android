@@ -2588,7 +2588,11 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
       } else {
         observation = await browser.open(
           pay.paymentUrl, client.token, nonce,
-          { order_id: pay.orderId, amount: pay.amount },
+          {
+            order_id: pay.orderId, amount: pay.amount, upi_vpa: config.upi_vpa || null,
+            // Set "upi_auto_pay": false in srivani-config.json to fill only.
+            upi_auto_pay: config.upi_auto_pay !== false,
+          },
           onUpdate,
           capture
         );
@@ -2690,9 +2694,13 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
       'Conflicting payment evidence requires review in TTD history. Do not repeat payment/booking.\n'
     );
   } else if (pay && pay.state === 'payment_failed') {
-    process.stdout.write(
-      `Payment failed: ${paymentFailureText(pay.confirmation, pay.paymentGatewayName)}\n`
-    );
+    // Already printed live when the failure was observed; print it here only
+    // if it was not.
+    if (lastFailureReason === null) {
+      process.stdout.write(
+        `Payment failed: ${paymentFailureText(pay.confirmation, pay.paymentGatewayName)}\n`
+      );
+    }
   } else {
     process.stdout.write(
       'Payment completion was not observed. Finish payment and confirm the order in TTD history.\n'

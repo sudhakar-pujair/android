@@ -119,10 +119,21 @@ export function applyThemeToBody(theme) {
 // kept in localStorage as a resized JPEG data URL (this browser only), so the
 // login page shows it too.
 const WALLPAPER_KEY = 'liquidWallpaper';
-// Longest side of the stored picture, and its JPEG quality. Keeps it well
-// under the browser's localStorage limit (about 5 MB).
-const WALLPAPER_MAX_SIDE = 2560;
-const WALLPAPER_QUALITY = 0.85;
+// Longest side of the stored picture: this screen's longest side in device
+// pixels (so it stays sharp on Retina/4K screens), kept between 1920 and
+// 3840 px so it is never blurry nor too big for localStorage (about 5 MB).
+const WALLPAPER_MIN_SIDE = 1920;
+const WALLPAPER_MAX_SIDE = 3840;
+const WALLPAPER_QUALITY = 0.82;
+export function wallpaperMaxSide() {
+  try {
+    const s = window.screen || {};
+    const px = Math.max(s.width || 0, s.height || 0) * (window.devicePixelRatio || 1);
+    return Math.round(Math.min(WALLPAPER_MAX_SIDE, Math.max(WALLPAPER_MIN_SIDE, px || 0)));
+  } catch {
+    return 2560;
+  }
+}
 // The largest file accepted before resizing.
 export const WALLPAPER_MAX_FILE_BYTES = 25 * 1024 * 1024;
 // Only image data URLs produced by resizeWallpaper are ever applied.
@@ -188,7 +199,7 @@ export function resizeWallpaper(file) {
     const img = new Image();
     img.onload = () => {
       try {
-        const scale = Math.min(1, WALLPAPER_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const scale = Math.min(1, wallpaperMaxSide() / Math.max(img.naturalWidth, img.naturalHeight));
         const w = Math.max(1, Math.round(img.naturalWidth * scale));
         const h = Math.max(1, Math.round(img.naturalHeight * scale));
         const canvas = document.createElement('canvas');

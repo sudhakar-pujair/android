@@ -1924,9 +1924,11 @@ body.theme-liquid {
   --neu-surface: rgba(255, 255, 255, 0.28);
   --neu-fg: #1d1d1f;
   --neu-muted: #4a4a4f;
-  /* Neumorphic light and shade, also used by the Light rules underneath. */
-  --neu-shadow-dark: rgba(0, 0, 0, 0.13);
-  --neu-shadow-light: rgba(255, 255, 255, 0.9);
+  /* Neumorphic shade, also used by the Light rules underneath. Both halves
+     are black: a faint one top-left and a deeper one bottom-right (a white
+     top-left half showed as a white glow over wallpapers). */
+  --neu-shadow-dark: rgba(0, 0, 0, 0.22);
+  --neu-shadow-light: rgba(0, 0, 0, 0.06);
   /* Raised (large for panels, small for buttons) and pressed-in shapes. */
   --lg-raise:
     -9px -9px 20px var(--neu-shadow-light),
@@ -1955,19 +1957,30 @@ body.theme-liquid {
   --track: rgba(29, 29, 31, 0.14);
 }
 
-/* A neutral wallpaper (white and greys only) for the glass to show. Fixed, so it does not
-   scroll with the page. Login and dashboard alike. */
+/* A neutral wallpaper (white and greys only) for the glass to show, on its
+   own layer pinned to the visible window (like a chosen picture, below): it
+   always matches the current screen, refits on resize or rotation and stays
+   still while the page scrolls. The light patches are sized in % of the
+   screen, so they keep the same look on a phone and on a large monitor.
+   Login and dashboard alike. */
 body.theme-liquid,
 body.theme-liquid.login-body,
 body.theme-liquid:not(.login-body) {
   color: var(--neu-fg);
+  background: #eeeef1; /* under the layer, and where the layer is not drawn */
+}
+body.theme-liquid::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background:
-    radial-gradient(900px 640px at 10% 12%, rgba(255, 255, 255, 0.95), transparent 62%),
-    radial-gradient(820px 600px at 92% 18%, rgba(0, 0, 0, 0.06), transparent 60%),
-    radial-gradient(900px 700px at 78% 96%, rgba(0, 0, 0, 0.07), transparent 62%),
-    radial-gradient(700px 520px at 18% 92%, rgba(255, 255, 255, 0.85), transparent 60%),
+    radial-gradient(62% 72% at 10% 12%, rgba(255, 255, 255, 0.95), transparent 62%),
+    radial-gradient(57% 67% at 92% 18%, rgba(0, 0, 0, 0.06), transparent 60%),
+    radial-gradient(62% 78% at 78% 96%, rgba(0, 0, 0, 0.07), transparent 62%),
+    radial-gradient(48% 58% at 18% 92%, rgba(255, 255, 255, 0.85), transparent 60%),
     linear-gradient(160deg, #f5f5f7 0%, #e8e8eb 50%, #efeff2 100%);
-  background-attachment: fixed;
 }
 
 /* Liquid glass panels: cards, the login card, dialogs, the top bar and the
@@ -2129,10 +2142,24 @@ body.theme-liquid:not(.login-body) pre#log {
    The chosen picture replaces the neutral backdrop, covering the window and
    fixed in place. Glass panels get a little more frost, so text stays
    readable over any picture. */
+/* The picture sits on its own layer pinned to the visible window, not on the
+   page itself: it always fills the current screen (scaled to cover it,
+   centred, never stretched), refits when the window is resized or the device
+   rotated, and stays still while the page scrolls. background-attachment:
+   fixed is not used because iOS/iPadOS Safari ignores it and scales the
+   picture to the whole scrolling page instead. */
 body.theme-liquid.has-wallpaper,
 body.theme-liquid.has-wallpaper.login-body,
 body.theme-liquid.has-wallpaper:not(.login-body) {
-  background: var(--lg-wallpaper) center / cover no-repeat fixed;
+  background: #d9d9dd; /* shown only until the picture is drawn */
+}
+body.theme-liquid.has-wallpaper::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--lg-wallpaper) center / cover no-repeat;
+  pointer-events: none;
 }
 body.theme-liquid.has-wallpaper {
   --lg-fill: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.38) 100%);

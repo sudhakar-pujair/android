@@ -68,6 +68,62 @@ running_pid() {
   fi
 }
 
+# ---- Taking over the port from another branch's dashboard ----
+# The PID listening on $PORT, if any (empty when lsof is missing or the port is free).
+port_pid() { { lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true; } | head -n 1; }
+# The working directory of a PID.
+pid_cwd() { { lsof -a -p "$1" -d cwd -Fn 2>/dev/null || true; } | sed -n 's/^n//p' | head -n 1; }
+# A booking engine (Node srivaniBooking.js or C# srivani-book) is running.
+booking_running() { pgrep -f 'srivaniBooking\.js|srivani-book' >/dev/null 2>&1; }
+# Is PID a dashboard of THIS project: the Node server (server/src/index.js)
+# or the C# dashboard (srivani-dashboard), run from inside this folder?
+project_dashboard() {
+  local cmd cwd
+  cmd="$(ps -o command= -p "$1" 2>/dev/null || true)"
+  cwd="$(pid_cwd "$1")"
+  [[ "$cwd" == "$ROOT_DIR" || "$cwd" == "$ROOT_DIR"/* ]] || return 1
+  [[ "$cmd" == *"server/src/index.js"* || "$cmd" == *"srivani-dashboard"* ]]
+}
+# Stop PID gracefully (SIGTERM: a dashboard stops a booking in progress and
+# releases the locked username first), forcing it after 35 s.
+stop_pid() {
+  local p="$1" waited=0
+  kill -TERM "$p" 2>/dev/null || true
+  while is_alive "$p" && (( waited < 70 )); do sleep 0.5; waited=$((waited + 1)); done
+  is_alive "$p" && kill -9 "$p" 2>/dev/null || true
+}
+# If something else holds the port: replace this project's dashboard from
+# another branch (unless a booking is running); refuse anything else.
+take_over_port() {
+  local holder what
+  holder="$(port_pid)"
+  if [[ -z "$holder" ]]; then
+    if ! command -v lsof >/dev/null 2>&1 && curl -s -o /dev/null --max-time 2 "http://$HOST:$PORT/"; then
+      err "Port $PORT is already in use by another program (install lsof to identify it)."
+      exit 1
+    fi
+    return 0
+  fi
+  what="$(ps -o command= -p "$holder" 2>/dev/null | cut -c1-60 || true)"
+  if ! project_dashboard "$holder"; then
+    err "Port $PORT is already in use by $what (PID $holder), not by this project's dashboard."
+    err "Stop that program first, or start this one on another port: PORT=5006 $0 start"
+    exit 1
+  fi
+  if booking_running; then
+    err "A booking is running in the dashboard from another branch ($what, PID $holder)."
+    err "Not replacing it now. Let the booking finish (or stop it there), then run: $0 start"
+    exit 1
+  fi
+  log "Stopping the dashboard from another branch on port $PORT ($what, PID $holder) ..."
+  stop_pid "$holder"
+  rm -f "$ROOT_DIR/dotnet/.dashboard.pid"
+  if [[ -n "$(port_pid)" ]]; then
+    err "Port $PORT is still in use after stopping PID $holder."
+    exit 1
+  fi
+}
+
 start() {
   local pid
   pid="$(running_pid)"
@@ -77,6 +133,10 @@ start() {
   fi
   # Clean up a stale pidfile (process died without stop).
   [[ -f "$PID_FILE" ]] && rm -f "$PID_FILE"
+  # The port may be held by this project's dashboard left running from another
+  # branch (the C# dashboard, or a Node server from another checkout). Replace
+  # it with this branch's dashboard; leave anything else alone.
+  take_over_port
 
   if [[ ! -f "$ENTRY" ]]; then
     err "Server entry not found at $SCRIPT_DIR/$ENTRY. Run the installer (./install.sh) or: cd dashboard && npm run install:all"
@@ -92,7 +152,8 @@ start() {
   # it, and disown removes it from this shell's job table so Ctrl+C never reaches it.
   # setsid (Linux) puts it in its own session; macOS lacks setsid, so fall back to
   # nohup alone, which is sufficient there.
-  HOST="$HOST" PORT="$PORT" nohup "$NODE_BIN" "$ENTRY" >>"$LOG_FILE" 2>&1 &
+  # stdin is detached too, so the server never holds this terminal open.
+  HOST="$HOST" PORT="$PORT" nohup "$NODE_BIN" "$ENTRY" </dev/null >>"$LOG_FILE" 2>&1 &
   local new_pid=$!
   disown "$new_pid" 2>/dev/null || true
   echo "$new_pid" > "$PID_FILE"

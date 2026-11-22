@@ -13,11 +13,16 @@ import { useRunSummary } from '../hooks/useRunSummary.js';
 import { usePath, isLogsPath, HOME_PATH, LOGS_PATH } from '../router.js';
 import {
   applyThemeToBody,
+  applyWallpaperToBody,
+  clearWallpaper,
   readSettings,
   readTheme,
+  readWallpaper,
+  resizeWallpaper,
   saveAppSettings,
   saveConfigSettings,
   saveTheme,
+  saveWallpaper,
 } from '../hooks/useSettings.js';
 
 const DEFAULT_GATEWAYS = ['UNION', 'ICICI', 'HDFC'];
@@ -652,6 +657,29 @@ export default function Dashboard() {
     setTheme(t);
   }, []);
 
+  // ---- Liquid Glass wallpaper (this browser only; applies at once) ----
+  const [hasWallpaper, setHasWallpaper] = useState(() => !!readWallpaper());
+  const handleWallpaperChoose = useCallback(async (file) => {
+    let dataUrl;
+    try {
+      dataUrl = await resizeWallpaper(file);
+    } catch (err) {
+      return { text: err.message, error: true };
+    }
+    if (!saveWallpaper(dataUrl)) {
+      return { text: 'Could not save the wallpaper (browser storage is full or unavailable).', error: true };
+    }
+    applyWallpaperToBody(dataUrl);
+    setHasWallpaper(true);
+    return { text: 'Wallpaper set.', error: false };
+  }, []);
+  const handleWallpaperClear = useCallback(() => {
+    clearWallpaper();
+    applyWallpaperToBody(null);
+    setHasWallpaper(false);
+    return { text: 'Default background restored.', error: false };
+  }, []);
+
   // ---- UPI copy ----
   const copyUpi = useCallback(async () => {
     const text = (upi || '').trim();
@@ -1034,6 +1062,9 @@ export default function Dashboard() {
           onSlotNameChange={handleSlotNameChange}
           theme={theme}
           onThemeChange={handleThemeChange}
+          hasWallpaper={hasWallpaper}
+          onWallpaperChoose={handleWallpaperChoose}
+          onWallpaperClear={handleWallpaperClear}
           onSave={saveApp}
           onKill={stop}
           onClearAttempt={clearAttempt}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { continueSchedule, formatOffset, PARALLEL_EARLY_MS } from '../format.js';
 
 // Settings panel mirroring #tab-settings in index.html: the Show Aadhaar / ID
@@ -39,6 +39,9 @@ export default function SettingsPanel({
   onSlotNameChange,
   theme,
   onThemeChange,
+  hasWallpaper = false,
+  onWallpaperChoose,
+  onWallpaperClear,
   onSave,
   onKill,
   onClearAttempt,
@@ -50,6 +53,23 @@ export default function SettingsPanel({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [attemptMsg, setAttemptMsg] = useState(null); // { text, error }
+  // Liquid Glass wallpaper: a hidden file picker opened by "Choose image".
+  const wallpaperInput = useRef(null);
+  const [wallpaperBusy, setWallpaperBusy] = useState(false);
+  const [wallpaperMsg, setWallpaperMsg] = useState(null); // { text, error }
+  async function chooseWallpaper(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ''; // so the same file can be picked again
+    if (!file) return;
+    setWallpaperBusy(true);
+    try {
+      setWallpaperMsg(await onWallpaperChoose(file));
+    } catch {
+      setWallpaperMsg({ text: 'Could not set the wallpaper.', error: true });
+    } finally {
+      setWallpaperBusy(false);
+    }
+  }
   async function clearAttempt() {
     setBusy(true);
     try {
@@ -192,9 +212,55 @@ export default function SettingsPanel({
           >
             <option value="dark">Dark</option>
             <option value="light">Light</option>
+            <option value="liquid">Liquid Glass</option>
           </select>
         </div>
       </div>
+
+      {theme === 'liquid' && onWallpaperChoose ? (
+        <div className="field" id="wallpaper-field">
+          <span className="group-label">Wallpaper</span>
+          <div className="wallpaper-row">
+            <input
+              ref={wallpaperInput}
+              id="wallpaper-file"
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={chooseWallpaper}
+            />
+            <button
+              type="button"
+              className="btn-mini"
+              id="wallpaper-choose"
+              disabled={wallpaperBusy}
+              onClick={() => wallpaperInput.current && wallpaperInput.current.click()}
+            >
+              {wallpaperBusy ? 'Loading…' : 'Choose image'}
+            </button>
+            <button
+              type="button"
+              className="btn-mini"
+              id="wallpaper-default"
+              disabled={wallpaperBusy || !hasWallpaper}
+              onClick={() => setWallpaperMsg(onWallpaperClear())}
+            >
+              Default
+            </button>
+            <span
+              className={'hint' + (wallpaperMsg && wallpaperMsg.error ? ' error' : '')}
+              id="wallpaper-status"
+              aria-live="polite"
+            >
+              {wallpaperMsg
+                ? wallpaperMsg.text
+                : hasWallpaper
+                ? 'Your image is the Liquid Glass background (this browser only).'
+                : 'Pick a picture from your computer to use as the Liquid Glass background.'}
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       {schedule ? (
         <div className="field" id="continue-schedule">

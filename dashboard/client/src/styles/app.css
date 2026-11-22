@@ -1726,3 +1726,510 @@ body.theme-dark .toast.warn .toast-icon { color: #ffb020; }
   margin-right: 0;
 }
 #tab-configuration .pilgrim-gender { text-align: left; }
+
+
+/* =====================================================================
+   Glass looks: glassmorphism mixed with neumorphism
+   Two themes share these rules and differ only in their colours:
+     Dark   = body.theme-dark.theme-glass    (on the .theme-dark rules above)
+     Glassy = body.theme-light.theme-glassy  (on the .theme-light rules above)
+   The base theme rules keep applying, including their neumorphic shapes
+   (raised cards and buttons, pressed-in inputs and active controls), which
+   read the --neu-shadow-* variables set here. On top of that, surfaces are
+   frosted see-through glass: translucent white, background blur and a thin
+   light edge. These rules come last in the file so they win over the base
+   rules of equal specificity.
+   ===================================================================== */
+
+/* Dark: neutral graphite glass, light text. */
+body.theme-glass {
+  --neu-surface: rgba(255, 255, 255, 0.08);
+  --neu-fg: #f5f5f7;
+  --neu-muted: #c7c7cc;
+  --neu-shadow-dark: rgba(0, 0, 0, 0.5);
+  --neu-shadow-light: rgba(255, 255, 255, 0.07);
+  --neu-accent: #ffffff;
+  --neu-accent-2: #ffffff;
+  --glass-bg: rgba(255, 255, 255, 0.1);
+  --glass-bg-strong: rgba(255, 255, 255, 0.16);
+  --glass-edge: rgba(255, 255, 255, 0.2);
+  --glass-highlight: rgba(255, 255, 255, 0.18);
+  --glass-focus: rgba(255, 255, 255, 0.55);
+  --glass-topbar: rgba(255, 255, 255, 0.06);
+  --glass-modal: rgba(255, 255, 255, 0.12);
+  --glass-overlay: rgba(0, 0, 0, 0.3);
+  --glass-solid: #2c2c30;
+  --glass-solid-fg: #f5f5f7;
+  --glass-check: #e5e5ea;
+  --glass-log: rgba(0, 0, 0, 0.7);
+  --rule: rgba(255, 255, 255, 0.16);
+  --track: rgba(255, 255, 255, 0.22);
+  --glass-backdrop:
+    radial-gradient(700px 520px at 14% 16%, rgba(255, 255, 255, 0.16), transparent 62%),
+    radial-gradient(760px 560px at 86% 14%, rgba(255, 255, 255, 0.1), transparent 60%),
+    radial-gradient(820px 620px at 68% 94%, rgba(255, 255, 255, 0.12), transparent 62%),
+    linear-gradient(135deg, #3a3a3e 0%, #232326 50%, #161618 100%);
+}
+
+/* Glassy: white glass on a white background, dark text. Soft grey shading
+   in the backdrop gives the blur something to show. */
+body.theme-glassy {
+  --neu-surface: rgba(255, 255, 255, 0.55);
+  --neu-fg: #1d1d1f;
+  --neu-muted: #6e6e73;
+  --neu-shadow-dark: rgba(0, 0, 0, 0.12);
+  --neu-shadow-light: rgba(255, 255, 255, 0.95);
+  --neu-accent: #1d1d1f;
+  --neu-accent-2: #1d1d1f;
+  --glass-bg: rgba(255, 255, 255, 0.5);
+  --glass-bg-strong: rgba(255, 255, 255, 0.75);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --glass-highlight: rgba(255, 255, 255, 0.9);
+  --glass-focus: rgba(0, 0, 0, 0.35);
+  --glass-topbar: rgba(255, 255, 255, 0.45);
+  --glass-modal: rgba(255, 255, 255, 0.65);
+  --glass-overlay: rgba(255, 255, 255, 0.35);
+  --glass-solid: #f5f5f7;
+  --glass-solid-fg: #1d1d1f;
+  --glass-check: #1d1d1f;
+  --glass-log: rgba(0, 0, 0, 0.82);
+  --rule: rgba(0, 0, 0, 0.1);
+  --track: rgba(0, 0, 0, 0.12);
+  --glass-backdrop:
+    radial-gradient(700px 520px at 14% 16%, rgba(0, 0, 0, 0.06), transparent 62%),
+    radial-gradient(760px 560px at 86% 14%, rgba(0, 0, 0, 0.04), transparent 60%),
+    radial-gradient(820px 620px at 68% 94%, rgba(0, 0, 0, 0.05), transparent 62%),
+    linear-gradient(135deg, #ffffff 0%, #f7f7f8 50%, #eeeef0 100%);
+}
+
+/* Shared by both glass themes from here on. */
+body:is(.theme-glass, .theme-glassy) {
+  --glass-blur: blur(20px);
+  /* Raised: neumorphic dual shadow plus a glass highlight along the top edge. */
+  --glass-raised:
+    -8px -8px 18px var(--neu-shadow-light),
+     10px 10px 24px var(--neu-shadow-dark),
+    inset 0 1px 0 var(--glass-highlight);
+}
+
+/* The backdrop the glass blurs. Fixed, so it does not scroll with the page.
+   Login and dashboard alike. */
+body:is(.theme-glass, .theme-glassy),
+body:is(.theme-glass, .theme-glassy).login-body,
+body:is(.theme-glass, .theme-glassy):not(.login-body) {
+  color: var(--neu-fg);
+  background: var(--glass-backdrop);
+  background-attachment: fixed;
+}
+
+/* Frosted, raised panels: cards, the login card, dialogs. */
+body:is(.theme-glass, .theme-glassy):not(.login-body) .card,
+body:is(.theme-glass, .theme-glassy) .neu-card,
+body:is(.theme-glass, .theme-glassy) .modal {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-raised);
+}
+/* A dialog sits over other glass, so it is a little more opaque. */
+body:is(.theme-glass, .theme-glassy) .modal { background: var(--glass-modal); }
+body:is(.theme-glass, .theme-glassy) .modal-backdrop {
+  background: var(--glass-overlay);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+/* Top bar: a thin frosted strip. */
+body:is(.theme-glass, .theme-glassy):not(.login-body) .topbar {
+  background: var(--glass-topbar);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid var(--glass-edge);
+}
+
+/* Controls keep the base theme's neumorphic shapes (raised buttons and pills,
+   pressed-in inputs), drawn on translucent glass. Hover brightens the glass;
+   focus adds a ring around the pressed-in field. */
+body:is(.theme-glass, .theme-glassy):not(.login-body) :is(.btn, .btn-mini):hover:not(:disabled),
+body:is(.theme-glass, .theme-glassy) .neu-submit:hover,
+body:is(.theme-glass, .theme-glassy) .theme-btn:hover {
+  background: var(--glass-bg-strong);
+}
+body:is(.theme-glass, .theme-glassy):not(.login-body) :is(input[type="number"], input[type="text"], select):focus,
+body:is(.theme-glass, .theme-glassy) .login-form input:focus {
+  background: var(--glass-bg-strong);
+  box-shadow:
+    inset 3px 3px 6px var(--neu-shadow-dark),
+    inset -3px -3px 6px var(--neu-shadow-light),
+    0 0 0 2px var(--glass-focus);
+  outline: none;
+}
+/* The open dropdown list is drawn by the browser; give it a solid colour. */
+body:is(.theme-glass, .theme-glassy) select option {
+  background: var(--glass-solid);
+  color: var(--glass-solid-fg);
+}
+/* Checkboxes and radio buttons follow the glass colours. */
+body:is(.theme-glass, .theme-glassy) input[type="checkbox"],
+body:is(.theme-glass, .theme-glassy) input[type="radio"] { accent-color: var(--glass-check); }
+
+/* Result notification: frosted, with the same soft neumorphic shadow. */
+body:is(.theme-glass, .theme-glassy) .toast {
+  --nm-bg: var(--glass-modal);
+  --nm-light: var(--neu-shadow-light);
+  --nm-dark: var(--neu-shadow-dark);
+  --nm-text: var(--neu-fg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+}
+
+/* The output log stays a dark, readable terminal, pressed into the glass. */
+body:is(.theme-glass, .theme-glassy):not(.login-body) pre#log {
+  background: var(--glass-log);
+}
+
+/* Users who ask for less transparency get solid panels. */
+@media (prefers-reduced-transparency: reduce) {
+  body:is(.theme-glass, .theme-glassy):not(.login-body) .card,
+  body:is(.theme-glass, .theme-glassy) .neu-card,
+  body:is(.theme-glass, .theme-glassy) .modal,
+  body:is(.theme-glass, .theme-glassy) .toast {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* =====================================================================
+   Liquid Glass theme, in the style of Apple's macOS / iOS 26 material
+   The body carries .theme-light and .theme-liquid, so the Light theme rules
+   give the base (dark text, badges, banners) and these rules replace its
+   neumorphic surfaces with liquid glass:
+     - clear, lightly blurred glass over a neutral white-and-grey wallpaper;
+       no colour anywhere
+     - a bright specular rim (a gradient edge that catches light top-left and
+       bottom-right) and soft inner highlights
+     - capsule-shaped buttons and pills that brighten on hover and give a
+       little on press
+   Mixed with neumorphism: panels and buttons are raised on a soft dual
+   shadow (light top-left, shade bottom-right); fields, pressed buttons and
+   the active tab are pressed in (the same pair, inset).
+   CSS cannot bend light, so the lens-like refraction of Apple's material is
+   suggested by the rim and highlights, not computed. These rules come last
+   in the file so they win over the Light rules of equal specificity.
+   ===================================================================== */
+body.theme-liquid {
+  --neu-surface: rgba(255, 255, 255, 0.28);
+  --neu-fg: #1d1d1f;
+  --neu-muted: #4a4a4f;
+  /* Neumorphic light and shade, also used by the Light rules underneath. */
+  --neu-shadow-dark: rgba(0, 0, 0, 0.13);
+  --neu-shadow-light: rgba(255, 255, 255, 0.9);
+  /* Raised (large for panels, small for buttons) and pressed-in shapes. */
+  --lg-raise:
+    -9px -9px 20px var(--neu-shadow-light),
+     10px 10px 24px var(--neu-shadow-dark);
+  --lg-raise-sm:
+    -4px -4px 10px var(--neu-shadow-light),
+     5px 5px 12px var(--neu-shadow-dark);
+  --lg-press:
+    inset 3px 3px 7px var(--neu-shadow-dark),
+    inset -3px -3px 7px var(--neu-shadow-light);
+  --neu-accent: #1d1d1f;
+  --neu-accent-2: #1d1d1f;
+  --lg-fill: linear-gradient(135deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.14) 100%);
+  --lg-fill-strong: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.28) 100%);
+  --lg-control: rgba(255, 255, 255, 0.32);
+  --lg-blur: blur(14px) saturate(190%) brightness(1.06);
+  --lg-edge: rgba(255, 255, 255, 0.45);
+  /* Inner light: a bright top lip, a faint bottom lip, a soft inner glow. */
+  --lg-inner:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.35),
+    inset 0 0 20px rgba(255, 255, 255, 0.16);
+  --lg-drop: var(--lg-raise);
+  --lg-focus: 0 0 0 3px rgba(0, 0, 0, 0.22);
+  --rule: rgba(29, 29, 31, 0.1);
+  --track: rgba(29, 29, 31, 0.14);
+}
+
+/* A neutral wallpaper (white and greys only) for the glass to show. Fixed, so it does not
+   scroll with the page. Login and dashboard alike. */
+body.theme-liquid,
+body.theme-liquid.login-body,
+body.theme-liquid:not(.login-body) {
+  color: var(--neu-fg);
+  background:
+    radial-gradient(900px 640px at 10% 12%, rgba(255, 255, 255, 0.95), transparent 62%),
+    radial-gradient(820px 600px at 92% 18%, rgba(0, 0, 0, 0.06), transparent 60%),
+    radial-gradient(900px 700px at 78% 96%, rgba(0, 0, 0, 0.07), transparent 62%),
+    radial-gradient(700px 520px at 18% 92%, rgba(255, 255, 255, 0.85), transparent 60%),
+    linear-gradient(160deg, #f5f5f7 0%, #e8e8eb 50%, #efeff2 100%);
+  background-attachment: fixed;
+}
+
+/* Liquid glass panels: cards, the login card, dialogs, the top bar and the
+   result notification. */
+body.theme-liquid:not(.login-body) .card,
+body.theme-liquid .neu-card,
+body.theme-liquid .modal,
+body.theme-liquid:not(.login-body) .topbar,
+body.theme-liquid .toast {
+  position: relative;
+  background: var(--lg-fill);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--lg-edge);
+  box-shadow: var(--lg-inner), var(--lg-drop);
+}
+body.theme-liquid:not(.login-body) .card,
+body.theme-liquid .neu-card,
+body.theme-liquid .modal { border-radius: 26px; }
+/* The notification keeps its fixed position. */
+body.theme-liquid .toast { position: fixed; border-radius: 24px; }
+/* The top bar is a full-width strip: no side edges or rounding. */
+body.theme-liquid:not(.login-body) .topbar {
+  border-width: 0 0 1px;
+  box-shadow: inset 0 -1px 0.5px rgba(255, 255, 255, 0.6), 0 6px 20px rgba(0, 0, 0, 0.06);
+}
+/* A dialog sits over other glass, so it is a little more solid. */
+body.theme-liquid .modal { background: var(--lg-fill-strong); }
+body.theme-liquid .modal-backdrop {
+  background: rgba(245, 245, 247, 0.35);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* Specular rim: a 1.5 px gradient edge drawn over each panel, bright where
+   light catches it (top-left, bottom-right) and fading in between. */
+body.theme-liquid:not(.login-body) .card::after,
+body.theme-liquid .neu-card::after,
+body.theme-liquid .modal::after,
+body.theme-liquid .toast::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(255, 255, 255, 0.25) 28%,
+    rgba(255, 255, 255, 0.05) 50%,
+    rgba(255, 255, 255, 0.3) 74%,
+    rgba(255, 255, 255, 0.85) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+
+/* Capsule buttons and pills: clear glass with inner highlights. */
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini, .pill),
+body.theme-liquid .neu-submit,
+body.theme-liquid .theme-btn {
+  border-radius: 999px;
+  background: var(--lg-control);
+  -webkit-backdrop-filter: blur(10px) saturate(180%);
+  backdrop-filter: blur(10px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  /* Glass highlights inside, a small neumorphic raise outside. */
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.3),
+    var(--lg-raise-sm);
+  transition: background 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+}
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):hover:not(:disabled),
+body.theme-liquid .neu-submit:hover,
+body.theme-liquid .theme-btn:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+/* Press: the capsule sinks in (neumorphic inset) and gives a little, like a
+   touch on iOS. */
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):active:not(:disabled),
+body.theme-liquid .neu-submit:active {
+  transform: scale(0.97);
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: var(--lg-press);
+}
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):disabled {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+/* The selected tab and the selected theme button: pressed in. */
+body.theme-liquid:not(.login-body) .tab.active,
+body.theme-liquid .theme-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: var(--lg-press);
+}
+
+/* Fields: a pressed-in clear well; neutral focus ring. */
+body.theme-liquid:not(.login-body) :is(input[type="number"], input[type="text"], select),
+body.theme-liquid .login-form input {
+  /* background-color only, so the select's dropdown arrow (a background
+     image) stays. */
+  background-color: rgba(255, 255, 255, 0.38);
+  /* Pressed in (neumorphic inset), plus a faint grey edge. The edge is an
+     inner shadow because the "No borders anywhere" rule removes every border. */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06), var(--lg-press);
+}
+body.theme-liquid:not(.login-body) :is(input[type="number"], input[type="text"], select):focus,
+body.theme-liquid .login-form input:focus {
+  background-color: rgba(255, 255, 255, 0.6);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), var(--lg-press), var(--lg-focus);
+  outline: none;
+}
+/* The open dropdown list is drawn by the browser; give it a solid colour. */
+body.theme-liquid select option { background: #f5f5f7; color: #1d1d1f; }
+body.theme-liquid input[type="checkbox"],
+body.theme-liquid input[type="radio"] { accent-color: #1d1d1f; }
+
+/* Result notification text and well. */
+body.theme-liquid .toast {
+  --nm-bg: transparent;
+  --nm-light: rgba(255, 255, 255, 0);
+  --nm-dark: rgba(0, 0, 0, 0);
+  --nm-text: #1d1d1f;
+}
+body.theme-liquid .toast-icon {
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.9);
+}
+
+/* The output log stays a dark, readable terminal set into the glass. */
+body.theme-liquid:not(.login-body) pre#log {
+  background: rgba(18, 18, 20, 0.85);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+/* Less transparency or less motion, when the system asks for it. */
+@media (prefers-reduced-transparency: reduce) {
+  body.theme-liquid:not(.login-body) .card,
+  body.theme-liquid .neu-card,
+  body.theme-liquid .modal,
+  body.theme-liquid .toast,
+  body.theme-liquid:not(.login-body) .topbar {
+    background: #f2f2f4;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):active:not(:disabled),
+  body.theme-liquid .neu-submit:active { transform: none; }
+}
+
+/* ---- Liquid Glass wallpaper (Settings → Wallpaper) ----
+   The chosen picture replaces the neutral backdrop, covering the window and
+   fixed in place. Glass panels get a little more frost, so text stays
+   readable over any picture. */
+body.theme-liquid.has-wallpaper,
+body.theme-liquid.has-wallpaper.login-body,
+body.theme-liquid.has-wallpaper:not(.login-body) {
+  background: var(--lg-wallpaper) center / cover no-repeat fixed;
+}
+body.theme-liquid.has-wallpaper {
+  --lg-fill: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.38) 100%);
+  --lg-fill-strong: linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.55) 100%);
+  --lg-control: rgba(255, 255, 255, 0.5);
+}
+.wallpaper-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.wallpaper-row .hint.error { color: var(--bad); }
+
+/* ---- Liquid Glass: buttons and popups ----
+   Buttons are clear glass, not solid white: a bright sheen across the top
+   half (as on Apple's liquid glass controls), a light rim drawn with the same
+   gradient-edge technique as the panels, and a softer neumorphic raise.
+   Confirmation prompts, status badges and banners become glass too. */
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini, .pill, .tab),
+body.theme-liquid .neu-submit,
+body.theme-liquid .theme-btn {
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.16) 52%, rgba(255, 255, 255, 0.08) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(190%);
+  backdrop-filter: blur(12px) saturate(190%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.35),
+    -3px -3px 8px var(--neu-shadow-light),
+    4px 4px 10px var(--neu-shadow-dark);
+}
+/* The rim on each button. */
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini, .pill, .tab)::after,
+body.theme-liquid .neu-submit::after,
+body.theme-liquid .theme-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(255, 255, 255, 0.2) 40%,
+    rgba(0, 0, 0, 0.06) 60%,
+    rgba(255, 255, 255, 0.7) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):hover:not(:disabled),
+body.theme-liquid .neu-submit:hover,
+body.theme-liquid .theme-btn:hover {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0.3) 52%, rgba(255, 255, 255, 0.18) 100%);
+}
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):active:not(:disabled),
+body.theme-liquid .neu-submit:active {
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: var(--lg-press);
+}
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):disabled {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.5);
+}
+body.theme-liquid:not(.login-body) :is(.btn, .btn-mini):disabled::after { opacity: 0.4; }
+/* Selected tab and theme button: pressed into the glass. */
+body.theme-liquid:not(.login-body) .tab.active,
+body.theme-liquid .theme-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.3);
+  box-shadow: var(--lg-press);
+}
+/* Delete / danger buttons keep their red text on glass. */
+body.theme-liquid .btn-mini.btn-danger { color: var(--red); }
+
+/* Confirmation prompts ("Delete all logs?", "Clear the previous attempt?"):
+   a small frosted glass popup. */
+body.theme-liquid .clear-confirm {
+  position: relative;
+  padding: 0.35rem 0.45rem 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: var(--lg-fill-strong);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
+  box-shadow: var(--lg-inner), var(--lg-raise-sm);
+}
+
+/* Status badges and banners: glass, keeping their status text colour. */
+body.theme-liquid .run-badge,
+body.theme-liquid .banner {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.25) 100%);
+  -webkit-backdrop-filter: blur(10px) saturate(180%);
+  backdrop-filter: blur(10px) saturate(180%);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+body.theme-liquid .banner { box-shadow: var(--lg-inner), var(--lg-raise-sm); }

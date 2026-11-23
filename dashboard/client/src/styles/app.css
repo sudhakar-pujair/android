@@ -2142,12 +2142,13 @@ body.theme-liquid:not(.login-body) pre#log {
    The chosen picture replaces the neutral backdrop, covering the window and
    fixed in place. Glass panels get a little more frost, so text stays
    readable over any picture. */
-/* The picture sits on its own layer pinned to the visible window, not on the
-   page itself: it always fills the current screen (scaled to cover it,
-   centred, never stretched), refits when the window is resized or the device
-   rotated, and stays still while the page scrolls. background-attachment:
-   fixed is not used because iOS/iPadOS Safari ignores it and scales the
-   picture to the whole scrolling page instead. */
+/* The picture sits on a layer pinned to the visible window, not on the page
+   itself, so it refits when the window is resized or the device rotated and
+   stays still while the page scrolls (background-attachment: fixed is not
+   used because iOS/iPadOS Safari ignores it).
+   The whole picture is stretched to exactly the screen's size: nothing is
+   cropped and there are no bars or fill. When the picture's shape differs
+   from the screen's, it is squeezed or widened to match. */
 body.theme-liquid.has-wallpaper,
 body.theme-liquid.has-wallpaper.login-body,
 body.theme-liquid.has-wallpaper:not(.login-body) {
@@ -2158,8 +2159,8 @@ body.theme-liquid.has-wallpaper::before {
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: var(--lg-wallpaper) center / cover no-repeat;
   pointer-events: none;
+  background: var(--lg-wallpaper) 0 0 / 100% 100% no-repeat;
 }
 body.theme-liquid.has-wallpaper {
   --lg-fill: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.38) 100%);

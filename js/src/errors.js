@@ -35,6 +35,18 @@ export class UncertainResult extends BookingError {
   }
 }
 
+/**
+ * The booking POST came back as a fast HTML 502/503/504 page. TTD's front end
+ * served a stored error and did not forward the POST, so no order was created
+ * and resending the same request cannot double-book. Exits with code 2.
+ */
+export class FrontNotForwarded extends BookingError {
+  constructor(message) {
+    super(message);
+    this.name = 'FrontNotForwarded';
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Payment-capture error hierarchy (collect_payment_api.py)
 // ---------------------------------------------------------------------------

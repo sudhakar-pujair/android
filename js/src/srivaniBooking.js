@@ -12,6 +12,7 @@
 import {
   BookingError,
   UncertainResult,
+  FrontNotForwarded,
   SheetError,
   LOCK_HELD,
   SESSION_REJECTED,
@@ -2497,7 +2498,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     resetAttemptGuard(); // no nonce, so no booking was sent
     throw err;
   }
-  const nonce = contResult.paymentNonce;
+  let nonce = contResult.paymentNonce;
   if (contResult.message !== 'SUCCESS' || typeof nonce !== 'string' || !nonce) {
     resetAttemptGuard(); // no usable nonce, so no booking was sent
     // Print the raw TTD /dms/continue response so the real reason is visible
@@ -2532,29 +2533,66 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     ? Math.round((serverNow() - publishedInstant) * 1000)
     : null;
   // When the winning /dms/continue reply finished arriving (set by the client).
-  const nonceAtMs = Number.isFinite(client.nonceReceivedAt) ? client.nonceReceivedAt : performance.now();
+  let nonceAtMs = Number.isFinite(client.nonceReceivedAt) ? client.nonceReceivedAt : performance.now();
 
   // Step B (the attempt guard) was written before the race, above.
-  // Step C: send once. client.call() writes the request to the socket before
-  // it returns, so everything below runs while TTD is working on it.
-  const bookingPending = client.call('POST', BOOKING_PATH, payload, nonce);
-  const sendMs = performance.now() - nonceAtMs;
-  detail(`Booking POST sent ${sendMs.toFixed(2)} ms after the nonce arrived.`);
-  if (gapMs !== null) {
-    const when =
-      gapMs < 0
-        ? `${-gapMs} ms EARLY (backend opened before the published time)`
-        : gapMs > 0
-        ? `${gapMs} ms late`
-        : 'exactly on time';
-    detail(
-      `Quota-open gap: /dms/continue first succeeded ${when} vs published ` +
-        `${liveRelease} IST (release ${gapMs >= 0 ? '+' : ''}${gapMs} ms, TTD clock; ` +
-        'measured after the response, so it includes ~1 network RTT — the true ' +
-        'open is a bit earlier than shown). Tune continue_lead_ms from this over several runs.'
-    );
+  // Step C: send. client.call() writes the request to the socket before it
+  // returns, so the lines below run while TTD is working on it. A fast HTML
+  // 502/503/504 is resent inside call() (the front end never forwarded it).
+  // If those resends still do not get through, one fresh nonce is fetched and
+  // the booking is sent once more. Any other failure is not retried.
+  let result;
+  let gapPrinted = false;
+  let refreshedNonce = false;
+  while (true) {
+    const bookingPending = client.call('POST', BOOKING_PATH, payload, nonce);
+    const sendMs = performance.now() - nonceAtMs;
+    detail(`Booking POST sent ${sendMs.toFixed(2)} ms after the nonce arrived.`);
+    if (gapMs !== null && !gapPrinted) {
+      gapPrinted = true;
+      const when =
+        gapMs < 0
+          ? `${-gapMs} ms EARLY (backend opened before the published time)`
+          : gapMs > 0
+          ? `${gapMs} ms late`
+          : 'exactly on time';
+      detail(
+        `Quota-open gap: /dms/continue first succeeded ${when} vs published ` +
+          `${liveRelease} IST (release ${gapMs >= 0 ? '+' : ''}${gapMs} ms, TTD clock; ` +
+          'measured after the response, so it includes ~1 network RTT — the true ' +
+          'open is a bit earlier than shown). Tune continue_lead_ms from this over several runs.'
+      );
+    }
+    try {
+      result = await bookingPending;
+      break;
+    } catch (err) {
+      if (!(err instanceof FrontNotForwarded) || refreshedNonce) throw err;
+      refreshedNonce = true;
+      step('TTD front end did not forward the booking. Getting one fresh nonce and sending it again.');
+      client.nonceReceivedAt = null;
+      let again;
+      try {
+        again = await client.continueNonceRace({
+          count: 1,
+          perRequestTimeout: raceTimeout,
+          retryDeadline: serverNow() + 8,
+          serverNow,
+        });
+      } catch (contErr) {
+        const why = contErr && contErr.message ? contErr.message : String(contErr);
+        throw new FrontNotForwarded(
+          `${err.message} A fresh nonce could not be obtained. ${why}`
+        );
+      }
+      const fresh = again && again.paymentNonce;
+      if (!again || again.message !== 'SUCCESS' || typeof fresh !== 'string' || !fresh) {
+        throw err;
+      }
+      nonce = fresh;
+      nonceAtMs = Number.isFinite(client.nonceReceivedAt) ? client.nonceReceivedAt : performance.now();
+    }
   }
-  const result = await bookingPending;
   detail(`Booking response received; attempt marker: ${attemptFile}.`);
   // Log file: the full response block. Console: one line for a plain rejection
   // such as {"error":"Cannot book as quota exceeded"}, the full block otherwise.

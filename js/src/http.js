@@ -6,7 +6,9 @@
  *
  * Retry table:
  *   booking path = /dms/srivaniCurrentDayDarshanBooking
- *   On booking: ALL errors -> UncertainResult (no retry ever)
+ *   On booking fast HTML 502/503/504 (<200 ms): resend the same POST. The front
+ *     end served a stored page and did not forward it, so no order exists.
+ *   On any other booking error: UncertainResult (no retry — it may have landed)
  *   On non-booking 401/403: BookingError(SESSION_REJECTED), no retry
  *   On non-booking 502/503/504: retry with exponential backoff
  *   On non-booking timeout/connect error: BookingError, no retry
@@ -16,7 +18,7 @@
  */
 
 import https from 'node:https';
-import { BookingError, UncertainResult } from './errors.js';
+import { BookingError, UncertainResult, FrontNotForwarded } from './errors.js';
 import { step, ok, stepDetail, printBookingResponse, responseSummary, istTime } from './log.js';
 import { applyDnsCache } from './dns.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
@@ -32,6 +34,34 @@ export { _request as _requestForTest };
 
 const BASE = 'https://tirupatibalaji.ap.gov.in';
 const BOOKING_PATH = '/dms/srivaniCurrentDayDarshanBooking';
+
+/**
+ * A booking reply faster than this, whose body is an HTML page, was served by
+ * TTD's front end from a stored error. The booking application did not see the
+ * POST (a real answer takes a network round trip plus the server's own work).
+ */
+export const BOOKING_FRONT_MAX_MS = 200;
+/** How many times to resend one nonce after that fast HTML page. 15 × 300 ms. */
+export const BOOKING_FRONT_RESENDS = 15;
+/** Pause between those resends, long enough for a short stored page to expire. */
+export const BOOKING_FRONT_GAP_MS = 300;
+
+/**
+ * True only when this booking reply cannot have created an order: a gateway
+ * status, an HTML error page, and a response faster than a round trip to TTD.
+ * @param {number} status
+ * @param {number} elapsedMs
+ * @param {string} rawBody
+ * @returns {boolean}
+ */
+export function frontDidNotForward(status, elapsedMs, rawBody) {
+  if (status !== 502 && status !== 503 && status !== 504) return false;
+  if (!(typeof elapsedMs === 'number' && elapsedMs >= 0 && elapsedMs < BOOKING_FRONT_MAX_MS)) {
+    return false;
+  }
+  const raw = typeof rawBody === 'string' ? rawBody : '';
+  return /<\s*(!doctype|html|body)\b/i.test(raw);
+}
 
 /**
  * Browser User-Agent sent on every TTD API call. Since 19 Nov 2026 TTD's front
@@ -915,10 +945,38 @@ export class Client {
       if (booking) {
         // Read the TTD response body so the real reason (e.g. quota exceeded,
         // booking closed) is surfaced instead of a bare HTTP status.
+        let raw = '';
+        try { raw = res.body ? res.body.toString('utf8') : ''; } catch { raw = ''; }
+        const elapsedMs = (t1 - t0) * 1000;
+
+        // A fast HTML 502/503/504 is TTD's front end handing back a stored
+        // page. The booking application never saw this POST, so resending the
+        // same nonce cannot create a second order. Anything slower, or a JSON
+        // body, may have been processed and is left uncertain below.
+        if (frontDidNotForward(status, elapsedMs, raw)) {
+          const resends = Number.isFinite(this.bookingFrontResends)
+            ? this.bookingFrontResends
+            : BOOKING_FRONT_RESENDS;
+          const gap = Number.isFinite(this.bookingFrontGapMs)
+            ? this.bookingFrontGapMs
+            : BOOKING_FRONT_GAP_MS;
+          if (attempt < resends) {
+            ok(
+              `Booking POST was not forwarded (HTTP ${status} HTML page in ${elapsedMs.toFixed(0)} ms). ` +
+                `Resending the same request in ${gap} ms (${attempt + 1} of ${resends}).`
+            );
+            if (gap > 0) await new Promise((r) => setTimeout(r, gap));
+            return this._callAttempt(method, path, body, nonce, attempt + 1);
+          }
+          throw new FrontNotForwarded(
+            `Booking POST was not forwarded by TTD's front end ` +
+              `(HTTP ${status} HTML page in under ${BOOKING_FRONT_MAX_MS} ms, ${attempt + 1} times). ` +
+              'No order was created.'
+          );
+        }
+
         let bodyText = '';
-        try {
-          bodyText = res.body ? htmlToText(res.body.toString('utf8').trim()) : '';
-        } catch { bodyText = ''; }
+        try { bodyText = htmlToText(raw.trim()); } catch { bodyText = ''; }
 
         // Print the raw TTD response in the same styled block as a success
         // (full block in the booking log; one line on the console when the

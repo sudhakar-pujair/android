@@ -149,7 +149,7 @@ export default function SettingsPanel({
 
       <div className="field-row">
         <div className="field" id="retry-count-group" hidden={!supportsRetryCount}>
-          <label htmlFor="retry-count">Retry times</label>
+          <label htmlFor="retry-count">Retry</label>
           <input
             type="number"
             id="retry-count"
@@ -175,7 +175,7 @@ export default function SettingsPanel({
         </div>
 
         <div className="field" id="quota-refresh-group" hidden={!supportsContinueLead}>
-          <label htmlFor="quota-refresh-seconds">Quota refresh (s)</label>
+          <label htmlFor="quota-refresh-seconds">Quota (s)</label>
           <input
             type="number"
             id="quota-refresh-seconds"

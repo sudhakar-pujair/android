@@ -3,8 +3,9 @@
  *   - one round sends all `count` requests at once; first SUCCESS wins, the
  *     rest are cancelled on the wire;
  *   - a failed round is raced again until `retryDeadline` while the answers are
- *     transient ("booking not open yet" 403 or "Too many hits");
- *   - a dead session, or a round of only timeouts, is not retried;
+ *     transient ("booking not open yet" 403, "Too many hits", 502/503/504,
+ *     or socket timeout/connect failure);
+ *   - a dead session, or a round of only cancelled/neutral attempts, is not retried;
  *   - without a deadline there is exactly one round.
  * The network is replaced by a stub for Client#_continueAttempt that, like a
  * real request, ends early with reason "aborted" when it is cancelled.
@@ -28,6 +29,7 @@ const RATE_LIMITED = {
 };
 const DEAD_SESSION = { success: false, reason: 'no usable nonce', status: 401, body: '{"message":"Unauthorized"}' };
 const TIMEOUT = { success: false, reason: 'timeout', status: null, body: null };
+const CANCELLED = { success: false, reason: 'aborted', status: null, body: null };
 
 /** Attempt i (counted across rounds) answers plan(i) after delay(i) ms. */
 function scripted(plan, delay = () => 10) {
@@ -107,12 +109,31 @@ test('a dead session is never retried', async () => {
   assert.equal(seen.started, 3, 'no second round');
 });
 
-test('a round of only timeouts is not retried', async () => {
-  const { c, seen } = scripted(() => TIMEOUT);
+test('a round of timeouts is retried until success within the deadline', async () => {
+  const { c, seen } = scripted((i) => (i >= 2 ? OK : TIMEOUT));
+  const data = await c.continueNonceRace({ count: 2, perRequestTimeout: 1, retryDeadline: now() + 5, serverNow: now });
+  assert.equal(data.paymentNonce, 'nonce-1');
+  assert.ok(seen.started >= 3, `expected round 2 retry after timeouts (started ${seen.started})`);
+});
+
+test('a round of only cancelled/aborted attempts is not retried', async () => {
+  const { c, seen } = scripted(() => CANCELLED);
   await assert.rejects(() =>
     c.continueNonceRace({ count: 2, perRequestTimeout: 1, retryDeadline: now() + 5, serverNow: now })
   );
   assert.equal(seen.started, 2);
+});
+
+test('sequential mode sends attempts one at a time without overlapping or retry rounds', async () => {
+  const { c, seen } = scripted((i) => (i === 2 ? OK : NOT_OPEN));
+  const data = await c.continueNonceRace({
+    count: 4,
+    perRequestTimeout: 1,
+    parallel: false,
+  });
+  assert.equal(data.paymentNonce, 'nonce-1');
+  assert.equal(seen.maxInFlight, 1, 'sequential mode never overlaps attempts');
+  assert.equal(seen.started, 3, 'stopped immediately once attempt 3 succeeded');
 });
 
 test('without a deadline there is exactly one round', async () => {

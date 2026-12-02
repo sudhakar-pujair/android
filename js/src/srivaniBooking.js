@@ -683,7 +683,7 @@ async function login(config) {
   // Prime the session — failure is non-fatal.
   try {
     await _httpsRequest(
-      'GET', BASE + '/', { ...COMMON_HEADERS }, null, 30000
+      'GET', BASE + '/', { ...COMMON_HEADERS }, null, 10000
     );
   } catch {
     // non-fatal
@@ -698,11 +698,30 @@ async function login(config) {
     'Content-Type': 'application/x-www-form-urlencoded',
   };
 
+  // A 502/503/504 or transient timeout/connect error on /v1/authenticate means
+  // TTD's auth gateway dropped or refused the request; nothing was booked, so
+  // retry up to 8 times with capped exponential backoff (0.5s..5s).
+  const LOGIN_ATTEMPTS = 8;
+  const LOGIN_TIMEOUT_MS = 20000;
+  const loginBackoffMs = (attempt) => Math.min(5000, 500 * 2 ** (attempt - 1));
   let res;
-  try {
-    res = await _httpsRequest('POST', BASE + AUTH_PATH, headers, body, 30000);
-  } catch (err) {
-    throw new BookingError('Login request failed (connection or invalid response).');
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      res = await _httpsRequest('POST', BASE + AUTH_PATH, headers, body, LOGIN_TIMEOUT_MS);
+    } catch (err) {
+      if (attempt >= LOGIN_ATTEMPTS) {
+        throw new BookingError('Login request failed (connection or invalid response).');
+      }
+      const delay = loginBackoffMs(attempt);
+      ok(`Login request failed (${err.message || 'connection error'}, attempt ${attempt}/${LOGIN_ATTEMPTS}); retrying in ${delay} ms...`);
+      await new Promise((r) => setTimeout(r, delay));
+      continue;
+    }
+    const gatewayError = res.status === 502 || res.status === 503 || res.status === 504;
+    if (!gatewayError || attempt >= LOGIN_ATTEMPTS) break;
+    const delay = loginBackoffMs(attempt);
+    ok(`Login got HTTP ${res.status} (attempt ${attempt}/${LOGIN_ATTEMPTS}); retrying in ${delay} ms...`);
+    await new Promise((r) => setTimeout(r, delay));
   }
 
   if (res.status === 401 || res.status === 403) {
@@ -735,6 +754,58 @@ async function login(config) {
     throw new BookingError('Login succeeded but no userId was returned.');
   }
   return [token, String(userId).trim()];
+}
+
+/**
+ * POST /user/getUserContext right after login, as the TTD website does.
+ * Its response includes the account password, so nothing from it is printed
+ * (the debug log redacts it). A failure here does not stop the run.
+ * @param {Client} client
+ * @param {string} loginUserId
+ */
+async function loadUserContext(client, loginUserId) {
+  try {
+    const ctx = await client.call('POST', '/user/getUserContext');
+    if (ctx && typeof ctx === 'object') {
+      if (ctx.userId !== undefined && String(ctx.userId) !== loginUserId) {
+        ok(`User context reports userId ${ctx.userId}, but login returned ${loginUserId}; continuing with the login userId.`);
+      } else {
+        detail('User context loaded (/user/getUserContext).');
+      }
+      const timeoutSec = parseInt(String(ctx.timeOutPeriod ?? ''), 10);
+      if (Number.isInteger(timeoutSec) && timeoutSec > 0) {
+        client.sessionTimeoutSec = timeoutSec;
+        if (!client.sessionStartedAt) client.sessionStartedAt = Date.now();
+      }
+    } else {
+      detail('User context loaded (/user/getUserContext).');
+    }
+  } catch (err) {
+    ok(`Could not load the user context (/user/getUserContext): ${err.message}. Continuing.`);
+  }
+}
+
+/**
+ * Refresh the TTD auth token via client.refreshSession() when forced (e.g.
+ * after a 401/403 during a long wait) or when the current session age
+ * approaches timeOutPeriod - bufferSec. Returns true if refreshed.
+ * @param {object} client
+ * @param {{ force?: boolean, bufferSec?: number }} [opts]
+ * @returns {Promise<boolean>}
+ */
+async function _maybeRefreshSession(client, { force = false, bufferSec = 120 } = {}) {
+  if (!client || typeof client.refreshSession !== 'function') return false;
+  if (!force) {
+    const timeoutSec = client.sessionTimeoutSec;
+    const startedAt = client.sessionStartedAt;
+    if (!Number.isFinite(timeoutSec) || timeoutSec <= bufferSec || !Number.isFinite(startedAt)) {
+      return false;
+    }
+    const ageSec = (Date.now() - startedAt) / 1000;
+    if (ageSec < timeoutSec - bufferSec) return false;
+  }
+  await client.refreshSession();
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1564,6 +1635,7 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
   // release-time snapshot, every /dms/continue request and the booking POST all
   // start on an already-handshaked socket. Latched so it fires exactly once.
   let poolWarmed = false;
+  let lastSessionRefreshAttemptAt = 0;
 
   while (true) {
     const ts = serverTime();
@@ -1578,11 +1650,24 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     if (rem_s <= 0) break;
     const total = Math.floor(rem_s);
 
+    // Keep long (>20 min) countdowns authenticated without touching the final
+    // 3 minutes before release.
+    if (rem_s > 180 && Date.now() - lastSessionRefreshAttemptAt >= 60_000) {
+      try {
+        const refreshed = await _maybeRefreshSession(client, { bufferSec: 180 });
+        if (refreshed) lastSessionRefreshAttemptAt = Date.now();
+      } catch (err) {
+        lastSessionRefreshAttemptAt = Date.now();
+        ok(`Session refresh during countdown failed (${err.message}); continuing.`);
+      }
+    }
+
     // Shortly before the target, open the pooled connections the release-time
     // calls will use, so none of them pays a TCP+TLS handshake. Fires ONCE,
-    // best-effort: a failure logs and the requests simply connect on demand.
-    // Never fires inside the final 50 ms (rem_s > 0.05). Guard mirrors the
-    // Python port exactly. Disabled when warmLeadMs <= 0 or warmCount <= 0.
+    // non-blocking and best-effort: never await it inside the countdown loop,
+    // so a slow/hung warm-up socket can never delay /dms/continue past fireAt.
+    // Never fires inside the final 50 ms (rem_s > 0.05). Disabled when
+    // warmLeadMs <= 0 or warmCount <= 0.
     if (
       !poolWarmed &&
       warmLeadMs > 0 &&
@@ -1593,7 +1678,9 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
     ) {
       poolWarmed = true;
       try {
-        await client.warmConnections(warmCount);
+        Promise.resolve(client.warmConnections(warmCount)).catch((err) => {
+          ok(`Connection warm-up failed (${err.message}); requests will connect on demand.`);
+        });
       } catch (err) {
         ok(`Connection warm-up failed (${err.message}); requests will connect on demand.`);
       }
@@ -1604,19 +1691,14 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
       slotFetched = true;
       try {
         detail(`${quotaRefreshSeconds} s to release: fetching live quota snapshot from server...`);
+        const snapTimeout = Math.max(2, Math.min(30, Math.floor(rem_s) - 2));
         const snap = object_response(
-          await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
+          await client.call('POST', '/dms/darshansummarySrivaniCurrentDay', null, null, { timeout: snapTimeout, noRetry: true }),
           'quota'
         );
         printQuotaSnapshot(snap, { quiet: true });
-        if (payload && !payload.slotName) {
-          const liveSlot = snap.slottime;
-          if (typeof liveSlot === 'string' && liveSlot.trim()) {
-            payload.slotName = liveSlot.trim();
-            ok(`Reporting Time (slotName) set to: ${payload.slotName}`);
-          } else {
-            detail('slottime not yet available in server response; slotName remains unset.');
-          }
+        if (payload && !_captureDynamicSlot(payload, snap, 'Reporting Time (slotName) set to') && !payload.slotName) {
+          detail('slottime not yet available in server response; slotName remains unset.');
         }
       } catch (err) {
         ok(`Could not fetch quota snapshot at ${quotaRefreshSeconds} s (${err.message}).`);
@@ -1654,6 +1736,57 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
 // ---------------------------------------------------------------------------
 // wait_for_quota
 // ---------------------------------------------------------------------------
+
+// Payloads whose slotName was populated dynamically from a TTD quota summary
+// rather than fixed explicitly in config/--slot-name. Stored in a WeakSet so
+// no extra keys ever serialize into the booking POST body.
+const _dynamicSlotPayloads = new WeakSet();
+
+/**
+ * Store summary.slottime onto payload.slotName unless the user fixed a custom
+ * slotName in config / --slot-name. Prevents an unnecessary blocking snapshot
+ * on the release hot path when prep already received slottime.
+ */
+function _captureDynamicSlot(payload, summary, logPrefix = null) {
+  if (!payload || !summary || typeof summary !== 'object') return false;
+  if (payload.slotName && !_dynamicSlotPayloads.has(payload)) return false;
+  const liveSlot = summary.slottime;
+  if (typeof liveSlot === 'string' && liveSlot.trim()) {
+    const nextSlot = liveSlot.trim();
+    const changed = payload.slotName !== nextSlot;
+    payload.slotName = nextSlot;
+    _dynamicSlotPayloads.add(payload);
+    if (changed && logPrefix) {
+      ok(`${logPrefix}: ${nextSlot}`);
+    }
+    return true;
+  }
+  return false;
+}
+
+/** quotaCount from a quota summary as a number (missing or not numeric: 0). */
+function quotaCountOf(summary) {
+  const n = Number(summary && summary.quotaCount);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** True when a post-release summary reports confirmed bookings exhausting released quota with zero pending. */
+function _isQuotaSoldOutSummary(summary, count) {
+  if (!summary || typeof summary !== 'object') return false;
+  if (quotaCountOf(summary) >= count) return false;
+  if (!_isWholeNumber(summary.success) || Number(summary.success) <= 0) return false;
+  if (!_isWholeNumber(summary.pending) || Number(summary.pending) !== 0) return false;
+  if (!_isWholeNumber(summary.released)) return false;
+  const released = Number(summary.released);
+  return released === 0 || Number(summary.success) >= released;
+}
+
+/** True when an HH:MM:SS IST release time is already behind the server/local clock (unparseable: false). */
+function releaseHasPassed(releaseTime, serverClockOffset = 0) {
+  const offset = Number.isFinite(serverClockOffset) ? serverClockOffset : 0;
+  const at = releaseInstantServerClock(releaseTime, offset);
+  return Number.isFinite(at) && at < Date.now() / 1000 + offset;
+}
 
 /**
  * Poll the quota summary until quotaCount >= requested, within a window.
@@ -1703,6 +1836,7 @@ async function waitForQuota(client, payload, config, originalDay) {
       lastQuota = quota;
     }
     if (quota >= count) {
+      _captureDynamicSlot(payload, summary);
       ok(`Quota is open (quotaCount=${quota}). Proceeding.`);
       return;
     }
@@ -1757,6 +1891,7 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
     'quota'
   );
   printQuotaSnapshot(summary, { quiet: true });
+  _captureDynamicSlot(payload, summary, 'Reporting Time (slotName) noted from quota summary');
 
   if (_hasAmounts(summary)) {
     const lower = integer(summary.minAmount, 'server minAmount', 1);
@@ -1779,21 +1914,46 @@ async function prep_before_release(config, client, payload, { useNtp = true, ntp
   }
 
   let release = summary.quotaReleaseTime;
-  // When the server reports a release time, follow the countdown (below).
-  // When it reports none ("Remaining Time N/A"), there is nothing to count
-  // down to, so instead gate on Available Quota: poll the quota summary until
-  // quotaCount >= requested (bounded by quota_poll_seconds/interval), then
-  // proceed to /dms/continue + booking. waitForQuota raises BookingError if
-  // quota never opens in the window, which correctly stops without booking.
+  // When the server reports a release time still ahead, follow the countdown.
+  // When it reports none ("Remaining Time N/A") or the release time already
+  // passed, gate on Available Quota: if quotaCount >= requested and release
+  // passed, book now; otherwise warn if sold out (and stop if configured)
+  // before waiting for quota via waitForQuota.
   // null is the fire-immediately sentinel consumed by wait_for_release below.
-  if (!release || typeof release !== 'string' || !release.trim()) {
-    ok(
-      'Remaining Time N/A (server did not report a quota release time); ' +
-      'checking Available Quota before booking.'
-    );
-    await waitForQuota(client, payload, config, istDateString());
-    ok('Quota is available; will fire /dms/continue immediately.');
-    release = null;
+  const hasRelease = typeof release === 'string' && release.trim() !== '';
+  const serverOffset = client && Number.isFinite(client.clockOffset) ? client.clockOffset : 0;
+  if (!hasRelease || releaseHasPassed(release, serverOffset)) {
+    const quota = quotaCountOf(summary);
+    if (hasRelease && quota >= count) {
+      ok(
+        `Remaining Time N/A (release time ${release.trim()} IST has passed); ` +
+          `Available Quota ${quota} (need ${count}). Booking now.`
+      );
+      ok('Quota is available; will fire /dms/continue immediately.');
+      release = null;
+    } else {
+      if (hasRelease && _isQuotaSoldOutSummary(summary, count)) {
+        ok(
+          `WARNING: Today's released quota appears exhausted (success=${summary.success}, ` +
+            `released=${summary.released}, pending=${summary.pending}, quotaCount=${quota}, ` +
+            `release=${release.trim()} IST passed).`
+        );
+        if (config && config.stop_when_sold_out === true) {
+          throw new BookingError(
+            `Today's SRIVANI quota is already sold out (success=${summary.success}/${summary.released}, pending=0). ` +
+              'Start before quotaReleaseTime on the next booking day.'
+          );
+        }
+      }
+      ok(
+        hasRelease
+          ? `Remaining Time N/A (release time ${release.trim()} IST has passed); checking Available Quota before booking.`
+          : 'Remaining Time N/A (server did not report a quota release time); checking Available Quota before booking.'
+      );
+      await waitForQuota(client, payload, config, istDateString());
+      ok('Quota is available; will fire /dms/continue immediately.');
+      release = null;
+    }
   }
 
   stepDetail('[prep 4/7] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...');
@@ -2389,22 +2549,40 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   }
 
   // PHASE 3 — at release time
-  // When the slot name is already known (custom Slot name or config), nothing is
-  // read from the website here, so /dms/continue starts without waiting for it.
+  // When the slot name is already known (custom Slot name, config, or already
+  // cached during prep/T-30s refresh), skip the blocking snapshot here so
+  // /dms/continue fires immediately at the target instant.
   let snap = null;
   if (payload.slotName) {
-    ok(`Reporting Time (slotName) fixed: ${payload.slotName} — not read from the website.`);
+    const source = _dynamicSlotPayloads.has(payload) ? 'cached from quota summary' : 'fixed';
+    ok(`Reporting Time (slotName) ${source}: ${payload.slotName} — not delaying /dms/continue.`);
   } else {
     stepDetail('Fetching fresh quota snapshot at release time...');
-    snap = object_response(
-      await client.call('POST', '/dms/darshansummarySrivaniCurrentDay'),
-      'quota'
-    );
+    // Single fast attempt (2s cap, no retry). If it fails or times out, carry
+    // on to /dms/continue immediately rather than delaying release over a slot label.
+    try {
+      snap = object_response(
+        await client.call('POST', '/dms/darshansummarySrivaniCurrentDay', null, null, { timeout: 2, noRetry: true }),
+        'quota'
+      );
+    } catch (err) {
+      ok(`Quota snapshot failed (${err.message}).`);
+    }
+    if (!snap) {
+      payload.slotName = null;
+      ok('Quota snapshot unavailable; continuing without it (slotName null). Booking may be rejected if TTD requires a slot.');
+    }
+  }
+  if (snap) {
     printQuotaSnapshot(snap, { quiet: true });
     const liveSlot = snap.slottime;
     if (typeof liveSlot === 'string' && liveSlot.trim()) {
       payload.slotName = liveSlot.trim();
+      _dynamicSlotPayloads.add(payload);
       ok(`Reporting Time (slotName) set to: ${payload.slotName}`);
+    } else {
+      payload.slotName = null;
+      ok('TTD reports no Reporting Time (slottime null); sending slotName null, as the TTD website does.');
     }
   }
 
@@ -2428,20 +2606,29 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
     snap && typeof snap.quotaReleaseTime === 'string' && snap.quotaReleaseTime.trim()
       ? snap.quotaReleaseTime.trim()
       : release;
-  // Retry window (as on auto-js-user): keep re-racing /dms/continue until this
-  // many seconds past the release time while TTD answers "Booking opens at
-  // ...; try again later" or "Too many hits". Config continue_retry_grace_seconds.
+  // Retry window: keep re-racing /dms/continue until at least this many seconds
+  // past both the release time and the actual start of the race so transient
+  // "Booking opens at...", "Too many hits", and 502/503/504 spikes still retry
+  // even if prep/snapshot finished after quotaReleaseTime.
   const retryGraceSeconds = (() => {
     const cfg = config.continue_retry_grace_seconds;
     if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
-    return 5.0;
+    return 8.0;
   })();
-  let retryDeadline = releaseInstantServerClock(liveRelease, offset, retryGraceSeconds);
-  // No release time anywhere (quota-already-available path): still allow a
-  // short retry window measured from now, so a transient 403 is retried.
-  if (!Number.isFinite(retryDeadline)) {
-    retryDeadline = serverNow() + retryGraceSeconds;
-  }
+  const releaseDeadline = releaseInstantServerClock(liveRelease, offset, retryGraceSeconds);
+  const startDeadline = serverNow() + retryGraceSeconds;
+  const retryDeadline = Number.isFinite(releaseDeadline)
+    ? Math.max(releaseDeadline, startDeadline)
+    : startDeadline;
+
+  // "Parallel Continue" (config continue_parallel, default true): all attempts
+  // at once, with retry rounds until the deadline. false: one attempt at a time,
+  // spread evenly from (release - Continue lead) to the release time, no rounds.
+  const parallel = config.continue_parallel !== false;
+  const leadSeconds = (Number.isFinite(leadMs) && leadMs >= 0 ? leadMs : 1000) / 1000;
+  const releaseInstant = releaseInstantServerClock(liveRelease, offset, 0);
+  const spreadTo = Number.isFinite(releaseInstant) ? releaseInstant : null;
+  const spreadFrom = spreadTo === null ? null : spreadTo - leadSeconds;
 
   // Exclusive attempt guard, written (and fsynced) BEFORE the race rather than
   // between the nonce and the booking POST, so its ~2-4 ms disk flush is not
@@ -2468,6 +2655,9 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
       perRequestTimeout: raceTimeout,
       retryDeadline: Number.isFinite(retryDeadline) ? retryDeadline : null,
       serverNow,
+      parallel,
+      spreadFrom,
+      spreadTo,
     });
   } catch (err) {
     // If the attempts failed due to "Too many hits", print each attempt's TTD response
@@ -2834,7 +3024,8 @@ function parseCli(argv) {
     quotaRefresh: true,
     quotaRefreshSeconds: null,
     continueRaceCount: null,
-    continueParallel: false,
+    continueParallel: null,
+    continueSequential: false,
     verbose: false,
     debug: true,
     debugFile: null,
@@ -2868,7 +3059,8 @@ function parseCli(argv) {
       '  --no-quota-refresh      Skip the quota snapshot refresh before release (default: refresh)\n' +
       '  --quota-refresh-seconds N  Refresh quota N s before release (1-600, default: 30)\n' +
       '  --continue-race-count N Concurrent /dms/continue requests per round (1-100)\n' +
-      '  --continue-parallel     Accepted for compatibility; attempts are always sent at once, in rounds\n' +
+      '  --continue-parallel     Accepted for compatibility; parallel rounds are the default\n' +
+      '  --continue-sequential   Send /dms/continue attempts one at a time, spread over the lead window (default: all at once)\n' +
       '  --verbose, -v           Print the full numbered transcript on the console too\n' +
       '                          (always saved to logs/booking/run-<timestamp>.log;\n' +
       '                          also enabled by VERBOSE=1)\n' +
@@ -2957,6 +3149,9 @@ function parseCli(argv) {
       i++;
     } else if (f === '--continue-parallel') {
       args.continueParallel = true;
+      i++;
+    } else if (f === '--continue-sequential') {
+      args.continueSequential = true;
       i++;
     } else if (f === '--lead-ms') {
       const raw = flags[++i] ?? usage('--lead-ms requires a value');
@@ -3084,7 +3279,9 @@ async function main() {
     if (args.continueRaceCount != null) {
       config.continue_race_count = args.continueRaceCount;
     }
-    if (args.continueParallel) {
+    if (args.continueSequential) {
+      config.continue_parallel = false;
+    } else if (args.continueParallel) {
       config.continue_parallel = true;
     }
 
@@ -3178,6 +3375,21 @@ async function main() {
     payload.userId = loginUserId;
 
     client = new Client(token);
+    await loadUserContext(client, loginUserId);
+    if ((process.env.TTD_USERNAME || config.username) && (process.env.TTD_PASSWORD || config.password)) {
+      client.refreshSession = async () => {
+        step('Refreshing TTD session token before expiry (POST /v1/authenticate)...');
+        const [newToken, newUserId] = await login(config);
+        if (newUserId !== loginUserId) {
+          throw new BookingError('Re-authenticated account does not match the logged-in userId.');
+        }
+        client.token = newToken;
+        client.sessionStartedAt = Date.now();
+        ok('TTD session token refreshed.');
+        await loadUserContext(client, loginUserId);
+        return newToken;
+      };
+    }
 
     if (args.when) {
       await report_release(client, payload);
@@ -3296,4 +3508,15 @@ if (
 // dispatch predicate and the N/A quota-gating logic directly without a live
 // run. Non-behavioural: the CLI entry point above is unchanged and these
 // symbols keep their internal definitions/usages.
-export { WLPG_PG_IDS, usesRazorpay, waitForQuota, prep_before_release, wait_for_release, prepareSubmissionFiles };
+export {
+  WLPG_PG_IDS,
+  usesRazorpay,
+  waitForQuota,
+  prep_before_release,
+  wait_for_release,
+  prepareSubmissionFiles,
+  login,
+  _submit_once,
+  _isQuotaSoldOutSummary,
+  releaseHasPassed,
+};

@@ -10,8 +10,7 @@
  *     end served a stored page and did not forward it, so no order exists.
  *   On any other booking error: UncertainResult (no retry — it may have landed)
  *   On non-booking 401/403: BookingError(SESSION_REJECTED), no retry
- *   On non-booking 502/503/504: retry with exponential backoff
- *   On non-booking timeout/connect error: BookingError, no retry
+ *   On non-booking 502/503/504 or timeout/connect error: retry with exponential backoff
  *   On 2xx empty body: UncertainResult on booking; null on non-booking
  *   On 2xx >2MB or non-JSON: UncertainResult on booking; BookingError on non-booking
  *   On 2xx valid JSON: return parsed object
@@ -484,26 +483,59 @@ function _isFatalContinueOutcome(o) {
 }
 
 /**
+ * True when an HTTP status on /dms/continue is a transient gateway/edge error
+ * (e.g. HTTP 502 during release spikes). /dms/continue only issues a nonce and
+ * does not book, so retrying after brief backoff is safe.
+ *
+ * @param {number|null|undefined} status
+ * @returns {boolean}
+ */
+function _isTransientGatewayStatus(status) {
+  return status === 502 || status === 503 || status === 504;
+}
+
+/**
+ * True when a /dms/continue attempt failed with a transient transport error
+ * (socket timeout or connection drop/refusal), excluding local 'aborted'
+ * cancellations caused by another winning/rate-limited attempt.
+ *
+ * @param {{status?:number|null, reason?:string|null}|null|undefined} o
+ * @returns {boolean}
+ */
+function _isTransientNetworkOutcome(o) {
+  if (!o || (o.status !== null && o.status !== undefined)) return false;
+  return o.reason === 'timeout' || o.reason === 'connect';
+}
+
+/**
  * Should a whole failed round be retried? Yes when NO outcome is genuinely
  * fatal and at least one outcome is a positive transient signal
- * (booking-not-open-yet or Too-many-hits). A round of only neutral failures
- * (cancelled, timeout, connection error) is not retried.
+ * (booking-not-open-yet, Too-many-hits, transient 502/503/504 gateway error,
+ * or socket timeout/connect failure). A round of only cancelled/neutral
+ * failures is not retried.
  *
- * @param {Array<{status:number|null, body:string|null}>} outcomes
- * @returns {{ retry: boolean, rateLimited: boolean }}
+ * @param {Array<{status:number|null, body:string|null, reason?:string|null}>} outcomes
+ * @returns {{ retry: boolean, rateLimited: boolean, notOpen: boolean, gatewayError: boolean, networkError: boolean }}
  */
 function _classifyContinueFailure(outcomes) {
   let anyFatal = false;
   let anyNotOpen = false;
   let anyRateLimited = false;
+  let anyGatewayError = false;
+  let anyNetworkError = false;
   for (const o of outcomes || []) {
     if (_isFatalContinueOutcome(o)) anyFatal = true;
     if (o && _isBookingNotOpenYet(o.status, o.body)) anyNotOpen = true;
     if (o && _isTooManyHitsBody(o.body)) anyRateLimited = true;
+    if (o && _isTransientGatewayStatus(o.status)) anyGatewayError = true;
+    if (_isTransientNetworkOutcome(o)) anyNetworkError = true;
   }
   return {
-    retry: !anyFatal && (anyNotOpen || anyRateLimited),
+    retry: !anyFatal && (anyNotOpen || anyRateLimited || anyGatewayError || anyNetworkError),
     rateLimited: anyRateLimited,
+    notOpen: anyNotOpen,
+    gatewayError: anyGatewayError,
+    networkError: anyNetworkError,
   };
 }
 
@@ -524,6 +556,10 @@ export class Client {
     this.timeout = timeout;
     /** Clock offset (server epoch seconds − local epoch seconds), or 0. */
     this.clockOffset = 0;
+    /** Epoch ms when the current token was authenticated/refreshed. */
+    this.sessionStartedAt = Date.now();
+    /** Server-reported session timeout in seconds (e.g. timeOutPeriod=1200). */
+    this.sessionTimeoutSec = null;
     /** Total attempts per call (1 initial + N-1 retries). */
     this.retryAttempts = 4;
     /** Initial backoff delay in milliseconds. */
@@ -556,8 +592,18 @@ export class Client {
    * @param {string|null} [nonce]
    * @returns {Promise<*>}     Parsed JSON body, or null
    */
-  call(method, path, body = null, nonce = null) {
-    return this._callAttempt(method, path, body, nonce, 0);
+  /**
+   * Dispatch a single API call; non-booking 502/503/504 and transient
+   * timeout/connect failures are retried with exponential backoff.
+   * @param {string} method
+   * @param {string} path      Must start with /common/, /dms/, /eDonation/, or /wlpgpayment/
+   * @param {*} [body]         JSON-serialisable object, or null/undefined
+   * @param {string|null} [nonce]
+   * @param {{ timeout?: number, noRetry?: boolean }} [opts]
+   * @returns {Promise<*>}     Parsed JSON body, or null
+   */
+  call(method, path, body = null, nonce = null, opts = {}) {
+    return this._callAttempt(method, path, body, nonce, 0, opts);
   }
 
   /**
@@ -665,10 +711,21 @@ export class Client {
    *  - A genuine session rejection, or a round of only timeouts/connection
    *    failures, is not retried.
    *
-   * @param {{ count?: number, perRequestTimeout?: number, retryDeadline?: number|null, serverNow?: (() => number)|null }} opts
+   * @param {{ count?: number, perRequestTimeout?: number, retryDeadline?: number|null, serverNow?: (() => number)|null, parallel?: boolean, spreadFrom?: number|null, spreadTo?: number|null }} opts
    * @returns {Promise<object>}  Winning /dms/continue JSON response
    */
-  async continueNonceRace({ count = 3, perRequestTimeout = 4, retryDeadline = null, serverNow = null } = {}) {
+  async continueNonceRace({
+    count = 3,
+    perRequestTimeout = 4,
+    retryDeadline = null,
+    serverNow = null,
+    parallel = true,
+    spreadFrom = null,
+    spreadTo = null,
+  } = {}) {
+    if (!parallel) {
+      return this._continueSequential({ count, perRequestTimeout, spreadFrom, spreadTo, serverNow });
+    }
     const RETRY_SLEEP_MS = 200;       // gap between rounds for an early-fire 403
     const RATE_LIMIT_SLEEP_MS = 500;  // longer backoff after "Too many hits"
     count = Math.max(1, Math.trunc(count));
@@ -683,17 +740,20 @@ export class Client {
       const outcome = await this._continueRound({ count, perRequestTimeout, round: attemptNo });
       if (outcome.won) return outcome.data;
 
-      const { retry, rateLimited } = _classifyContinueFailure(outcome.outcomes);
+      const { retry, rateLimited, notOpen, gatewayError } = _classifyContinueFailure(outcome.outcomes);
 
       if (canRetry && retry && serverNow() < retryDeadline) {
         const sleepMs = rateLimited ? RATE_LIMIT_SLEEP_MS : RETRY_SLEEP_MS;
         const remain = (retryDeadline - serverNow()).toFixed(1);
+        const why = rateLimited
+          ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
+          : notOpen
+            ? `TTD says booking not open yet; retrying in ${sleepMs} ms`
+            : gatewayError
+              ? `TTD gateway error (HTTP 502/503/504); retrying in ${sleepMs} ms`
+              : `network error/timeout on /dms/continue; retrying in ${sleepMs} ms`;
         step(
-          `/dms/continue round ${attemptNo}: ` +
-            (rateLimited
-              ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
-              : `TTD says booking not open yet; retrying in ${sleepMs} ms`) +
-            ` (${remain}s before the retry deadline).`
+          `/dms/continue round ${attemptNo}: ${why} (${remain}s before the retry deadline).`
         );
         await new Promise((r) => setTimeout(r, sleepMs));
         continue;
@@ -708,6 +768,56 @@ export class Client {
       }
       throw new BookingError(_formatContinueFailure(outcome.outcomes, perRequestTimeout));
     }
+  }
+
+  /**
+   * Sequential mode: send up to `count` /dms/continue requests ONE AT A TIME and
+   * return the first SUCCESS. Each request waits for the previous answer. When
+   * `serverNow`, `spreadFrom` and `spreadTo` are given the attempts are spaced
+   * evenly across that window; otherwise they go back to back. There are no
+   * retry rounds, so `count` is a hard cap on requests sent.
+   *
+   * Stops early only on a dead session (401, or a 403 that is not "booking
+   * opens at ..."). After a "Too many hits" answer the next attempt waits at
+   * least 500 ms.
+   * @private
+   */
+  async _continueSequential({ count, perRequestTimeout, spreadFrom, spreadTo, serverNow }) {
+    const RATE_LIMIT_PAUSE_MS = 500;
+    count = Math.max(1, Math.trunc(count));
+    const scheduled =
+      count > 1 &&
+      typeof serverNow === 'function' &&
+      Number.isFinite(spreadFrom) &&
+      Number.isFinite(spreadTo);
+    const gapMs = scheduled ? Math.max(0, ((spreadTo - spreadFrom) / (count - 1)) * 1000) : 0;
+    step(
+      `Sending /dms/continue one at a time: ${count} attempt${count === 1 ? '' : 's'}` +
+        (scheduled ? `, one every ${Math.round(gapMs)} ms` : ', back to back') +
+        ` (per-request timeout ${perRequestTimeout}s), no retry rounds.`
+    );
+    const outcomes = [];
+    let notBefore = 0; // earliest local time (ms) the next attempt may go out
+    for (let idx = 0; idx < count; idx += 1) {
+      let waitMs = notBefore - Date.now();
+      if (scheduled) {
+        const slotMs = (spreadFrom + (idx * (spreadTo - spreadFrom)) / (count - 1) - serverNow()) * 1000;
+        waitMs = Math.max(waitMs, slotMs);
+      }
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      const outcome = await this._continueAttempt(perRequestTimeout);
+      outcomes.push(outcome);
+      if (outcome.success) {
+        step(`/dms/continue attempt ${idx + 1} of ${count} succeeded in ${outcome.elapsedMs} ms.`);
+        return outcome.data;
+      }
+      if (_isFatalContinueOutcome(outcome)) break; // dead session: more attempts cannot help
+      if (_isTooManyHitsBody(outcome.body)) {
+        step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); pausing ${RATE_LIMIT_PAUSE_MS} ms.`);
+        notBefore = Date.now() + RATE_LIMIT_PAUSE_MS;
+      }
+    }
+    throw new BookingError(_formatContinueFailure(outcomes, perRequestTimeout));
   }
 
   /**
@@ -855,12 +965,15 @@ export class Client {
    * Internal: make one attempt, retrying on eligible non-booking errors.
    * @private
    */
-  async _callAttempt(method, path, body, nonce, attempt) {
+  async _callAttempt(method, path, body, nonce, attempt, opts = {}) {
     if (
       !path.startsWith('/common/') &&
       !path.startsWith('/dms/') &&
       !path.startsWith('/eDonation/') &&
-      !path.startsWith('/wlpgpayment/')
+      !path.startsWith('/wlpgpayment/') &&
+      // Calls the TTD website itself makes (seen in a browser capture).
+      path !== '/user/getUserContext' &&
+      path !== '/content/Timer.json'
     ) {
       throw new BookingError('Unexpected API path.');
     }
@@ -890,6 +1003,11 @@ export class Client {
 
     const booking = path === BOOKING_PATH;
     const traceTiming = booking || path === '/dms/continue';
+    const timeoutSec =
+      opts && typeof opts.timeout === 'number' && Number.isFinite(opts.timeout) && opts.timeout > 0
+        ? opts.timeout
+        : this.timeout;
+    const allowRetry = !(opts && opts.noRetry);
 
     let url = BASE + path;
     if (method.toUpperCase() === 'GET') {
@@ -900,7 +1018,7 @@ export class Client {
     const t0 = Date.now() / 1000;
     // The request is written to the socket inside _request before it returns;
     // the progress line comes after, so logging never delays the send.
-    const pending = _request(method, url, headers, payload, this.timeout * 1000);
+    const pending = _request(method, url, headers, payload, timeoutSec * 1000);
     if (traceTiming) {
       stepDetail(`Starting ${method.toUpperCase()} ${path} (attempt ${attempt + 1}; local IST)...`);
     }
@@ -922,6 +1040,22 @@ export class Client {
         throw new UncertainResult(
           'Booking result is unknown. Check TTD transaction history before retrying.'
         );
+      }
+      if (!traceTiming) {
+        const detailMsg = err && err.error && err.error.message ? `: ${err.error.message}` : '';
+        step(
+          `${method.toUpperCase()} ${path}: request failed (${err && err.kind}${detailMsg}); ` +
+            `elapsed ${elapsed.toFixed(1)} ms.`
+        );
+      }
+      if (allowRetry && attempt < this.retryAttempts - 1) {
+        const delay = this.retryDelayMs * Math.pow(this.retryBackoff, attempt);
+        ok(
+          `${err && err.kind ? err.kind : 'connection error'} on ${path} ` +
+            `(attempt ${attempt + 1}/${this.retryAttempts}); retrying in ${delay.toFixed(0)} ms...`
+        );
+        await new Promise((r) => setTimeout(r, delay));
+        return this._callAttempt(method, path, body, nonce, attempt + 1, opts);
       }
       throw new BookingError('API connection/JSON response failed; stopped without retries.');
     }
@@ -966,7 +1100,7 @@ export class Client {
                 `Resending the same request in ${gap} ms (${attempt + 1} of ${resends}).`
             );
             if (gap > 0) await new Promise((r) => setTimeout(r, gap));
-            return this._callAttempt(method, path, body, nonce, attempt + 1);
+            return this._callAttempt(method, path, body, nonce, attempt + 1, opts);
           }
           throw new FrontNotForwarded(
             `Booking POST was not forwarded by TTD's front end ` +
@@ -1044,14 +1178,14 @@ export class Client {
       }
 
       // Non-booking: transient gateway error — retry with backoff.
-      if ((status === 502 || status === 503 || status === 504) && attempt < this.retryAttempts - 1) {
+      if (allowRetry && (status === 502 || status === 503 || status === 504) && attempt < this.retryAttempts - 1) {
         const delay = this.retryDelayMs * Math.pow(this.retryBackoff, attempt);
         ok(
           `HTTP ${status} on ${path} (attempt ${attempt + 1}/${this.retryAttempts}); ` +
             `retrying in ${delay.toFixed(0)} ms...`
         );
         await new Promise((r) => setTimeout(r, delay));
-        return this._callAttempt(method, path, body, nonce, attempt + 1);
+        return this._callAttempt(method, path, body, nonce, attempt + 1, opts);
       }
 
       throw new BookingError(
@@ -1103,7 +1237,7 @@ export class Client {
 // output contract (verbatim TTD bodies, NO_RESPONSE labelling, no "overloaded"
 // interpretation) can be unit-tested directly. Non-behavioural: the function
 // is unchanged and still used internally by continueNonceRace above.
-export { _formatContinueFailure };
+export { _formatContinueFailure, _classifyContinueFailure };
 
 // Export the shared keep-alive agent so pre-warming, shutdown, and tests all
 // reference the exact same instance both request call sites use.

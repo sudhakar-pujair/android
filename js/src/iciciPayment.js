@@ -10,6 +10,7 @@ import https from 'node:https';
 import { URL } from 'node:url';
 import { PaymentError, PaymentUncertain } from './errors.js';
 import { applyDnsCache } from './dns.js';
+import { bookingAgent } from './http.js';
 import { isDebug, logRequest, logResponse, logFailure } from './debug.js';
 import { PaymentCompletion } from './paymentConfirmation.js';
 import { step, ok } from './log.js';
@@ -517,6 +518,9 @@ function _httpsPost(url, headers, body, timeoutMs) {
       port: parsed.port || 443,
       path: parsed.pathname + parsed.search,
       headers,
+      // Same keep-alive pool as the booking POST: reuse already-handshaked
+      // sockets instead of opening a new TLS connection during checkout.
+      agent: bookingAgent,
     };
     applyDnsCache(options);
 
@@ -543,6 +547,10 @@ function _httpsPost(url, headers, body, timeoutMs) {
         if (isDebug()) logFailure({ method: 'POST', url, kind: 'connect', error: err.message, elapsedMs: Date.now() - started });
         reject(err);
       });
+    });
+
+    req.on('socket', (socket) => {
+      if (typeof socket.setNoDelay === 'function') socket.setNoDelay(true);
     });
 
     req.setTimeout(timeoutMs, () => {

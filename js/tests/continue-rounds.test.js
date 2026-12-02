@@ -124,7 +124,7 @@ test('a round of only cancelled/aborted attempts is not retried', async () => {
   assert.equal(seen.started, 2);
 });
 
-test('sequential mode sends attempts one at a time without overlapping or retry rounds', async () => {
+test('sequential mode sends attempts one at a time without overlapping or retry rounds when no deadline', async () => {
   const { c, seen } = scripted((i) => (i === 2 ? OK : NOT_OPEN));
   const data = await c.continueNonceRace({
     count: 4,
@@ -134,6 +134,20 @@ test('sequential mode sends attempts one at a time without overlapping or retry 
   assert.equal(data.paymentNonce, 'nonce-1');
   assert.equal(seen.maxInFlight, 1, 'sequential mode never overlaps attempts');
   assert.equal(seen.started, 3, 'stopped immediately once attempt 3 succeeded');
+});
+
+test('sequential mode retries transient failures past count until retryDeadline', async () => {
+  const { c, seen } = scripted((i) => (i >= 3 ? OK : TIMEOUT));
+  const data = await c.continueNonceRace({
+    count: 2,
+    perRequestTimeout: 1,
+    retryDeadline: now() + 5,
+    serverNow: now,
+    parallel: false,
+  });
+  assert.equal(data.paymentNonce, 'nonce-1');
+  assert.equal(seen.maxInFlight, 1, 'sequential retries never overlap attempts');
+  assert.equal(seen.started, 4, 'retried past count=2 until attempt 4 succeeded');
 });
 
 test('without a deadline there is exactly one round', async () => {

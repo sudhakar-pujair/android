@@ -539,6 +539,29 @@ function _classifyContinueFailure(outcomes) {
   };
 }
 
+const CONTINUE_RETRY_SLEEP_MS = 200;       // gap after transient 403/502/timeout
+const CONTINUE_RATE_LIMIT_SLEEP_MS = 500;  // longer backoff after "Too many hits"
+
+/**
+ * Shared retry classification, backoff sleep duration, and log reason for
+ * both parallel rounds and sequential /dms/continue retries.
+ *
+ * @param {Array<{status:number|null, body:string|null, reason?:string|null}>} outcomes
+ * @returns {{ retry: boolean, rateLimited: boolean, notOpen: boolean, gatewayError: boolean, networkError: boolean, sleepMs: number, why: string }}
+ */
+function _continueRetryDecision(outcomes) {
+  const cls = _classifyContinueFailure(outcomes);
+  const sleepMs = cls.rateLimited ? CONTINUE_RATE_LIMIT_SLEEP_MS : CONTINUE_RETRY_SLEEP_MS;
+  const why = cls.rateLimited
+    ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
+    : cls.notOpen
+      ? `TTD says booking not open yet; retrying in ${sleepMs} ms`
+      : cls.gatewayError
+        ? `TTD gateway error (HTTP 502/503/504); retrying in ${sleepMs} ms`
+        : `network error/timeout on /dms/continue; retrying in ${sleepMs} ms`;
+  return { ...cls, sleepMs, why };
+}
+
 /**
  * HTTP client that carries a TTD session token and implements the full retry
  * table for the booking engine.
@@ -724,10 +747,8 @@ export class Client {
     spreadTo = null,
   } = {}) {
     if (!parallel) {
-      return this._continueSequential({ count, perRequestTimeout, spreadFrom, spreadTo, serverNow });
+      return this._continueSequential({ count, perRequestTimeout, retryDeadline, spreadFrom, spreadTo, serverNow });
     }
-    const RETRY_SLEEP_MS = 200;       // gap between rounds for an early-fire 403
-    const RATE_LIMIT_SLEEP_MS = 500;  // longer backoff after "Too many hits"
     count = Math.max(1, Math.trunc(count));
     const canRetry =
       typeof retryDeadline === 'number' &&
@@ -740,18 +761,10 @@ export class Client {
       const outcome = await this._continueRound({ count, perRequestTimeout, round: attemptNo });
       if (outcome.won) return outcome.data;
 
-      const { retry, rateLimited, notOpen, gatewayError } = _classifyContinueFailure(outcome.outcomes);
+      const { retry, sleepMs, why } = _continueRetryDecision(outcome.outcomes);
 
       if (canRetry && retry && serverNow() < retryDeadline) {
-        const sleepMs = rateLimited ? RATE_LIMIT_SLEEP_MS : RETRY_SLEEP_MS;
         const remain = (retryDeadline - serverNow()).toFixed(1);
-        const why = rateLimited
-          ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
-          : notOpen
-            ? `TTD says booking not open yet; retrying in ${sleepMs} ms`
-            : gatewayError
-              ? `TTD gateway error (HTTP 502/503/504); retrying in ${sleepMs} ms`
-              : `network error/timeout on /dms/continue; retrying in ${sleepMs} ms`;
         step(
           `/dms/continue round ${attemptNo}: ${why} (${remain}s before the retry deadline).`
         );
@@ -771,20 +784,21 @@ export class Client {
   }
 
   /**
-   * Sequential mode: send up to `count` /dms/continue requests ONE AT A TIME and
-   * return the first SUCCESS. Each request waits for the previous answer. When
-   * `serverNow`, `spreadFrom` and `spreadTo` are given the attempts are spaced
-   * evenly across that window; otherwise they go back to back. There are no
-   * retry rounds, so `count` is a hard cap on requests sent.
-   *
-   * Stops early only on a dead session (401, or a 403 that is not "booking
-   * opens at ..."). After a "Too many hits" answer the next attempt waits at
-   * least 500 ms.
+   * Sequential mode: send /dms/continue requests ONE AT A TIME and return the
+   * first SUCCESS. The initial `count` attempts are spaced evenly across
+   * `[spreadFrom, spreadTo]` when given; if `retryDeadline` and `serverNow`
+   * are supplied and all `count` attempts fail with a transient error
+   * (502/503/504, timeout/connect, "booking opens at...", or "Too many hits"),
+   * single sequential retries continue until `retryDeadline`. Stops early on a
+   * dead session (401 or non-early 403) or non-transient failure.
    * @private
    */
-  async _continueSequential({ count, perRequestTimeout, spreadFrom, spreadTo, serverNow }) {
-    const RATE_LIMIT_PAUSE_MS = 500;
+  async _continueSequential({ count, perRequestTimeout, retryDeadline = null, spreadFrom, spreadTo, serverNow }) {
     count = Math.max(1, Math.trunc(count));
+    const canRetry =
+      typeof retryDeadline === 'number' &&
+      Number.isFinite(retryDeadline) &&
+      typeof serverNow === 'function';
     const scheduled =
       count > 1 &&
       typeof serverNow === 'function' &&
@@ -794,28 +808,58 @@ export class Client {
     step(
       `Sending /dms/continue one at a time: ${count} attempt${count === 1 ? '' : 's'}` +
         (scheduled ? `, one every ${Math.round(gapMs)} ms` : ', back to back') +
-        ` (per-request timeout ${perRequestTimeout}s), no retry rounds.`
+        ` (per-request timeout ${perRequestTimeout}s)` +
+        (canRetry ? ', retrying transient failures until deadline.' : ', no retry rounds.')
     );
     const outcomes = [];
     let notBefore = 0; // earliest local time (ms) the next attempt may go out
-    for (let idx = 0; idx < count; idx += 1) {
+    let deadlinePassed = false;
+    for (let idx = 0; ; idx += 1) {
       let waitMs = notBefore - Date.now();
-      if (scheduled) {
+      if (scheduled && idx < count) {
         const slotMs = (spreadFrom + (idx * (spreadTo - spreadFrom)) / (count - 1) - serverNow()) * 1000;
         waitMs = Math.max(waitMs, slotMs);
       }
       if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      const sentAt = istTime();
       const outcome = await this._continueAttempt(perRequestTimeout);
       outcomes.push(outcome);
+      ok(
+        `/dms/continue attempt ${idx + 1}: sent ${sentAt}, reply ${istTime()}` +
+          (Number.isFinite(outcome.elapsedMs) ? ` (${outcome.elapsedMs} ms)` : '') +
+          ` — ${_attemptResult(outcome)}`
+      );
+      const where = _timingLine(outcome.timing, outcome.reason);
+      if (where) ok(`  where the time went: ${where}`);
       if (outcome.success) {
-        step(`/dms/continue attempt ${idx + 1} of ${count} succeeded in ${outcome.elapsedMs} ms.`);
+        step(`/dms/continue attempt ${idx + 1} succeeded in ${outcome.elapsedMs} ms.`);
         return outcome.data;
       }
       if (_isFatalContinueOutcome(outcome)) break; // dead session: more attempts cannot help
-      if (_isTooManyHitsBody(outcome.body)) {
-        step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); pausing ${RATE_LIMIT_PAUSE_MS} ms.`);
-        notBefore = Date.now() + RATE_LIMIT_PAUSE_MS;
+      if (idx + 1 < count) {
+        if (_isTooManyHitsBody(outcome.body)) {
+          step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); pausing ${CONTINUE_RATE_LIMIT_SLEEP_MS} ms.`);
+          notBefore = Date.now() + CONTINUE_RATE_LIMIT_SLEEP_MS;
+        }
+        continue;
       }
+      if (!canRetry) break;
+      const decision = _continueRetryDecision([outcome]);
+      if (!decision.retry) break;
+      if (serverNow() >= retryDeadline) {
+        deadlinePassed = true;
+        break;
+      }
+      const remain = (retryDeadline - serverNow()).toFixed(1);
+      step(`/dms/continue attempt ${idx + 1}: ${decision.why} (${remain}s before the retry deadline).`);
+      notBefore = Date.now() + decision.sleepMs;
+    }
+    if (deadlinePassed) {
+      throw new BookingError(
+        `/dms/continue could not obtain a nonce within the retry window ` +
+          `after ${outcomes.length} attempt(s) (deadline passed). No booking sent. ` +
+          `Last TTD responses:\n${_formatContinueFailure(outcomes, perRequestTimeout)}`
+      );
     }
     throw new BookingError(_formatContinueFailure(outcomes, perRequestTimeout));
   }

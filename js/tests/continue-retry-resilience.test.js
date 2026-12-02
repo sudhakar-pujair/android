@@ -198,6 +198,118 @@ test('Client.continueNonceRace sequential mode honors spread schedule and backs 
   assert.ok(times[1] - times[0] >= 450, 'backed off ~500 ms after Too many hits');
 });
 
+test('Client.continueNonceRace sequential mode retries past count on timeout + HTTP 502 until retryDeadline', async (t) => {
+  let hits = 0;
+  t.mock.method(https, 'request', (_options, cb) => {
+    hits += 1;
+    const idx = hits;
+    const req = new EventEmitter();
+    let timeoutCb = null;
+    req.setTimeout = (_ms, fn) => {
+      timeoutCb = fn;
+      return req;
+    };
+    req.destroy = () => {};
+    req.end = () => {
+      if (idx === 1) {
+        setTimeout(() => timeoutCb && timeoutCb(), 15);
+        return;
+      }
+      setImmediate(() => {
+        const res = new EventEmitter();
+        res.headers = { date: new Date().toUTCString() };
+        if (idx <= 3) {
+          res.statusCode = 502;
+          cb(res);
+          res.emit('data', Buffer.from('<html><body>Sorry... Something went wrong...</body></html>'));
+          res.emit('end');
+          return;
+        }
+        res.statusCode = 200;
+        cb(res);
+        res.emit('data', Buffer.from(JSON.stringify({ message: 'SUCCESS', paymentNonce: 'seq-recovered' })));
+        res.emit('end');
+      });
+    };
+    return req;
+  });
+
+  const c = new Client('tok-seq-502');
+  const nowSec = () => Date.now() / 1000;
+  const res = await c.continueNonceRace({
+    count: 3,
+    perRequestTimeout: 4,
+    retryDeadline: nowSec() + 5,
+    serverNow: nowSec,
+    parallel: false,
+    spreadFrom: nowSec() - 0.06,
+    spreadTo: nowSec(),
+  });
+  assert.equal(res.paymentNonce, 'seq-recovered');
+  assert.equal(hits, 4, 'retried sequentially past count=3 after timeout + 502s');
+});
+
+test('Client.continueNonceRace sequential mode stops at retryDeadline, fatal 401, or non-transient 200', async () => {
+  const nowSec = () => Date.now() / 1000;
+
+  const deadlineClient = new Client('tok-seq-deadline');
+  let deadlineHits = 0;
+  deadlineClient._continueAttempt = async () => {
+    deadlineHits += 1;
+    return { success: false, reason: 'no usable nonce', status: 502, body: '<html>502</html>', elapsedMs: 5 };
+  };
+  await assert.rejects(
+    () =>
+      deadlineClient.continueNonceRace({
+        count: 2,
+        perRequestTimeout: 1,
+        retryDeadline: nowSec() + 0.5,
+        serverNow: nowSec,
+        parallel: false,
+      }),
+    (err) => /within the retry window/.test(err.message)
+  );
+  assert.ok(deadlineHits >= 3, `expected sequential retries before deadline (got ${deadlineHits})`);
+
+  const fatalClient = new Client('tok-seq-fatal');
+  let fatalHits = 0;
+  fatalClient._continueAttempt = async () => {
+    fatalHits += 1;
+    return fatalHits === 1
+      ? { success: false, reason: 'no usable nonce', status: 502, body: '<html>502</html>', elapsedMs: 5 }
+      : { success: false, reason: 'no usable nonce', status: 401, body: '{"message":"Unauthorized"}', elapsedMs: 5 };
+  };
+  await assert.rejects(() =>
+    fatalClient.continueNonceRace({
+      count: 2,
+      perRequestTimeout: 1,
+      retryDeadline: nowSec() + 5,
+      serverNow: nowSec,
+      parallel: false,
+    })
+  );
+  assert.equal(fatalHits, 2, 'fatal 401 stops sequential retries immediately');
+
+  const quotaClient = new Client('tok-seq-quota');
+  let quotaHits = 0;
+  quotaClient._continueAttempt = async () => {
+    quotaHits += 1;
+    return quotaHits === 1
+      ? { success: false, reason: 'no usable nonce', status: 502, body: '<html>502</html>', elapsedMs: 5 }
+      : { success: false, reason: 'no usable nonce', status: 200, body: '{"message":"QUOTA_EXCEEDED"}', elapsedMs: 5 };
+  };
+  await assert.rejects(() =>
+    quotaClient.continueNonceRace({
+      count: 2,
+      perRequestTimeout: 1,
+      retryDeadline: nowSec() + 5,
+      serverNow: nowSec,
+      parallel: false,
+    })
+  );
+  assert.equal(quotaHits, 2, 'non-transient 200 stops sequential retries after count');
+});
+
 function makeBookingClient({ summary, summaryError = false, raceCapture = null }) {
   return {
     token: 'tok-abc',

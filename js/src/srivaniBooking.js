@@ -3316,6 +3316,11 @@ async function main() {
         `Darshan INR ${payload.darshanAmount}; total INR ${payload.totalAmount}.\n`
       )
     );
+    if (payload.slotName) {
+      ok(`Reporting Time (slotName) fixed: ${payload.slotName} — will not read from the website.`);
+    } else {
+      ok('Reporting Time (slotName) Auto — will read slottime from the website.');
+    }
     printPilgrims(payload, args.showAadhaar);
 
     if (!args.when && !args.check && !args.submit) {

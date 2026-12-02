@@ -116,7 +116,7 @@ export function buildArgv(
   quota_refresh = true,
   quota_refresh_seconds = null,
   slot_name = null,
-  continue_parallel = false
+  continue_parallel = true
 ) {
   if (!(branch in BRANCHES)) {
     throw new BranchError(`invalid branch: '${branch}'`);
@@ -178,8 +178,8 @@ export function buildArgv(
     }
     argv.push('--slot-name', slot);
   }
-  // Parallel Continue: send all the attempts at once instead of one at a time.
-  if (branch === 'js' && continue_parallel === true) argv.push('--continue-parallel');
+  // Parallel Continue unticked: send the /dms/continue attempts one at a time.
+  if (branch === 'js' && continue_parallel === false) argv.push('--continue-sequential');
   return argv;
 }
 
@@ -361,7 +361,7 @@ export function createRunner(state, deps = {}) {
     quota_refresh = true,
     quota_refresh_seconds = null,
     slot_name = null,
-    continue_parallel = false
+    continue_parallel = true
   ) {
     // Remember the branch so the booked/unlock hooks can resolve its web app.
     currentBranch = branch;

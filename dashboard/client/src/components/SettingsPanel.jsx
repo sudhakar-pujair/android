@@ -6,12 +6,15 @@ import { continueSchedule, formatOffset, PARALLEL_EARLY_MS } from '../format.js'
 // only when the config supports them, prefilled from /api/config), the theme
 // select, and the Settings-tab Save button. There is intentionally NO NTP
 // control.
+export const DEFAULT_SLOT_NAME = '04:00 PM';
+
 // Reporting-time choices for the Slot name dropdown. "Auto" (empty value) reads
 // the slot from the website; a fixed time skips that read at release time.
 export const SLOT_NAMES = [
   { value: '', label: 'Auto' },
   { value: '04:00 PM', label: '04:00 PM' },
   { value: '02:00 PM', label: '02:00 PM' },
+  { value: '02:30 PM', label: '02:30 PM' },
   { value: '03:00 PM', label: '03:00 PM' },
   { value: '03:30 PM', label: '03:30 PM' },
 ];
@@ -139,8 +142,10 @@ export default function SettingsPanel({
               type="checkbox"
               id="continue_parallel"
               aria-label="Parallel Continue"
-              checked={continueParallel === true}
-              onChange={(e) => onContinueParallelChange(e.target.checked)}
+              checked={false}
+              disabled
+              readOnly
+              title="Parallel Continue is disabled (always runs sequentially)"
             />
             <span className="flag-text">Parallel Continue</span>
           </div>

@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ConfigurationPanel from './ConfigurationPanel.jsx';
-import SettingsPanel, { SLOT_NAMES } from './SettingsPanel.jsx';
+import SettingsPanel, { SLOT_NAMES, DEFAULT_SLOT_NAME } from './SettingsPanel.jsx';
 import Modal from './Modal.jsx';
 import RunStatus from './RunStatus.jsx';
 import RunResult from './RunResult.jsx';
 import LogsPage from './LogsPage.jsx';
 import NavLink from './NavLink.jsx';
 import { getJson, postJson, postEmpty } from '../api.js';
-import { PARALLEL_EARLY_MS } from '../format.js';
 import { useEventStream } from '../hooks/useEventStream.js';
 import { useRunSummary } from '../hooks/useRunSummary.js';
 import { usePath, isLogsPath, HOME_PATH, LOGS_PATH } from '../router.js';
@@ -84,14 +83,10 @@ export default function Dashboard() {
     const saved = readSettings();
     return !(saved && saved.quota_refresh === false);
   });
-  // Parallel Continue: send the /dms/continue attempts all at once instead of
-  // one at a time. ON by default; only a saved "off" turns it off. Like the flags
-  // below, a change only takes effect once Settings is saved.
-  const [continueParallel, setContinueParallel] = useState(() => {
-    const saved = readSettings();
-    return !(saved && saved.continue_parallel === false);
-  });
-  // Settings-tab edits of the three flags above are held here until Save is
+  // Parallel Continue: always disabled (unchecked and locked; sequential mode
+  // always runs). Any older saved value in localStorage is ignored.
+  const continueParallel = false;
+  // Settings-tab edits of the flags above are held here until Save is
   // clicked; only then do they take effect (and persist).
   const [draftFlags, setDraftFlags] = useState(() => {
     const saved = readSettings();
@@ -99,7 +94,6 @@ export default function Dashboard() {
       show_upi: !!(saved && saved.show_upi === true),
       hide_pilgrims: !!(saved && saved.hide_pilgrims === true),
       quota_refresh: !(saved && saved.quota_refresh === false),
-      continue_parallel: !(saved && saved.continue_parallel === false),
     };
   });
   const [supportsRetryCount, setSupportsRetryCount] = useState(true);
@@ -107,11 +101,12 @@ export default function Dashboard() {
   const [supportsContinueLead, setSupportsContinueLead] = useState(true);
   const [continueLead, setContinueLead] = useState('0');
   const [quotaRefreshSeconds, setQuotaRefreshSeconds] = useState('30');
-  // Custom reporting time (Slot name). Empty = "Auto": read it from the website.
+  // Custom reporting time (Slot name). Defaults to 04:00 PM; Auto ('') reads it from the website.
   const [slotName, setSlotName] = useState(() => {
     const saved = readSettings();
-    const v = saved && typeof saved.slot_name === 'string' ? saved.slot_name : '';
-    return SLOT_NAMES.some((o) => o.value === v) ? v : '';
+    const v =
+      saved && typeof saved.slot_name === 'string' ? saved.slot_name : DEFAULT_SLOT_NAME;
+    return SLOT_NAMES.some((o) => o.value === v) ? v : DEFAULT_SLOT_NAME;
   });
   const [theme, setTheme] = useState('light');
 
@@ -604,13 +599,6 @@ export default function Dashboard() {
     },
     [markDirty]
   );
-  const handleContinueParallelChange = useCallback(
-    (value) => {
-      setDraftFlags((d) => ({ ...d, continue_parallel: value }));
-      markDirty();
-    },
-    [markDirty]
-  );
   const handleShowAadhaarChange = useCallback(
     (value) => {
       setShowAadhaar(value);
@@ -740,13 +728,12 @@ export default function Dashboard() {
       hide_pilgrims: draftFlags.hide_pilgrims,
       quota_refresh: draftFlags.quota_refresh,
       slot_name: slotName.trim(),
-      continue_parallel: draftFlags.continue_parallel,
+      continue_parallel: undefined, // always disabled; drops any older saved value
     });
     if (ok) {
       setShowUpi(draftFlags.show_upi);
       setHidePilgrims(draftFlags.hide_pilgrims);
       setQuotaRefresh(draftFlags.quota_refresh);
-      setContinueParallel(draftFlags.continue_parallel);
     }
     markClean();
     setStatusMsg(
@@ -785,9 +772,9 @@ export default function Dashboard() {
     if (branch === 'js') {
       body.continue_race_count = parseInt(retryCount, 10);
       body.continue_lead_ms = parseInt(continueLead, 10);
+      body.continue_parallel = false;
       body.quota_refresh_seconds = parseInt(quotaRefreshSeconds, 10);
       if (slotName.trim()) body.slot_name = slotName.trim();
-      if (continueParallel) body.continue_parallel = true;
     }
     try {
       const { ok, data } = await postJson('/api/start', body);
@@ -797,18 +784,7 @@ export default function Dashboard() {
       }
       setLog('');
       setRunNote('');
-      // Parallel mode fires everything at (release - Continue). Too early and TTD
-      // answers "not open yet", so say so up front rather than after a failed run.
-      const earlyBy = parseInt(continueLead, 10);
-      const tooEarly =
-        branch === 'js' && continueParallel && parseInt(retryCount, 10) > 1 && earlyBy > PARALLEL_EARLY_MS;
-      setStatusMsg(
-        'Launched: ' + body.tab +
-          (tooEarly
-            ? `. Note: Parallel Continue sends everything ${earlyBy} ms before the release; ` +
-              `TTD refused requests that early in earlier runs. Use ${PARALLEL_EARLY_MS} ms or less.`
-            : '')
-      );
+      setStatusMsg('Launched: ' + body.tab);
       setRunning(true);
       setPill({ state: 'running', text: 'Running' });
       open();
@@ -826,7 +802,6 @@ export default function Dashboard() {
     quotaRefresh,
     quotaRefreshSeconds,
     slotName,
-    continueParallel,
     pilgrims,
     open,
     setLog,
@@ -1045,8 +1020,7 @@ export default function Dashboard() {
           showUpi={draftFlags.show_upi}
           onShowUpiChange={handleShowUpiChange}
           quotaRefresh={draftFlags.quota_refresh}
-          continueParallel={draftFlags.continue_parallel}
-          onContinueParallelChange={handleContinueParallelChange}
+          continueParallel={continueParallel}
           onQuotaRefreshChange={handleQuotaRefreshChange}
           hidePilgrims={draftFlags.hide_pilgrims}
           onHidePilgrimsChange={handleHidePilgrimsChange}

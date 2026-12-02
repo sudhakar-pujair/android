@@ -385,7 +385,8 @@ export function createApiRouter({
       const quota_refresh = body.quota_refresh !== false;
       const quota_refresh_seconds = body.quota_refresh_seconds ?? null;
       const slot_name = body.slot_name ?? null;
-      const continue_parallel = body.continue_parallel === true;
+      // Parallel Continue: on unless explicitly turned off.
+      const continue_parallel = body.continue_parallel !== false;
 
       // Bank (payment gateway): default when omitted, else must be allowed.
       let gateway = body.gateway;

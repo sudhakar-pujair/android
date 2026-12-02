@@ -18,6 +18,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -414,4 +415,50 @@ test('js/srivani-config.json adopts tuned continue and warm defaults', () => {
   assert.ok(cfg.continue_timeout_seconds > 0 && cfg.continue_timeout_seconds <= 5, `expected <=5s, got ${cfg.continue_timeout_seconds}`);
   assert.equal(cfg.continue_lead_ms, 500);
   assert.equal(cfg.warm_count, 4);
+});
+
+test('startup preview prints explicit Reporting Time (slotName) fixed or Auto status line', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'srivani-slot-print-'));
+  const cfgPath = path.join(tmp, 'cfg.json');
+  const scriptPath = path.resolve(import.meta.dirname, '..', 'src', 'srivaniBooking.js');
+  try {
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        darshan_date: 'today',
+        darshan_price_per_person: 500,
+        donation_per_person: 10000,
+        indian_citizenship_declared: true,
+        corpus_split_accepted: true,
+        terms_accepted: true,
+        booking_parameters: {
+          slot_id: 31,
+          slot_name: null,
+          channel_type_id: 100002,
+          darshan_type_id: 100077,
+        },
+        pilgrims: [
+          {
+            name: 'A',
+            age: 30,
+            gender: 'M',
+            id_proof_type: 1015,
+            id_proof_number: '123456789012',
+          },
+        ],
+      })
+    );
+
+    const fixedOut = execFileSync(process.execPath, [scriptPath, '--config', cfgPath, '--slot-name', '04:00 PM', '--no-debug'], {
+      encoding: 'utf8',
+    });
+    assert.match(fixedOut, /Reporting Time \(slotName\) fixed: 04:00 PM — will not read from the website\./);
+
+    const autoOut = execFileSync(process.execPath, [scriptPath, '--config', cfgPath, '--no-debug'], {
+      encoding: 'utf8',
+    });
+    assert.match(autoOut, /Reporting Time \(slotName\) Auto — will read slottime from the website\./);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

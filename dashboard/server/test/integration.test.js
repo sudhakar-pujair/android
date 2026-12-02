@@ -313,7 +313,7 @@ test('POST /api/start: bad lead -> 400 exact message', async () => {
   assert.equal(res.body.error, 'continue lead (ms) must be an integer between 0 and 10000');
 });
 
-test('POST /api/start: continue_parallel true adds --continue-parallel, anything else leaves argv alone', async () => {
+test('POST /api/start: continue_parallel false adds --continue-sequential, anything else leaves argv alone', async () => {
   const argvFor = async (extra) => {
     const { app, spawnCalls } = freshApp();
     const agent = await authedAgent(app);
@@ -324,10 +324,10 @@ test('POST /api/start: continue_parallel true adds --continue-parallel, anything
     assert.equal(res.status, 200);
     return [spawnCalls[0].cmd, ...spawnCalls[0].args];
   };
-  assert.ok((await argvFor({ continue_parallel: true })).includes('--continue-parallel'));
-  assert.ok(!(await argvFor({})).includes('--continue-parallel'));
-  assert.ok(!(await argvFor({ continue_parallel: false })).includes('--continue-parallel'));
-  assert.ok(!(await argvFor({ continue_parallel: 'true' })).includes('--continue-parallel'));
+  assert.ok((await argvFor({ continue_parallel: false })).includes('--continue-sequential'));
+  assert.ok(!(await argvFor({})).includes('--continue-sequential'));
+  assert.ok(!(await argvFor({ continue_parallel: true })).includes('--continue-sequential'));
+  assert.ok(!(await argvFor({ continue_parallel: 'false' })).includes('--continue-sequential'));
 });
 test('POST /api/start: success places TTD_* in env, never on argv', async () => {
   const { app, spawnCalls } = freshApp();

@@ -1,8 +1,8 @@
 /**
  * Regression tests for release-time resilience & sequential/slot fixes:
  *  1. _classifyContinueFailure & Client.continueNonceRace retry transient
- *     HTTP 502/503/504 gateway errors and socket timeouts/connect failures
- *     (including count=1), while still failing fast on 401/403 session errors.
+ *     HTTP 502/503/504 gateway errors, socket timeouts/connect failures, and
+ *     HTTP 401/403 responses (including count=1) until retryDeadline.
  *  2. Client.continueNonceRace supports parallel=false sequential pacing across
  *     [spreadFrom, spreadTo] and 500 ms "Too many hits" pause.
  *  3. prep_before_release preserves summary.slottime into payload.slotName
@@ -42,7 +42,7 @@ function istClock(offsetSeconds) {
   return `${hh}:${mm}:${ss}`;
 }
 
-test('_classifyContinueFailure retries 502/503/504 and network timeouts, never 401 or pure neutral failures', () => {
+test('_classifyContinueFailure retries 502/503/504, network timeouts, and HTTP 401/403, never pure neutral failures', () => {
   assert.deepEqual(
     _classifyContinueFailure([
       { status: 502, body: '<html>502 Bad Gateway</html>', reason: 'no usable nonce' },
@@ -56,8 +56,24 @@ test('_classifyContinueFailure retries 502/503/504 and network timeouts, never 4
       { status: 503, body: '', reason: 'no usable nonce' },
       { status: 401, body: '{}', reason: 'no usable nonce' },
     ]).retry,
-    false,
-    'fatal 401 suppresses retry even alongside 503'
+    true,
+    'HTTP 401 does not suppress retry'
+  );
+
+  assert.equal(
+    _classifyContinueFailure([
+      { status: 401, body: '{"message":"Unauthorized"}', reason: 'no usable nonce' },
+    ]).retry,
+    true,
+    'standalone HTTP 401 triggers retry until deadline'
+  );
+
+  assert.equal(
+    _classifyContinueFailure([
+      { status: 403, body: '<html><body>403 Forbidden</body></html>', reason: 'no usable nonce' },
+    ]).retry,
+    true,
+    'non-early HTTP 403 triggers retry until deadline'
   );
 
   assert.equal(
@@ -249,7 +265,7 @@ test('Client.continueNonceRace sequential mode retries past count on timeout + H
   assert.equal(hits, 4, 'retried sequentially past count=3 after timeout + 502s');
 });
 
-test('Client.continueNonceRace sequential mode stops at retryDeadline, fatal 401, or non-transient 200', async () => {
+test('Client.continueNonceRace sequential mode retries HTTP 401 and non-early 403 until recovery or retryDeadline, and stops on non-transient 200', async () => {
   const nowSec = () => Date.now() / 1000;
 
   const deadlineClient = new Client('tok-seq-deadline');
@@ -271,24 +287,27 @@ test('Client.continueNonceRace sequential mode stops at retryDeadline, fatal 401
   );
   assert.ok(deadlineHits >= 3, `expected sequential retries before deadline (got ${deadlineHits})`);
 
-  const fatalClient = new Client('tok-seq-fatal');
-  let fatalHits = 0;
-  fatalClient._continueAttempt = async () => {
-    fatalHits += 1;
-    return fatalHits === 1
-      ? { success: false, reason: 'no usable nonce', status: 502, body: '<html>502</html>', elapsedMs: 5 }
-      : { success: false, reason: 'no usable nonce', status: 401, body: '{"message":"Unauthorized"}', elapsedMs: 5 };
+  const authClient = new Client('tok-seq-401-403');
+  let authHits = 0;
+  authClient._continueAttempt = async () => {
+    authHits += 1;
+    if (authHits === 1) {
+      return { success: false, reason: 'no usable nonce', status: 401, body: '{"message":"Unauthorized"}', elapsedMs: 5 };
+    }
+    if (authHits === 2) {
+      return { success: false, reason: 'no usable nonce', status: 403, body: '<html>Forbidden</html>', elapsedMs: 5 };
+    }
+    return { success: true, data: { message: 'SUCCESS', paymentNonce: 'seq-auth-recovered' }, elapsedMs: 5 };
   };
-  await assert.rejects(() =>
-    fatalClient.continueNonceRace({
-      count: 2,
-      perRequestTimeout: 1,
-      retryDeadline: nowSec() + 5,
-      serverNow: nowSec,
-      parallel: false,
-    })
-  );
-  assert.equal(fatalHits, 2, 'fatal 401 stops sequential retries immediately');
+  const authRes = await authClient.continueNonceRace({
+    count: 2,
+    perRequestTimeout: 1,
+    retryDeadline: nowSec() + 5,
+    serverNow: nowSec,
+    parallel: false,
+  });
+  assert.equal(authRes.paymentNonce, 'seq-auth-recovered');
+  assert.equal(authHits, 3, 'HTTP 401 and non-early 403 continued into attempt 3 past count=2');
 
   const quotaClient = new Client('tok-seq-quota');
   let quotaHits = 0;

@@ -4,8 +4,8 @@
  *     rest are cancelled on the wire;
  *   - a failed round is raced again until `retryDeadline` while the answers are
  *     transient ("booking not open yet" 403, "Too many hits", 502/503/504,
- *     or socket timeout/connect failure);
- *   - a dead session, or a round of only cancelled/neutral attempts, is not retried;
+ *     HTTP 401/403, or socket timeout/connect failure);
+ *   - a round of only cancelled/neutral attempts is not retried;
  *   - without a deadline there is exactly one round.
  * The network is replaced by a stub for Client#_continueAttempt that, like a
  * real request, ends early with reason "aborted" when it is cancelled.
@@ -100,13 +100,16 @@ test('stops at the deadline and reports the last round', async () => {
   );
 });
 
-test('a dead session is never retried', async () => {
-  const { c, seen } = scripted((i) => (i === 0 ? DEAD_SESSION : NOT_OPEN), (i) => (i === 0 ? 5 : 5000));
-  await assert.rejects(
-    () => c.continueNonceRace({ count: 3, perRequestTimeout: 30, retryDeadline: now() + 5, serverNow: now }),
-    (err) => /cancelled: session rejected/.test(err.message)
+test('HTTP 401 and non-early 403 do not cancel siblings and retry rounds until recovery', async () => {
+  const FORBIDDEN = { success: false, reason: 'no usable nonce', status: 403, body: '<html>Forbidden</html>' };
+  const { c, seen } = scripted(
+    (i) => (i === 0 ? DEAD_SESSION : i === 1 ? FORBIDDEN : i >= 3 ? OK : NOT_OPEN),
+    (i) => (i === 0 ? 5 : 20)
   );
-  assert.equal(seen.started, 3, 'no second round');
+  const data = await c.continueNonceRace({ count: 3, perRequestTimeout: 30, retryDeadline: now() + 5, serverNow: now });
+  assert.equal(data.paymentNonce, 'nonce-1');
+  assert.equal(seen.cancelled.filter((idx) => idx === 1 || idx === 2).length, 0, '401 did not cancel round 1 siblings');
+  assert.ok(seen.started >= 4, `retried into round 2 after 401/403 (started ${seen.started})`);
 });
 
 test('a round of timeouts is retried until success within the deadline', async () => {

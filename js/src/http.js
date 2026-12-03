@@ -372,8 +372,7 @@ function _formatContinueFailure(outcomes, perRequestTimeout) {
  *   {"message":"Booking opens at 13:10:00 IST. Please try again later."}
  *
  * This is NOT a dead session — the same token succeeds once the clock crosses
- * the release time — so it is the only 403 the race retries. A genuine session
- * rejection (any other 403/401 body) is excluded and must fail fast.
+ * the release time.
  *
  * Matched case-insensitively on either the "booking opens at" phrase or the
  * "try again later" phrase so wording drift on TTD's side still classifies.
@@ -460,21 +459,15 @@ function _attemptResult(o) {
 }
 
 /**
- * Is a failed attempt outcome GENUINELY fatal — i.e. retrying cannot help?
- *
- * The only fatal /dms/continue failure is a real session rejection: HTTP 401,
- * or HTTP 403 whose body is NOT the transient "booking not open yet" message.
- * Those mean the token is dead and a human must re-authenticate.
- *
- * Everything else is non-fatal and the race may retry (bounded by the
- * deadline): "booking not open yet" (early fire), "Too many hits" (rate limit),
- * and neutral outcomes with no server response — aborted/late/skipped losers,
- * timeouts, connection errors, parse errors, or a 2xx without a usable nonce.
+ * True when a failed /dms/continue outcome is HTTP 401 or HTTP 403 (other than
+ * the "booking opens at" / "try again later" message, which is classified under
+ * `notOpen`). Still treated as retryable until the retry deadline rather than
+ * aborting remaining attempts.
  *
  * @param {{status:number|null, body:string|null}} o  a failed attempt outcome
  * @returns {boolean}
  */
-function _isFatalContinueOutcome(o) {
+function _isAuthRejectionOutcome(o) {
   if (!o) return false;
   const { status, body } = o;
   if (status === 401) return true;
@@ -508,30 +501,29 @@ function _isTransientNetworkOutcome(o) {
 }
 
 /**
- * Should a whole failed round be retried? Yes when NO outcome is genuinely
- * fatal and at least one outcome is a positive transient signal
- * (booking-not-open-yet, Too-many-hits, transient 502/503/504 gateway error,
- * or socket timeout/connect failure). A round of only cancelled/neutral
- * failures is not retried.
+ * Should a whole failed round be retried? Yes when at least one outcome is a
+ * retryable signal: booking-not-open-yet, Too-many-hits, transient 502/503/504
+ * gateway error, HTTP 401/403, or socket timeout/connect failure. A round of
+ * only cancelled/neutral failures is not retried.
  *
  * @param {Array<{status:number|null, body:string|null, reason?:string|null}>} outcomes
  * @returns {{ retry: boolean, rateLimited: boolean, notOpen: boolean, gatewayError: boolean, networkError: boolean }}
  */
 function _classifyContinueFailure(outcomes) {
-  let anyFatal = false;
   let anyNotOpen = false;
   let anyRateLimited = false;
   let anyGatewayError = false;
   let anyNetworkError = false;
+  let anyAuthRejection = false;
   for (const o of outcomes || []) {
-    if (_isFatalContinueOutcome(o)) anyFatal = true;
     if (o && _isBookingNotOpenYet(o.status, o.body)) anyNotOpen = true;
     if (o && _isTooManyHitsBody(o.body)) anyRateLimited = true;
     if (o && _isTransientGatewayStatus(o.status)) anyGatewayError = true;
     if (_isTransientNetworkOutcome(o)) anyNetworkError = true;
+    if (_isAuthRejectionOutcome(o)) anyAuthRejection = true;
   }
   return {
-    retry: !anyFatal && (anyNotOpen || anyRateLimited || anyGatewayError || anyNetworkError),
+    retry: anyNotOpen || anyRateLimited || anyGatewayError || anyNetworkError || anyAuthRejection,
     rateLimited: anyRateLimited,
     notOpen: anyNotOpen,
     gatewayError: anyGatewayError,
@@ -551,6 +543,7 @@ const CONTINUE_RATE_LIMIT_SLEEP_MS = 500;  // longer backoff after "Too many hit
  */
 function _continueRetryDecision(outcomes) {
   const cls = _classifyContinueFailure(outcomes);
+  const authOutcome = (outcomes || []).find(_isAuthRejectionOutcome);
   const sleepMs = cls.rateLimited ? CONTINUE_RATE_LIMIT_SLEEP_MS : CONTINUE_RETRY_SLEEP_MS;
   const why = cls.rateLimited
     ? `TTD rate limit ("Too many hits"); backing off ${sleepMs} ms`
@@ -558,7 +551,11 @@ function _continueRetryDecision(outcomes) {
       ? `TTD says booking not open yet; retrying in ${sleepMs} ms`
       : cls.gatewayError
         ? `TTD gateway error (HTTP 502/503/504); retrying in ${sleepMs} ms`
-        : `network error/timeout on /dms/continue; retrying in ${sleepMs} ms`;
+        : cls.networkError
+          ? `network error/timeout on /dms/continue; retrying in ${sleepMs} ms`
+          : authOutcome
+            ? `TTD returned HTTP ${authOutcome.status} on /dms/continue; retrying in ${sleepMs} ms`
+            : `network error/timeout on /dms/continue; retrying in ${sleepMs} ms`;
   return { ...cls, sleepMs, why };
 }
 
@@ -787,10 +784,9 @@ export class Client {
    * Sequential mode: send /dms/continue requests ONE AT A TIME and return the
    * first SUCCESS. The initial `count` attempts are spaced evenly across
    * `[spreadFrom, spreadTo]` when given; if `retryDeadline` and `serverNow`
-   * are supplied and all `count` attempts fail with a transient error
-   * (502/503/504, timeout/connect, "booking opens at...", or "Too many hits"),
-   * single sequential retries continue until `retryDeadline`. Stops early on a
-   * dead session (401 or non-early 403) or non-transient failure.
+   * are supplied and all `count` attempts fail with a retryable error
+   * (502/503/504, timeout/connect, "booking opens at...", "Too many hits", or
+   * HTTP 401/403), single sequential retries continue until `retryDeadline`.
    * @private
    */
   async _continueSequential({ count, perRequestTimeout, retryDeadline = null, spreadFrom, spreadTo, serverNow }) {
@@ -835,7 +831,6 @@ export class Client {
         step(`/dms/continue attempt ${idx + 1} succeeded in ${outcome.elapsedMs} ms.`);
         return outcome.data;
       }
-      if (_isFatalContinueOutcome(outcome)) break; // dead session: more attempts cannot help
       if (idx + 1 < count) {
         if (_isTooManyHitsBody(outcome.body)) {
           step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); pausing ${CONTINUE_RATE_LIMIT_SLEEP_MS} ms.`);
@@ -866,7 +861,7 @@ export class Client {
 
   /**
    * One round: send all `count` /dms/continue requests at the same moment and
-   * take the first SUCCESS. A winner, a "Too many hits" answer or a dead session
+   * take the first SUCCESS. A winner or a "Too many hits" answer
    * cancels the requests still waiting. Resolves to { won: true, data } or
    * { won: false, outcomes } with every attempt's exact outcome.
    * @private
@@ -919,9 +914,7 @@ export class Client {
           }
           return;
         }
-        if (_isFatalContinueOutcome(outcome)) {
-          cancelOthers(idx, 'session rejected');
-        } else if (_isTooManyHitsBody(outcome.body)) {
+        if (_isTooManyHitsBody(outcome.body)) {
           step(`/dms/continue attempt ${idx + 1}: TTD rate limit ("Too many hits"); cancelling the other requests.`);
           cancelOthers(idx, 'TTD rate limit');
         }

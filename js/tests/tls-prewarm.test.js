@@ -24,7 +24,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import https from 'node:https';
 import http from 'node:http';
-import { Client, bookingAgent } from '../src/http.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { Client, bookingAgent, _requestForTest } from '../src/http.js';
 import { wait_for_release } from '../src/srivaniBooking.js';
 
 const TOKEN = 'test-token-abc123';
@@ -222,4 +226,89 @@ test('a keep-alive agent reuses a pooled socket; an aborted request does not poi
   // 4) A following request still succeeds over the same agent. The aborted
   //    socket did not poison the pool.
   await assert.doesNotReject(doGet('/after-abort'));
+});
+
+test('bookingAgent rotates pooled sockets with fifo and drops sockets that return HTTP 502', async (t) => {
+  assert.equal(bookingAgent.options.scheduling, 'fifo');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'srivani-502-pool-'));
+  const key = path.join(dir, 'k.pem');
+  const crt = path.join(dir, 'c.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt,
+    '-days', '1', '-subj', '/CN=localhost',
+  ], { stdio: 'ignore' });
+
+  let connSeq = 0;
+  const sockIds = new WeakMap();
+  const seenConns = [];
+  let mode = '200';
+  const server = https.createServer(
+    { key: fs.readFileSync(key), cert: fs.readFileSync(crt) },
+    (req, res) => {
+      if (!sockIds.has(req.socket)) sockIds.set(req.socket, ++connSeq);
+      const id = sockIds.get(req.socket);
+      seenConns.push({ path: req.url, connId: id });
+      if (req.url === '/hold') {
+        setTimeout(() => {
+          res.writeHead(200, { Connection: 'keep-alive' });
+          res.end('ok');
+        }, 60);
+        return;
+      }
+      const status = mode === '502' ? 502 : 200;
+      res.writeHead(status, { Connection: 'keep-alive', 'Content-Type': 'text/html' });
+      res.end(status === 502 ? '<html>502 Bad Gateway</html>' : 'ok');
+    }
+  );
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+
+  // Redirect bookingAgent traffic in _requestForTest to our self-signed loopback server.
+  const origHttpsRequest = https.request;
+  t.mock.method(https, 'request', (options, cb) =>
+    origHttpsRequest({ ...options, rejectUnauthorized: false, servername: 'localhost' }, cb)
+  );
+  t.after(() => {
+    bookingAgent.destroy();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  bookingAgent.destroy();
+
+  // 1) Pre-open two sockets concurrently -> [conn 1, conn 2] in freeSockets.
+  await Promise.all([
+    _requestForTest('GET', `https://127.0.0.1:${port}/hold`, {}, null, 3000),
+    _requestForTest('GET', `https://127.0.0.1:${port}/hold`, {}, null, 3000),
+  ]);
+  assert.equal(connSeq, 2, 'warmed two distinct connections');
+
+  // 2) Two sequential HTTP 200 calls must rotate FIFO across both warmed sockets.
+  seenConns.length = 0;
+  await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
+  await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
+  assert.notEqual(seenConns[0].connId, seenConns[1].connId, 'fifo rotates across warmed sockets');
+  assert.equal(connSeq, 2, 'no extra handshake during healthy 200 rotation');
+
+  // 3) Next request gets HTTP 502 -> socket must be dropped; immediate retry uses the
+  //    remaining pooled socket (not the 502 socket).
+  seenConns.length = 0;
+  mode = '502';
+  const bad = await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
+  assert.equal(bad.status, 502);
+  const badConnId = seenConns[0].connId;
+
+  mode = '200';
+  const good = await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
+  assert.equal(good.status, 200);
+  assert.notEqual(seenConns[1].connId, badConnId, 'dropped 502 socket is not reused on next attempt');
+
+  // 4) Exhausting all remaining pooled sockets on 502 opens a fresh connection.
+  seenConns.length = 0;
+  mode = '502';
+  await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
+  mode = '200';
+  await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
+  assert.equal(connSeq, 3, 'all 502 sockets dropped -> opened fresh connection 3');
 });

@@ -86,15 +86,15 @@ export const USER_AGENT =
  * of 15 s — TTD reaps idle keep-alives, so a socket left idle longer is not
  * reused. `maxSockets`/`maxFreeSockets` of 64 sit comfortably above any realistic
  * `warm_count`/`continue_race_count` (10+1) so no request queues behind a busy
- * socket. `scheduling: 'lifo'` reuses the most-recently-released (freshest)
- * socket first.
+ * socket. `scheduling: 'fifo'` rotates across pooled sockets instead of
+ * reusing the same socket repeatedly across retries.
  */
 const bookingAgent = new https.Agent({
   keepAlive: true,
   maxSockets: 64,
   maxFreeSockets: 64,
   keepAliveMsecs: 15000,
-  scheduling: 'lifo',
+  scheduling: 'fifo',
 });
 
 /**
@@ -161,6 +161,7 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
       options.headers = { ...headers, 'Content-Length': String(body.length) };
     }
 
+    let activeSocket = null;
     const req = https.request(options, (res) => {
       const chunks = [];
       res.on('data', (chunk) => {
@@ -187,6 +188,14 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
             timing,
           });
         }
+        // Drop sockets that answered with a transient gateway error (502/503/504)
+        // so the keep-alive agent never pools and reuses that connection.
+        if (_isTransientGatewayStatus(res.statusCode)) {
+          const sock = activeSocket || req.socket || res.socket;
+          if (sock && typeof sock.destroy === 'function' && !sock.destroyed) {
+            sock.destroy();
+          }
+        }
         resolve({
           status: res.statusCode,
           headers: res.headers,
@@ -201,6 +210,7 @@ function _request(method, url, headers, body, timeoutMs, signal = null) {
     });
 
     req.on('socket', (socket) => {
+      activeSocket = socket;
       socketAt = Date.now();
       timing.queuedMs = socketAt - started;
       // Number each pooled connection and count its requests, for the debug

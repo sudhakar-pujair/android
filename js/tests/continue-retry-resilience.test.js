@@ -524,7 +524,7 @@ test('js/srivani-config.json adopts tuned continue and warm defaults', () => {
   const cfgPath = path.resolve(import.meta.dirname, '..', 'srivani-config.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
   assert.equal(cfg.continue_race_count, 3);
-  assert.ok(cfg.continue_timeout_seconds > 0 && cfg.continue_timeout_seconds <= 5, `expected <=5s, got ${cfg.continue_timeout_seconds}`);
+  assert.equal(cfg.continue_timeout_seconds, 30, `expected 30s, got ${cfg.continue_timeout_seconds}`);
   assert.equal(cfg.continue_lead_ms, 500);
   assert.equal(cfg.warm_count, 4);
 });

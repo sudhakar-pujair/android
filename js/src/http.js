@@ -739,7 +739,7 @@ export class Client {
    */
   async continueNonceRace({
     count = 3,
-    perRequestTimeout = 4,
+    perRequestTimeout = 30,
     retryDeadline = null,
     serverNow = null,
     parallel = true,

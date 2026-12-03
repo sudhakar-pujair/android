@@ -6,7 +6,7 @@
   "corpus_split_accepted": true,
   "terms_accepted": true,
   "continue_race_count": 3,
-  "continue_timeout_seconds": 4,
+  "continue_timeout_seconds": 30,
   "continue_lead_ms": 500,
   "warm_lead_ms": 3000,
   "warm_count": 4,

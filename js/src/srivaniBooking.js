@@ -2595,8 +2595,8 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   const raceTimeout = parseFloat(
     config.continue_timeout_seconds !== undefined && config.continue_timeout_seconds !== null
       ? config.continue_timeout_seconds
-      : 4.0
-  ) || 4.0;
+      : 30.0
+  ) || 30.0;
 
   // Server-clock "now" in Unix seconds, matching wait_for_release's serverTime().
   const serverNow = () => Date.now() / 1000 + offset;

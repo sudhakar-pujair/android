@@ -8,8 +8,6 @@
   "continue_race_count": 3,
   "continue_timeout_seconds": 30,
   "continue_lead_ms": 500,
-  "warm_lead_ms": 0,
-  "warm_count": 0,
   "booking_parameters": {
     "slot_id": 31,
     "slot_name": null,

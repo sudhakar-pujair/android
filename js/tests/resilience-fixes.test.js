@@ -1,12 +1,11 @@
 /**
  * Regression tests for resilience, latency, and connection-sharing fixes:
- *  1. wait_for_release does not block on a slow/hung warmConnections() call.
- *  2. Client.call allows /user/getUserContext and /content/Timer.json, retries
+ *  1. Client.call allows /user/getUserContext and /content/Timer.json, retries
  *     transient connect/timeout errors on non-booking calls, respects
  *     opts.noRetry, and NEVER retries the booking POST.
- *  3. iciciPayment.initiate reuses the shared bookingAgent keep-alive pool and
+ *  2. iciciPayment.initiate reuses the shared bookingAgent keep-alive pool and
  *     enables TCP_NODELAY (socket.setNoDelay(true)).
- *  4. login() retries both HTTP 502s and transient connection/timeout failures.
+ *  3. login() retries both HTTP 502s and transient connection/timeout failures.
  */
 
 import { test } from 'node:test';
@@ -15,34 +14,7 @@ import { EventEmitter } from 'node:events';
 import https from 'node:https';
 import { Client, bookingAgent } from '../src/http.js';
 import { initiate as iciciInitiate } from '../src/iciciPayment.js';
-import { wait_for_release, login } from '../src/srivaniBooking.js';
-
-function istTimeAhead(secondsAhead) {
-  const istMs = Date.now() + 19800 * 1000 + secondsAhead * 1000;
-  const d = new Date(istMs);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  const ss = String(d.getUTCSeconds()).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
-}
-
-test('wait_for_release does not block on a hung warmConnections() call', async () => {
-  const calls = [];
-  const client = {
-    warmConnections(n) {
-      calls.push(n);
-      // Simulate a 10-second hung warm-up socket (never resolves within test window).
-      return new Promise((resolve) => setTimeout(() => resolve(0), 10_000));
-    },
-    async call() { return { quotaCount: 0 }; },
-  };
-  const release = istTimeAhead(1);
-  const t0 = Date.now();
-  await wait_for_release(release, 0, null, client, /*leadMs*/ 0, /*warmLeadMs*/ 5000, /*warmCount*/ 4, /*quotaRefresh*/ false);
-  const elapsed = Date.now() - t0;
-  assert.equal(calls.length, 1, 'warmConnections fired once');
-  assert.ok(elapsed < 2500, `countdown returned on time (${elapsed} ms), not blocked by 10s warm-up`);
-});
+import { login } from '../src/srivaniBooking.js';
 
 test('Client.call allows /user/getUserContext & /content/Timer.json, retries connect errors, respects opts.noRetry, and NEVER retries booking POST', async (t) => {
   let hits = 0;

@@ -13,7 +13,7 @@
  *     and continues if that fallback snapshot fails.
  *  5. stop_when_sold_out fails fast after release when released quota is 100%
  *     confirmed with 0 pending; releaseHasPassed honors server clockOffset.
- *  6. js/srivani-config.json carries prewarm-auto tuning defaults.
+ *  6. js/srivani-config.json carries tuned continue defaults.
  */
 
 import { test } from 'node:test';
@@ -482,7 +482,7 @@ test('Phase 3 fallback snapshot caps timeout at 2s/noRetry and still proceeds if
       path.join(tmp, 'attempt.json'),
       path.join(tmp, 'payment.json'),
       payload,
-      { useNtp: false, leadMs: 0, warmLeadMs: 0, warmCount: 0, quotaRefresh: false }
+      { useNtp: false, leadMs: 0, quotaRefresh: false }
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -510,7 +510,7 @@ test('wait_for_release T-30s refresh uses noRetry and updates dynamic slotName w
       return { quotaCount: 1, slottime: '05:00 PM' };
     },
   };
-  await wait_for_release(istClock(1), 0, dynamicPayload, snapClientUpdated, 0, 0, 0, true, 30);
+  await wait_for_release(istClock(1), 0, dynamicPayload, snapClientUpdated, 0, true, 30);
   assert.equal(dynamicPayload.slotName, '05:00 PM');
   assert.equal(seenOpts.noRetry, true);
   assert.ok(seenOpts.timeout >= 2 && seenOpts.timeout <= 30);
@@ -520,7 +520,7 @@ test('wait_for_release T-30s refresh uses noRetry and updates dynamic slotName w
     summary: { quotaCount: 1, quotaReleaseTime: ahead, slottime: '04:00 PM', minAmount: 10000, maxAmount: 49999, darshanAmount: 500 },
   });
   await prep_before_release(config, prepFixed, fixedPayload, { useNtp: false });
-  await wait_for_release(istClock(1), 0, fixedPayload, snapClientUpdated, 0, 0, 0, true, 30);
+  await wait_for_release(istClock(1), 0, fixedPayload, snapClientUpdated, 0, true, 30);
   assert.equal(fixedPayload.slotName, '06:00 PM');
 });
 
@@ -539,13 +539,12 @@ test('stop_when_sold_out fails fast after release and releaseHasPassed honors cl
   assert.equal(client.calls.filter((p) => p === '/dms/darshansummarySrivaniCurrentDay').length, 1);
 });
 
-test('js/srivani-config.json adopts tuned continue defaults and disables warm-up', () => {
+test('js/srivani-config.json adopts tuned continue defaults', () => {
   const cfgPath = path.resolve(import.meta.dirname, '..', 'srivani-config.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
   assert.equal(cfg.continue_race_count, 3);
   assert.equal(cfg.continue_timeout_seconds, 30, `expected 30s, got ${cfg.continue_timeout_seconds}`);
   assert.equal(cfg.continue_lead_ms, 500);
-  assert.equal(cfg.warm_count, 0);
 });
 
 test('startup preview prints explicit Reporting Time (slotName) fixed or Auto status line', () => {

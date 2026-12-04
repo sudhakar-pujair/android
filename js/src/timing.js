@@ -5,7 +5,7 @@
  *   queuedMs     time before the request got a socket. Only meaningful (and only
  *                shown) when an existing pooled connection was reused: then it
  *                is the wait for that connection to become free
- *   reused       true = an already-open (pre-warmed) connection was used
+ *   reused       true = an already-open (pooled) connection was used
  *   tcpMs/tlsMs  opening a new connection (null when reused). tcpMs also
  *                includes the DNS lookup when the address is not already cached
  *                (the engine pre-warms DNS, so it is normally tiny)
@@ -32,7 +32,7 @@ export function serverDateIst(dateHeader) {
 
 /**
  * One readable line for a timing object, e.g.
- *   "reused a pre-warmed connection; TTD processing 7830 ms; download 2 ms; TTD clock 11:03:06 IST"
+ *   "reused a pooled connection; TTD processing 7830 ms; download 2 ms; TTD clock 11:03:06 IST"
  *   "new connection (TCP 41 ms + TLS 63 ms); TTD processing 120 ms; download 1 ms"
  * Returns '' when there is nothing to show.
  * @param {object|null|undefined} t
@@ -46,7 +46,7 @@ export function formatTiming(t) {
     parts.push(`waited ${t.queuedMs} ms for a free connection`);
   }
   if (t.reused === true) {
-    parts.push('reused a pre-warmed connection');
+    parts.push('reused a pooled connection');
   } else if (t.reused === false) {
     const conn = [];
     if (Number.isFinite(t.tcpMs)) conn.push(`TCP ${t.tcpMs} ms`);

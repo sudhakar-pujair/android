@@ -77,7 +77,7 @@ test('the first request opens a connection; the next one reuses it', async () =>
   assert.equal(first.timing.reused, false);
   assert.ok(first.timing.tcpMs >= 0 && first.timing.tlsMs >= 0, 'new connection reports TCP and TLS');
   const second = await call('delay=1');
-  assert.equal(second.timing.reused, true, 'the pre-warmed connection should be reused');
+  assert.equal(second.timing.reused, true, 'the pooled connection should be reused');
   assert.equal(second.timing.tcpMs, null);
   assert.equal(second.timing.tlsMs, null);
 });
@@ -92,13 +92,13 @@ test('a request that is sent but never answered times out with stage "sent"', as
 test('formatTiming reads clearly for a reused connection and for a new one', () => {
   assert.equal(
     formatTiming({ reused: true, ttfbMs: 7832, downloadMs: 2, serverDate: '11:03:06 IST', queuedMs: 0 }),
-    'reused a pre-warmed connection; TTD processing 7832 ms; download 2 ms; TTD clock 11:03:06 IST'
+    'reused a pooled connection; TTD processing 7832 ms; download 2 ms; TTD clock 11:03:06 IST'
   );
   assert.equal(
     formatTiming({ reused: false, tcpMs: 41, tlsMs: 63, ttfbMs: 120, downloadMs: 1 }),
     'new connection (TCP 41 ms + TLS 63 ms); TTD processing 120 ms; download 1 ms'
   );
-  assert.equal(formatTiming({ queuedMs: 250, reused: true, ttfbMs: 5 }), 'waited 250 ms for a free connection; reused a pre-warmed connection; TTD processing 5 ms');
+  assert.equal(formatTiming({ queuedMs: 250, reused: true, ttfbMs: 5 }), 'waited 250 ms for a free connection; reused a pooled connection; TTD processing 5 ms');
   // A new connection never "waits for a free connection": that time is socket setup.
   assert.equal(
     formatTiming({ queuedMs: 21, reused: false, tcpMs: 72, tlsMs: 97, ttfbMs: 150 }),

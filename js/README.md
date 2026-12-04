@@ -28,8 +28,6 @@ Edit `srivani-config.json`:
 | `continue_parallel` | `true` sends all `continue_race_count` attempts at once (first success wins, the rest are cancelled) instead of one at a time. One burst, no second round. Set by the dashboard's "Parallel Continue" checkbox (ticked by default there) or by `--continue-parallel`. When the engine is run directly it stays off unless given |
 | `continue_timeout_seconds` | per-request timeout (50 — server can be slow at release) |
 | `continue_lead_ms` | fire `/dms/continue` this many ms before release (0 = at release) |
-| `warm_lead_ms` | pre-establish pooled TLS connections this many ms before release so release-time requests skip the handshake (default 3000; 0 disables) |
-| `warm_count` | how many sockets to pre-warm (default `continue_race_count + 1`; 0 disables) |
 | `booking_parameters` | `slot_id`, `slot_name`, `channel_type_id`, `darshan_type_id` |
 | `sheet` | Google Sheet id, default tab, and tab→gid map |
 

@@ -1,22 +1,15 @@
 /**
- * TLS/TCP connection pre-warming (keep-alive connection pooling) — engine tests.
+ * Keep-alive connection pooling — engine tests.
  *
- * Port of the Python ConnectionPool / Client.warm_connections / Client.close
- * behaviour into the Node booking engine. Verifies, with NO live network (the
- * node:https layer is mocked, or a loopback HTTPS server is used), that:
+ * Verifies, with NO live network (the node:https layer is mocked, or a loopback
+ * HTTP/HTTPS server is used), that:
  *
  *   (a) every booking-path request goes through ONE shared keep-alive agent;
- *   (b) warmConnections(n) fires n parallel warm-up requests and is best-effort
- *       (a warm failure is swallowed, never thrown/aborts the run);
- *   (c) warmConnections(0) / (<=0) is a no-op returning 0;
- *   (d) Client.close() destroys the shared agent and is idempotent;
- *   (e) the countdown fires warmConnections exactly ONCE at the warm_lead_ms
- *       threshold, and warm_lead_ms=0 or warm_count=0 disables warming;
- *   (f) a real loopback keep-alive agent reuses a pooled socket and an aborted
- *       request does NOT poison the pool (a following request still succeeds).
- *
- * Mirrors retry/srivani_booking.py (ConnectionPool.warm, warm_connections,
- * close, the wait_for_release pool_warmed latch).
+ *   (b) Client.close() destroys the shared agent and is idempotent;
+ *   (c) a real loopback keep-alive agent reuses a pooled socket and an aborted
+ *       request does NOT poison the pool (a following request still succeeds);
+ *   (d) bookingAgent rotates pooled sockets with fifo and drops sockets that
+ *       answered with a transient 502/503/504 gateway error.
  */
 
 import { test } from 'node:test';
@@ -29,17 +22,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Client, bookingAgent, _requestForTest } from '../src/http.js';
-import { wait_for_release } from '../src/srivaniBooking.js';
 
 const TOKEN = 'test-token-abc123';
 
 /**
  * Mock node:https.request. Records every request's options, and lets each test
- * decide the status per call. `failHosts`/`failAll` make a request reject (as a
- * connect failure) so warming's best-effort path is exercised. Returns the
- * recorder { calls: [options...], count }.
+ * decide the status per call. Returns the recorder { calls, count }.
  */
-function mockHttps(t, { status = 200, body = 'ok', failAll = false } = {}) {
+function mockHttps(t, { status = 200, body = 'ok' } = {}) {
   const rec = { calls: [], get count() { return rec.calls.length; } };
   t.mock.method(https, 'request', (options, cb) => {
     rec.calls.push(options);
@@ -52,10 +42,6 @@ function mockHttps(t, { status = 200, body = 'ok', failAll = false } = {}) {
     req.destroy = () => {};
     req.end = () => {
       setImmediate(() => {
-        if (failAll) {
-          req.emit('error', Object.assign(new Error('mock connect refused'), { code: 'ECONNREFUSED' }));
-          return;
-        }
         cb(res);
         res.emit('data', Buffer.from(body, 'utf8'));
         res.emit('end');
@@ -80,40 +66,6 @@ test('every booking-path request goes through the shared keep-alive agent', asyn
 });
 
 // ---------------------------------------------------------------------------
-// (b) + (c) warmConnections: parallelism, best-effort, no-op
-// ---------------------------------------------------------------------------
-
-test('warmConnections(n) fires n parallel warm-up GETs to the benign host root', async (t) => {
-  const rec = mockHttps(t, { status: 200, body: 'ok' });
-  const client = new Client(TOKEN);
-  const added = await client.warmConnections(5);
-  assert.equal(added, 5, 'all five warm-ups succeeded');
-  assert.equal(rec.count, 5, 'five requests issued');
-  for (const opt of rec.calls) {
-    assert.equal(opt.method, 'GET', 'warm-up is a GET');
-    assert.equal(opt.path, '/', 'warm-up hits the benign host root, not a booking endpoint');
-    assert.equal(opt.hostname, 'tirupatibalaji.ap.gov.in', 'connects by hostname (SNI/Host stay correct)');
-    assert.equal(opt.agent, bookingAgent, 'warm-up uses the shared agent');
-  }
-});
-
-test('warmConnections is best-effort: a warm failure is swallowed, never thrown', async (t) => {
-  mockHttps(t, { failAll: true });
-  const client = new Client(TOKEN);
-  let added;
-  await assert.doesNotReject(async () => { added = await client.warmConnections(3); });
-  assert.equal(added, 0, 'no warm-ups succeeded, but the call resolved');
-});
-
-test('warmConnections(0) and negative counts are a no-op returning 0', async (t) => {
-  const rec = mockHttps(t, { status: 200 });
-  const client = new Client(TOKEN);
-  assert.equal(await client.warmConnections(0), 0);
-  assert.equal(await client.warmConnections(-5), 0);
-  assert.equal(rec.count, 0, 'no requests issued when disabled');
-});
-
-// ---------------------------------------------------------------------------
 // (d) Client.close() destroys the agent and is idempotent
 // ---------------------------------------------------------------------------
 
@@ -123,56 +75,6 @@ test('Client.close() destroys the shared agent and is safe to call twice', (t) =
   client.close();
   client.close();
   assert.equal(destroy.mock.callCount(), 2, 'destroy called each time, no throw');
-});
-
-// ---------------------------------------------------------------------------
-// (e) countdown fires warmConnections exactly once at the threshold; 0 disables
-// ---------------------------------------------------------------------------
-
-/** HH:MM:SS (IST) `secondsAhead` seconds from now on the server clock. */
-function istTimeAhead(secondsAhead) {
-  const istMs = Date.now() + 19800 * 1000 + secondsAhead * 1000;
-  const d = new Date(istMs);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  const ss = String(d.getUTCSeconds()).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
-}
-
-/** A stub Client that only records warmConnections calls. */
-function stubClient() {
-  const calls = [];
-  return {
-    calls,
-    async warmConnections(n) { calls.push(n); return n; },
-    // wait_for_release calls client.call at 30s remaining; never reached here
-    // because the release is only ~2s out, but stub it defensively.
-    async call() { return { quotaCount: 0 }; },
-  };
-}
-
-test('countdown fires warmConnections exactly once at the warm_lead_ms threshold', async () => {
-  const client = stubClient();
-  const release = istTimeAhead(2); // ~2s ahead
-  // warmLeadMs=5000 means the threshold (rem_s <= 5) is already true on entry,
-  // so warming fires on the first loop iteration and the latch prevents repeats.
-  await wait_for_release(release, 0, null, client, /*leadMs*/ 0, /*warmLeadMs*/ 5000, /*warmCount*/ 4);
-  assert.equal(client.calls.length, 1, 'warmConnections fired exactly once');
-  assert.equal(client.calls[0], 4, 'fired with warm_count');
-});
-
-test('warm_lead_ms=0 disables warming (countdown never warms)', async () => {
-  const client = stubClient();
-  const release = istTimeAhead(1);
-  await wait_for_release(release, 0, null, client, 0, /*warmLeadMs*/ 0, /*warmCount*/ 4);
-  assert.equal(client.calls.length, 0, 'no warming when warm_lead_ms=0');
-});
-
-test('warm_count=0 disables warming (countdown never warms)', async () => {
-  const client = stubClient();
-  const release = istTimeAhead(1);
-  await wait_for_release(release, 0, null, client, 0, /*warmLeadMs*/ 5000, /*warmCount*/ 0);
-  assert.equal(client.calls.length, 0, 'no warming when warm_count=0');
 });
 
 // ---------------------------------------------------------------------------
@@ -277,18 +179,18 @@ test('bookingAgent rotates pooled sockets with fifo and drops sockets that retur
 
   bookingAgent.destroy();
 
-  // 1) Pre-open two sockets concurrently -> [conn 1, conn 2] in freeSockets.
+  // 1) Open two sockets concurrently -> [conn 1, conn 2] in freeSockets.
   await Promise.all([
     _requestForTest('GET', `https://127.0.0.1:${port}/hold`, {}, null, 3000),
     _requestForTest('GET', `https://127.0.0.1:${port}/hold`, {}, null, 3000),
   ]);
-  assert.equal(connSeq, 2, 'warmed two distinct connections');
+  assert.equal(connSeq, 2, 'opened two distinct connections');
 
-  // 2) Two sequential HTTP 200 calls must rotate FIFO across both warmed sockets.
+  // 2) Two sequential HTTP 200 calls must rotate FIFO across both pooled sockets.
   seenConns.length = 0;
   await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
   await _requestForTest('POST', `https://127.0.0.1:${port}/continue`, {}, null, 3000);
-  assert.notEqual(seenConns[0].connId, seenConns[1].connId, 'fifo rotates across warmed sockets');
+  assert.notEqual(seenConns[0].connId, seenConns[1].connId, 'fifo rotates across pooled sockets');
   assert.equal(connSeq, 2, 'no extra handshake during healthy 200 rotation');
 
   // 3) Next request gets HTTP 502 -> socket must be dropped; immediate retry uses the

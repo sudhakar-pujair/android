@@ -1556,7 +1556,7 @@ function releaseInstantServerClock(releaseTime, serverClockOffset, extraSeconds 
  * @param {boolean} [quotaRefresh=true]  false skips the quota snapshot fetch
  * @param {number} [quotaRefreshSeconds=30]  seconds before release to fetch it
  */
-async function wait_for_release(releaseTime, serverClockOffset, payload = null, client = null, leadMs = 1000, warmLeadMs = 0, warmCount = 0, quotaRefresh = true, quotaRefreshSeconds = 30) {
+async function wait_for_release(releaseTime, serverClockOffset, payload = null, client = null, leadMs = 1000, quotaRefresh = true, quotaRefreshSeconds = 30) {
   const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec(releaseTime.trim());
   if (!m) {
     ok(`Unrecognized release time format: ${JSON.stringify(releaseTime)}. Use HH:MM:SS.`);
@@ -1631,10 +1631,6 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
   const interactive = process.stdout.isTTY;
   let lastShown = null;
   let slotFetched = false;
-  // Pre-establish pooled TLS connections once, shortly before release, so the
-  // release-time snapshot, every /dms/continue request and the booking POST all
-  // start on an already-handshaked socket. Latched so it fires exactly once.
-  let poolWarmed = false;
   let lastSessionRefreshAttemptAt = 0;
 
   while (true) {
@@ -1659,30 +1655,6 @@ async function wait_for_release(releaseTime, serverClockOffset, payload = null, 
       } catch (err) {
         lastSessionRefreshAttemptAt = Date.now();
         ok(`Session refresh during countdown failed (${err.message}); continuing.`);
-      }
-    }
-
-    // Shortly before the target, open the pooled connections the release-time
-    // calls will use, so none of them pays a TCP+TLS handshake. Fires ONCE,
-    // non-blocking and best-effort: never await it inside the countdown loop,
-    // so a slow/hung warm-up socket can never delay /dms/continue past fireAt.
-    // Never fires inside the final 50 ms (rem_s > 0.05). Disabled when
-    // warmLeadMs <= 0 or warmCount <= 0.
-    if (
-      !poolWarmed &&
-      warmLeadMs > 0 &&
-      warmCount > 0 &&
-      rem_s <= warmLeadMs / 1000 &&
-      rem_s > 0.05 &&
-      client
-    ) {
-      poolWarmed = true;
-      try {
-        Promise.resolve(client.warmConnections(warmCount)).catch((err) => {
-          ok(`Connection warm-up failed (${err.message}); requests will connect on demand.`);
-        });
-      } catch (err) {
-        ok(`Connection warm-up failed (${err.message}); requests will connect on demand.`);
       }
     }
 
@@ -2494,8 +2466,6 @@ async function submit(config, client, attemptFile, paymentFile, payload, {
   ntpServer = null,
   force = false,
   leadMs = 1000,
-  warmLeadMs = 0,
-  warmCount = 0,
   quotaRefresh = true,
   quotaRefreshSeconds = 30,
   capture = null,
@@ -2508,7 +2478,7 @@ async function submit(config, client, attemptFile, paymentFile, payload, {
     try {
       await _submit_once(
         config, client, attemptFile, paymentFile, payload,
-        { revealAadhaar, useNtp, ntpServer, leadMs, warmLeadMs, warmCount, quotaRefresh, quotaRefreshSeconds, capture }
+        { revealAadhaar, useNtp, ntpServer, leadMs, quotaRefresh, quotaRefreshSeconds, capture }
       );
     } catch (err) {
       if (err && err.name === 'PaymentError') {
@@ -2526,8 +2496,6 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   useNtp = true,
   ntpServer = null,
   leadMs = 1000,
-  warmLeadMs = 0,
-  warmCount = 0,
   quotaRefresh = true,
   quotaRefreshSeconds = 30,
   capture = null,
@@ -2543,7 +2511,7 @@ async function _submit_once(config, client, attemptFile, paymentFile, payload, {
   // PHASE 2 — countdown (skipped when quota is already available and there is
   // no release time: prep_before_release returns release=null in that case).
   if (release) {
-    await wait_for_release(release, offset, payload, client, leadMs, warmLeadMs, warmCount, quotaRefresh, quotaRefreshSeconds);
+    await wait_for_release(release, offset, payload, client, leadMs, quotaRefresh, quotaRefreshSeconds);
   } else {
     ok('No release time to wait for; quota already available — booking immediately.');
   }
@@ -3411,45 +3379,12 @@ async function main() {
         if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
         return 1000;                                             // default
       })();
-      // Connection pre-warming (keep-alive TLS pooling). warm_lead_ms: how many
-      // ms before release to pre-establish sockets (default 3000, 0 disables).
-      // warm_count: how many sockets to warm (default continue_race_count + 1,
-      // 0 disables). Mirrors the Python newtab defaults.
-      const resolvedWarmLeadMs = (() => {
-        const cfg = config.warm_lead_ms;
-        if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) return cfg;
-        return 3000;                                             // default
-      })();
-      const resolvedWarmCount = (() => {
-        // One warmed connection per /dms/continue request plus one kept free
-        // for the booking POST, so nothing waits for a connection at release.
-        const rc = config.continue_race_count;
-        const raceCount =
-          typeof rc === 'number' && Number.isFinite(rc) && rc >= 1 ? Math.trunc(rc) : 3;
-        const needed = raceCount + 1;
-        const cfg = config.warm_count;
-        if (typeof cfg === 'number' && Number.isFinite(cfg) && cfg >= 0) {
-          const n = Math.trunc(cfg);
-          if (n === 0) return 0; // 0 disables warming
-          if (n < needed) {
-            detail(
-              `warm_count ${n} raised to ${needed} (${raceCount} /dms/continue requests + 1 for the booking), ` +
-                'so no request waits for a free connection at release.'
-            );
-            return needed;
-          }
-          return n;
-        }
-        return needed;
-      })();
       await submit(config, client, args.attemptFile, args.paymentFile, payload, {
         revealAadhaar: args.showAadhaar,
         useNtp: !args.noNtp,
         ntpServer: args.ntpServer || config.ntp_server || null,
         force: args.force,
         leadMs: resolvedLeadMs,
-        warmLeadMs: resolvedWarmLeadMs,
-        warmCount: resolvedWarmCount,
         quotaRefresh: args.quotaRefresh,
         quotaRefreshSeconds: (() => {
           if (args.quotaRefreshSeconds !== null) return args.quotaRefreshSeconds; // CLI wins

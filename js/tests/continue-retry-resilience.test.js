@@ -539,13 +539,13 @@ test('stop_when_sold_out fails fast after release and releaseHasPassed honors cl
   assert.equal(client.calls.filter((p) => p === '/dms/darshansummarySrivaniCurrentDay').length, 1);
 });
 
-test('js/srivani-config.json adopts tuned continue and warm defaults', () => {
+test('js/srivani-config.json adopts tuned continue defaults and disables warm-up', () => {
   const cfgPath = path.resolve(import.meta.dirname, '..', 'srivani-config.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
   assert.equal(cfg.continue_race_count, 3);
   assert.equal(cfg.continue_timeout_seconds, 30, `expected 30s, got ${cfg.continue_timeout_seconds}`);
   assert.equal(cfg.continue_lead_ms, 500);
-  assert.equal(cfg.warm_count, 4);
+  assert.equal(cfg.warm_count, 0);
 });
 
 test('startup preview prints explicit Reporting Time (slotName) fixed or Auto status line', () => {

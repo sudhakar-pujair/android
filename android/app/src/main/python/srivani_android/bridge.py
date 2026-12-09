@@ -8,8 +8,10 @@ message never contains a password.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from typing import Any
+import os
+from typing import Any, Iterator, Optional
 
 from srivani_booking import sheet_source
 from srivani_booking.errors import SheetError
@@ -33,10 +35,26 @@ def _error(exc: BaseException) -> str:
     return json.dumps({"error": str(exc) or type(exc).__name__}, ensure_ascii=False)
 
 
-def load_usernames(doc_id: str, timeout: float = 15) -> str:
+@contextlib.contextmanager
+def _mock_origin(origin: Optional[str]) -> Iterator[None]:
+    """Debug builds only: point the engine's sheet fetches at a loopback mock for this call."""
+    if not origin:
+        yield
+        return
+    saved = os.environ.get("SRIVANI_MOCK_ORIGIN")
+    os.environ["SRIVANI_MOCK_ORIGIN"] = origin
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop("SRIVANI_MOCK_ORIGIN", None)
+        else:
+            os.environ["SRIVANI_MOCK_ORIGIN"] = saved
+def load_usernames(doc_id: str, timeout: float = 15, mock_origin: Optional[str] = None) -> str:
     """``{"accounts": [{"username", "password"}]}`` from the Usernames tab (rows whose first cell holds an "@")."""
     try:
-        rows = _run(_rows_for(sheet_source.gviz_url(doc_id, "Usernames"), timeout))
+        with _mock_origin(mock_origin):
+            rows = _run(_rows_for(sheet_source.gviz_url(doc_id, "Usernames"), timeout))
     except SheetError as exc:
         return _error(exc)
     accounts = []

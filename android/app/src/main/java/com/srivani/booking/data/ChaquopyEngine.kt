@@ -27,8 +27,13 @@ class EnginePaths(
     val sessionSentinel: File get() = File(logRoot, "ttd-session.json")
 }
 
+private val pythonStartLock = Any()
+
+/** Starts Python once. Serialized: the engine thread and the sheet loader can race here on first use. */
 private fun python(context: Context): Python {
-    if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+    synchronized(pythonStartLock) {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+    }
     return Python.getInstance()
 }
 
@@ -122,12 +127,16 @@ class ChaquopyEngine(
 }
 
 /** [SheetsGateway] over `srivani_android.bridge` (engine `sheet_source` does the parsing). */
-class PythonSheets(context: Context, private val executor: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO) :
+class PythonSheets(
+    context: Context,
+    private val executor: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
+    private val mockOrigin: String? = null,
+) :
     SheetsGateway {
     private val appContext = context.applicationContext
 
     override suspend fun loadUsernames(docId: String): List<Account> = withContext(executor) {
-        val text = python(appContext).getModule("srivani_android.bridge").callAttr("load_usernames", docId).toString()
+        val text = python(appContext).getModule("srivani_android.bridge").callAttr("load_usernames", docId, 15, mockOrigin).toString()
         val json = JSONObject(text)
         if (json.has("error")) throw RemoteException(json.getString("error"))
         val arr = json.getJSONArray("accounts")

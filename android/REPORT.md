@@ -1,0 +1,84 @@
+# Android app report
+
+Branch `android` (from `python-ui`). The app lives in `android/`; `engine/` and `dashboard/`
+are unchanged.
+
+## Engine changes
+
+None. `git diff python-ui -- engine dashboard` is empty.
+
+The engine is staged into the APK at build time (Gradle `Sync` of `engine/srivani_booking/*.py`
+and `engine/srivani-config.json` into `android/app/build/generated/`). Device-specific behaviour
+is added by the adapter `android/app/src/main/python/srivani_android/runner.py`, which patches
+module attributes for the length of one run and restores them afterwards:
+
+| Engine name | Replaced with | Why |
+| --- | --- | --- |
+| `srivani_booking.srivani_booking.read_session_file` / `write_session_file` / `clear_session_file` | functions backed by the Kotlin `SecureStore` (EncryptedSharedPreferences) | the TTD token and cookies never touch a plain file |
+| `srivani_booking.srivani_booking._install_sigint` | no-op | signal handlers only work on the main thread; Stop cancels the engine task instead (exit 130, same stop message) |
+| `icici_payment.CheckoutBrowser`, `razorpay_payment.RazorpayCheckoutBrowser` | `checkout.AndroidCheckoutBrowser`, `checkout.AndroidRazorpayBrowser` | WebView checkout instead of Chrome over CDP |
+| `sys.stdout` / `sys.stderr` | line writer to Kotlin that redacts the password and token | live output and transcripts |
+| `http.BASE` / `http.MOCK_HOST` | re-applied from `SRIVANI_MOCK_ORIGIN` per run (debug builds only) | `BASE` is computed at import time |
+
+The engine always runs with `--no-browser-login` (there is no CDP browser on the phone). The
+password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the call.
+
+## Dashboard features not ported
+
+| Dashboard feature | Status in the app |
+| --- | --- |
+| Password gate (`/login`, `/logout`, auth cookie, `authRoutes.js`) | Not ported. The phone's own lock screen protects the app. |
+| SSE stream (`/stream`) | Replaced by an in-app `StateFlow` (Run and Logs screens). |
+| Branch selector (`/api/config/:branch`, multiple engines) | Not ported. One engine is bundled. |
+| Chrome launch and CDP payment observer (`chrome.js`, `cdp.py`) | Replaced by the WebView checkout screen. UNION / ICICI payment completion is not observed (see Limitations in README). |
+| Clear attempt marker (`POST /api/attempt/clear`) | Not ported. Before each run the app moves leftover attempt/payment markers to `<noBackupFilesDir>/engine/attempt/` and `.../engine/payment/` (port of the dashboard's `archiveMarkers`), so no manual clear is needed. |
+| Log clear endpoints (`DELETE /api/logs/:kind`) | Not ported. Saved transcripts can be opened and deleted one at a time on the Logs screen. Engine debug logs (`debug/run-*.log`) and payment captures stay in private app storage and are not shown. |
+| Pilgrims and UPI preview (`/api/pilgrims/:branch`, `/api/upi/:branch`) | Python functions exist (`bridge.load_pilgrims`, `bridge.load_upi`) but there is no screen for them; Tickets is a manual field on the Run screen. |
+| `/api/hostname` | The Login Details row uses the phone model (`Build.MODEL`) as hostname. |
+| Usernames list, lock / unlock / booked, Login Details append, session, keep-alive, start / stop, run summary | Ported to Kotlin (`AppsScriptClient`, `LoginDetailsClient`, `RunController`, `SessionKeepAlive`, `RunSummary`). `RunSummary` is checked against golden output of `dashboard/server/src/runSummary.js` for 16 fixture transcripts. |
+
+## Verified
+
+- `bash android/scripts/e2e.sh`: exit 0. It boots AVD `srivani-test` (Android 15, arm64-v8a)
+  headless and runs 2 `E2ETest` tests through the real UI against `mock-server/mock_server.py`
+  over `adb reverse`:
+  - Full booking: lock through the reservation web app, TTD login with the sheet password,
+    session in EncryptedSharedPreferences, quota summary, a 25 s countdown, 2-way
+    `/dms/continue` race, exactly one booking POST, one WLPG initiation, the checkout URL loaded in
+    the WebView with `ttd-auth-token` and `x-payment-nonce` on the request, Close checkout, exit 0,
+    Status (order id) and Result on screen, one Login Details row (tickets 1), username unlocked,
+    transcript saved with `BOOKING RESPONSE`.
+  - Sold-out quota: the engine warns and still races; the mock rejects the single booking POST as
+    TTD does ("Quota exceeded"); no payment initiation, no checkout, exit 2, Result on screen, one
+    Login Details row, username unlocked.
+  - No test password or token in any file under the app's data directory, in the transcript, or
+    in logcat.
+- JVM tests, adapter pytest, Compose/instrumented tests and lint from earlier steps (see the
+  commit messages on this branch).
+- Desktop regression: engine pytest 88 passed, 1 skipped (same as the baseline before the
+  Android work). Dashboard `npm test`: same 141 pass / 8 fail as the `python-ui` baseline; the
+  8 failures predate this branch and are unrelated to Android.
+
+## Not verified
+
+- No run against real TTD, a real bank gateway, real Google Sheets or the deployed Apps Script web
+  apps. In particular: TTD's real WLPG redirect chain inside a WebView (the auth headers go on the
+  first request only, as the desktop Playwright route did), Razorpay's real `checkout.js` and UPI
+  intents, and Apps Script's cross-host 302 redirect through `HttpURLConnection`.
+- The HDFC (Razorpay) path on a device. It is covered by adapter pytest and by a WebView test
+  with an offline page only.
+- A physical phone, the `x86_64` ABI, a signed release build, OEM battery savers, the Android 14+
+  6-hour `dataSync` limit, Stop pressed during a real countdown on a device (covered by JVM
+  controller tests and adapter pytest), and session keep-alive timing on a device.
+- Early attempts at the end-to-end run saw the app process abort right after a cold emulator
+  boot while Chaquopy started Python (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`
+  in `hwuiTask`, i.e. the process was exiting), even for `EngineSmokeTest`. Python start is now
+  serialized (`ChaquopyEngine.kt`), and the script boots the emulator with
+  `-gpu swiftshader_indirect`. The last three full runs (two from a cold boot) passed. The root
+  cause was not proven.
+
+## Other additions
+
+- Homebrew: `python@3.13` (Chaquopy needs a build Python of the same minor version;
+  `brotli` has no Chaquopy wheel for 3.14), plus `android-commandlinetools`, `gradle` (wrapper
+  bootstrap only) and SDK packages through `sdkmanager`.

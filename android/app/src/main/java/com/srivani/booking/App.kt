@@ -47,7 +47,7 @@ class AppGraph(app: Application) {
         engine = engine,
         appsScript = AppsScriptClient(),
         loginDetails = LoginDetailsClient(),
-        sheets = PythonSheets(app),
+        sheets = PythonSheets(app, mockOrigin = mockOrigin(app)),
         sessionStorage = storage,
         settings = { effectiveSettings() },
         runLogs = runLogs,

@@ -42,6 +42,15 @@ export default function ConfigurationPanel({
   usernameStatus,
   startDisabled,
   startTitle,
+  // TTD pre-login: saved session metadata and its Login / Logout handlers.
+  ttdSession = { loggedIn: false, username: '', userId: '' },
+  sessionMsg = { msg: '', error: false },
+  loginBusy = false,
+  loginDisabled = false,
+  logoutDisabled = true,
+  sessionMatches = false,
+  onTtdLogin,
+  onTtdLogout,
 }) {
   // The pilgrims list is hidden by the Settings checkbox "Hide pilgrims details"
   // (the count stays in the heading while hidden).
@@ -148,6 +157,28 @@ export default function ConfigurationPanel({
               Lock
             </button>
           )}
+          {/* One toggle: Login while there is no saved TTD session for the
+              selected username, Logout once there is. */}
+          <button
+            id="ttd-session-toggle"
+            type="button"
+            className="btn btn-ghost btn-toggle"
+            disabled={sessionMatches ? logoutDisabled : loginDisabled}
+            title={
+              sessionMatches
+                ? 'Clear the saved TTD session'
+                : 'Log in to TTD for the selected username'
+            }
+            onClick={sessionMatches ? onTtdLogout : onTtdLogin}
+          >
+            {loginBusy
+              ? sessionMatches
+                ? 'Logging out…'
+                : 'Logging in…'
+              : sessionMatches
+                ? 'Logout'
+                : 'Login'}
+          </button>
         </div>
         <div className="control-group run-actions">
           <button
@@ -181,6 +212,35 @@ export default function ConfigurationPanel({
       </div>
 
 
+      <div className="session-line">
+        <span
+          id="ttd-session-status"
+          className={'inline-status ' + (sessionMsg.error ? 'error' : 'info')}
+          role="status"
+          aria-live="polite"
+        >
+          {loginBusy
+            ? sessionMatches
+              ? 'Logging out of TTD…'
+              : 'Logging in to TTD…'
+            : sessionMsg.msg ||
+              (ttdSession.loggedIn
+                ? `Logged in as ${ttdSession.username}${ttdSession.userId ? ` (userId ${ttdSession.userId})` : ''}`
+                : 'Not logged in to TTD')}
+        </span>
+        {!loginBusy && ttdSession.loggedIn && !sessionMatches ? (
+          <button
+            id="ttd-session-clear"
+            type="button"
+            className="btn-mini"
+            disabled={logoutDisabled}
+            title="Clear the saved TTD session"
+            onClick={onTtdLogout}
+          >
+            Clear TTD session
+          </button>
+        ) : null}
+      </div>
       <div className="upi-line">
         <div className="upi-row">
           <span className="upi-label">UPI ID:</span>

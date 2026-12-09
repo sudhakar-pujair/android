@@ -12,7 +12,8 @@
  *     PYTHONPATH, PYTHON_BIN and SRIVANI_MOCK_ORIGIN pointing at the mock. A
  *     preload (--import) rewrites the dashboard's own https://docs.google.com
  *     fetches to the mock origin; no dashboard source is modified.
- * Then logs in (/login with APP_USERNAME/APP_PASSWORD) and drives /api/start:
+ * Then logs in (/login with APP_USERNAME/APP_PASSWORD), pre-logs in to TTD via
+ * /api/login (engine --login-only against the mock), and drives /api/start:
  *   (a) sold-out quota  -> STOPPED, exit 2, zero booking POSTs
  *   (b) open quota      -> countdown, single booking POST, BOOKING RESPONSE, exit 0
  * and feeds each captured stream to RunSummary. Never contacts the real TTD or
@@ -267,15 +268,50 @@ globalThis.fetch = (input, init) => {
   assert.equal(loginRes.status, 200, 'dashboard login');
   cookie = (loginRes.headers.getSetCookie?.() || []).map((c) => c.split(';')[0]).join('; ');
 
+
+  // 1b. TTD pre-login: Start is refused without a saved session, then Login (engine
+  // --login-only against the mock) saves one that the booking runs reuse.
+  const startBody = {
+    branch: 'js', tab: 'A1', username: USER, gateway: 'UNION', no_ntp: true,
+    quota_refresh: true, continue_race_count: 2, tickets: 1,
+  };
+  const early = await api('POST', '/api/start', startBody);
+  check('Start without a saved session is rejected (400)', () => {
+    assert.equal(early.status, 400);
+    assert.equal(early.data.error, 'Log in as this username before starting.');
+  });
+  const out0 = await api('GET', '/api/session');
+  check('GET /api/session logged out before login', () => {
+    assert.deepEqual(out0.data, { loggedIn: false, username: '', userId: '' });
+  });
+  const login = await api('POST', '/api/login', { branch: 'js', username: USER });
+  check('POST /api/login logs in against the mock and returns username/userId only', () => {
+    assert.equal(login.status, 200, login.text);
+    assert.deepEqual(login.data, { ok: true, username: USER, userId: 'U1' });
+    assert.ok(!login.text.includes('e2e-secret-pw') && !login.text.includes(TOKEN));
+    assert.ok(fs.existsSync(sessionFile), 'session file saved under LOG_ROOT');
+  });
+  const sess = await api('GET', '/api/session');
+  check('GET /api/session logged in, no token', () => {
+    assert.deepEqual(sess.data, { loggedIn: true, username: USER, userId: 'U1' });
+    assert.ok(!sess.text.includes(TOKEN));
+  });
+  check('login wrote no logs/booking entry', () => {
+    const d = path.join(logRoot, 'booking');
+    assert.equal(fs.existsSync(d) ? fs.readdirSync(d).length : 0, 0);
+  });
+  const authHitsAfterLogin = mock.hits.filter((h) => h === 'POST /v1/authenticate').length;
+  check('login did exactly one authenticate', () => assert.equal(authHitsAfterLogin, 1));
+  const other = await api('POST', '/api/start', { ...startBody, username: 'someone.else@example.com' });
+  check('Start for a different username than the saved session is rejected (400)', () => {
+    assert.equal(other.status, 400);
+    assert.equal(other.data.error, 'Log in as this username before starting.');
+  });
   const startRun = async () => {
-    const r = await api('POST', '/api/start', {
-      branch: 'js', tab: 'A1', username: USER, gateway: 'UNION', no_ntp: true,
-      quota_refresh: true, continue_race_count: 2, tickets: 1,
-    });
+    const r = await api('POST', '/api/start', startBody);
     assert.equal(r.status, 200, r.text);
     return readStream();
   };
-
   // 2a. sold-out run: STOPPED, no booking POST
   mock.mode = 'soldout';
   const a = await startRun();
@@ -311,6 +347,12 @@ globalThis.fetch = (input, init) => {
   check('(b) BOOKING RESPONSE block with orderId', () => {
     assert.ok(b.lines.includes('BOOKING RESPONSE (srivani-response):'));
     assert.ok(b.lines.some((l) => l.includes('"orderId": "ORD-E2E-1"')));
+  });
+  check('(a)/(b) booking runs reuse the saved session and do not log in again', () => {
+    for (const lines of [a.lines, b.lines]) {
+      assert.ok(lines.some((l) => l.includes(`Using saved TTD session for ${USER}`)), 'saved session line');
+    }
+    assert.equal(mock.hits.filter((h) => h === 'POST /v1/authenticate').length, authHitsAfterLogin);
   });
   check('(b) exactly one booking POST at the mock', () => assert.equal(mock.bookingPosts, 1));
   check('(b) no secrets in the stream', () => {
@@ -371,6 +413,7 @@ globalThis.fetch = (input, init) => {
   const bookingLogs = fs.existsSync(bookingDir) ? fs.readdirSync(bookingDir).filter((f) => /^run-\d{8}-\d{6}-\d{3}\.log$/.test(f)) : [];
   check('booking transcript logs/booking/run-*.log saved by the dashboard (Logs > Recent runs), no secrets', () => {
     assert.ok(bookingLogs.length >= 1);
+    assert.equal(bookingLogs.length, 2, 'one transcript per booking run (login saves none)');
     const text = bookingLogs.map((f) => fs.readFileSync(path.join(bookingDir, f), 'utf8')).join('\n');
     assert.ok(/\[01\] \d{2}:\d{2}:\d{2}\.\d{3} /.test(text));
     assert.ok(text.includes('/dms/continue'));
@@ -383,6 +426,13 @@ globalThis.fetch = (input, init) => {
   const capDir = path.join(logRoot, 'payment-api-captures');
   check('payment-api-captures file under temp LOG_ROOT', () => {
     assert.ok(fs.existsSync(capDir) && fs.readdirSync(capDir).length >= 1);
+  });
+  const logout = await api('POST', '/api/logout', {});
+  const sessAfter = await api('GET', '/api/session');
+  check('POST /api/logout removes the session file and the status flips to logged out', () => {
+    assert.deepEqual(logout.data, { ok: true });
+    assert.equal(fs.existsSync(sessionFile), false);
+    assert.deepEqual(sessAfter.data, { loggedIn: false, username: '', userId: '' });
   });
   check('mock saw only loopback traffic (auth + continue reached the mock)', () => {
     assert.ok(mock.hits.includes('POST /v1/authenticate'));

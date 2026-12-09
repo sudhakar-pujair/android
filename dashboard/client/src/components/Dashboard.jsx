@@ -120,6 +120,33 @@ export default function Dashboard() {
   // 'error' (red) for failures and blocking prompts.
   const [usernameStatus, setUsernameStatus] = useState({ msg: '', tone: 'info' });
 
+  // Saved TTD session (separate from the booking run). The token stays in the
+  // server-side session file; the browser only sees account metadata.
+  const [ttdSession, setTtdSession] = useState({ loggedIn: false, username: '', userId: '' });
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [sessionMsg, setSessionMsg] = useState({ msg: '', error: false });
+  // Start needs a saved TTD session for the selected username (case-insensitive).
+  const sessionMatches =
+    !!username &&
+    ttdSession.loggedIn &&
+    ttdSession.username.trim().toLowerCase() === username.trim().toLowerCase();
+  const refreshSession = useCallback(async () => {
+    try {
+      const { ok, data } = await getJson('/api/session');
+      if (ok && data) {
+        setTtdSession({
+          loggedIn: !!data.loggedIn,
+          username: data.username || '',
+          userId: data.userId || '',
+        });
+      }
+    } catch {
+      // Session probe is best-effort; Start is still gated server-side.
+    }
+  }, []);
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
   // Dirty flag blocks Start until Save; programmatic loads suppress it.
   const [dirty, setDirty] = useState(false);
   const suppressDirtyRef = useRef(false);
@@ -188,6 +215,8 @@ export default function Dashboard() {
       );
       // The server released the reservation on finish; reflect that client-side.
       setLockedUsername('');
+      // The run may have used up or invalidated the saved TTD session.
+      refreshSession();
       // ...and say so where "Username locked." was showing. (A clean exit means
       // the booking went through, so the name is booked, not released: clear it.)
       setUsernameStatus((prev) =>
@@ -198,7 +227,7 @@ export default function Dashboard() {
             : { msg: 'Username released.', tone: 'success' }
       );
     },
-    [setStatusMsg]
+    [setStatusMsg, refreshSession]
   );
   // The raw stream still drives "run ended" and reconnect handling; what the
   // page SHOWS comes from the structured summary below, not from this text.
@@ -522,6 +551,7 @@ export default function Dashboard() {
       setLockedUsername('');
       // Clear any stale lock/release message so it doesn't linger on a new pick.
       setUsernameStatusMsg('');
+      setSessionMsg({ msg: '', error: false });
       markDirty();
     },
     [markDirty, setUsernameStatusMsg]
@@ -754,6 +784,10 @@ export default function Dashboard() {
       setUsernameStatusMsg('Please select a username before starting.', 'error');
       return;
     }
+    if (!sessionMatches) {
+      setStatusMsg('Please log in to TTD as the selected username before starting.', true);
+      return;
+    }
     const body = {
       branch,
       tab,
@@ -791,6 +825,7 @@ export default function Dashboard() {
     dirty,
     tab,
     username,
+    sessionMatches,
     gateway,
     showAadhaar,
     retryCount,
@@ -836,6 +871,56 @@ export default function Dashboard() {
     }
   }, [running, setStatusMsg]);
 
+  // ---- TTD pre-login ----
+  // Login runs the engine's --login-only on the server and saves the session;
+  // Logout clears it. Progress shows in the session status line (there is no
+  // on-page output console), so the output stream is not opened for a login.
+  const handleTtdLogin = useCallback(async () => {
+    if (!username) {
+      setSessionMsg({ msg: 'Select a username first.', error: true });
+      return;
+    }
+    setLoginBusy(true);
+    setSessionMsg({ msg: 'Logging in to TTD…', error: false });
+    try {
+      const { ok, data } = await postJson('/api/login', { branch, username });
+      if (!ok || !data || !data.ok) {
+        setSessionMsg({ msg: (data && data.error) || 'TTD login failed.', error: true });
+        refreshSession();
+        return;
+      }
+      const next = {
+        loggedIn: true,
+        username: data.username || username,
+        userId: data.userId || '',
+      };
+      setTtdSession(next);
+      setSessionMsg({
+        msg: `Logged in as ${next.username}${next.userId ? ` (userId ${next.userId})` : ''}.`,
+        error: false,
+      });
+    } catch (err) {
+      setSessionMsg({ msg: 'TTD login failed: ' + err, error: true });
+    } finally {
+      setLoginBusy(false);
+    }
+  }, [branch, username, refreshSession]);
+  const handleTtdLogout = useCallback(async () => {
+    setLoginBusy(true);
+    try {
+      const { ok, data } = await postJson('/api/logout', {});
+      if (!ok || !data || !data.ok) {
+        setSessionMsg({ msg: (data && data.error) || 'Could not log out of TTD.', error: true });
+        return;
+      }
+      setTtdSession({ loggedIn: false, username: '', userId: '' });
+      setSessionMsg({ msg: 'Logged out of TTD.', error: false });
+    } catch (err) {
+      setSessionMsg({ msg: 'Could not log out of TTD: ' + err, error: true });
+    } finally {
+      setLoginBusy(false);
+    }
+  }, []);
   // ---- Release (unlock) ----
   // Explicitly release the username this session reserved so it becomes
   // available to peers again, without waiting for the stale-lock timeout, Stop,
@@ -878,7 +963,7 @@ export default function Dashboard() {
 
   // Start only requires a tab selected, a username selected, and no unsaved
   // changes. It no longer requires the username to be locked first.
-  const startDisabled = running || dirty || !username;
+  const startDisabled = running || loginBusy || dirty || !username || !sessionMatches;
   // Lock is disabled with no selection, when the current selection is already
   // locked by this session, or while a run is active.
   const lockDisabled = running || !username || lockedUsername === username;
@@ -889,6 +974,7 @@ export default function Dashboard() {
   const startTitle = (() => {
     if (running || !startDisabled) return '';
     if (!username) return 'Select a username before starting';
+    if (!sessionMatches) return 'Log in to TTD as the selected username before starting';
     if (dirty) return 'Save settings before starting';
     return '';
   })();
@@ -995,6 +1081,14 @@ export default function Dashboard() {
             usernameStatus={usernameStatus}
             startDisabled={startDisabled}
             startTitle={startTitle}
+            ttdSession={ttdSession}
+            sessionMsg={sessionMsg}
+            loginBusy={loginBusy}
+            loginDisabled={running || loginBusy || !username || sessionMatches}
+            logoutDisabled={running || loginBusy || !ttdSession.loggedIn}
+            sessionMatches={sessionMatches}
+            onTtdLogin={handleTtdLogin}
+            onTtdLogout={handleTtdLogout}
           />
         </section>
 

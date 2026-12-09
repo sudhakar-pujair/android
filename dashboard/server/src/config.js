@@ -24,6 +24,14 @@ export const ENGINE_DIR =
 // Kept as an alias so existing imports (log routes) keep working.
 export const JS_DIR = ENGINE_DIR;
 
+// Root for runtime logs and the saved TTD session (token). LOG_ROOT/TTD_SESSION_FILE
+// overrides match the engine's logRoot()/session-file resolution.
+export const LOG_ROOT = process.env.LOG_ROOT
+  ? path.resolve(process.env.LOG_ROOT)
+  : path.join(PROJECT_ROOT, 'logs');
+export const SESSION_FILE = process.env.TTD_SESSION_FILE
+  ? path.resolve(process.env.TTD_SESSION_FILE)
+  : path.join(LOG_ROOT, 'ttd-session.json');
 // Branch -> engine directory map. Only the engine exists (API key stays 'js').
 export const BRANCHES = {
   js: ENGINE_DIR,

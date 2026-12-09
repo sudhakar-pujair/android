@@ -18,6 +18,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 const TEST_LOG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-int-logs-'));
+const TEST_SESSION_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-int-session-'));
+let sessionCounter = 0;
 
 // A fake ChildProcess the fake spawn returns.
 class FakeChild extends EventEmitter {
@@ -115,6 +117,9 @@ function makeDeps(overrides = {}) {
     webappUrlFor,
     // Keep run transcripts out of the repo's real logs/booking.
     bookingLogRoot: () => TEST_LOG_ROOT,
+    // Per-app saved-session file; existing start tests do not log in first.
+    sessionFile: path.join(TEST_SESSION_DIR, `session-${++sessionCounter}.json`),
+    requireSession: false,
     ...overrides,
   };
   return { deps, spawnCalls, appsScriptCalls, lockState };
@@ -893,4 +898,193 @@ test('POST /api/attempt/clear: needs a login', async () => {
   const { app } = freshApp();
   const res = await request(app).post('/api/attempt/clear').send({ branch: 'js' });
   assert.equal(res.status, 401);
+});
+
+// ---------------- TTD login / logout / session ----------------
+function writeSessionFile(file, extra = {}) {
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      username: 'alice@x.com',
+      userId: 42,
+      token: 'TOKEN-SECRET',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      ...extra,
+    })
+  );
+}
+/** Fake spawn whose login child exits via `onLogin(child, call)`; booking children stay running. */
+function loginSpawn(onLogin) {
+  const calls = [];
+  const children = [];
+  const spawn = (cmd, args, opts) => {
+    const call = { cmd, args, opts };
+    calls.push(call);
+    const child = new FakeChild();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    children.push(child);
+    if (args.includes('--login-only')) {
+      setImmediate(() => onLogin(child, call));
+    }
+    return child;
+  };
+  return { spawn, calls, children };
+}
+function bookingEntries() {
+  const dir = path.join(TEST_LOG_ROOT, 'booking');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+}
+test('GET /api/session: logged out, then logged in exposes no token', async () => {
+  const sessionFile = path.join(TEST_SESSION_DIR, 'sess-get.json');
+  const { app } = freshApp({ sessionFile });
+  const agent = await authedAgent(app);
+  let res = await agent.get('/api/session');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { loggedIn: false, username: '', userId: '' });
+  writeSessionFile(sessionFile);
+  res = await agent.get('/api/session');
+  assert.deepEqual(res.body, { loggedIn: true, username: 'alice@x.com', userId: '42' });
+  assert.ok(!JSON.stringify(res.body).includes('TOKEN-SECRET'));
+  assert.equal('token' in res.body, false);
+});
+test('POST /api/login: success passes password via env only and saves no booking log', async () => {
+  const sessionFile = path.join(TEST_SESSION_DIR, 'sess-login.json');
+  const before = bookingEntries().length;
+  const fake = loginSpawn((child) => {
+    child.stdout.write('Logging in...\n');
+    writeSessionFile(sessionFile);
+    setTimeout(() => child.emit('exit', 0), 10);
+  });
+  const { app, state } = freshApp({ sessionFile, spawn: fake.spawn });
+  const agent = await authedAgent(app);
+  state.summary.start();
+  const summaryBefore = JSON.stringify(state.summary.snapshot ? state.summary.snapshot() : null);
+  const res = await agent.post('/api/login').send({ branch: 'js', username: 'alice@x.com' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true, username: 'alice@x.com', userId: '42' });
+  assert.ok(!JSON.stringify(res.body).includes('TOKEN-SECRET'));
+  assert.ok(!JSON.stringify(res.body).includes('secret'));
+  const call = fake.calls[0];
+  const argv = [call.cmd, ...call.args];
+  for (const flag of ['--login-only', '--session-file', sessionFile, '--no-debug']) {
+    assert.ok(argv.includes(flag), `argv has ${flag}`);
+  }
+  assert.ok(!argv.some((a) => String(a).includes('secret')), 'password not on argv');
+  assert.equal(call.opts.env.TTD_PASSWORD, 'secret');
+  assert.equal(call.opts.env.TTD_USERNAME, 'alice@x.com');
+  assert.equal(call.opts.env.TTD_SESSION_FILE, sessionFile);
+  assert.equal(bookingEntries().length, before, 'login must not write logs/booking');
+  assert.equal(state.running, false);
+  assert.ok(state.lines.includes('Logging in...'));
+  assert.equal(JSON.stringify(state.summary.snapshot ? state.summary.snapshot() : null), summaryBefore);
+});
+test('POST /api/login: failed login -> 400 with last output line; run summary untouched', async () => {
+  const sessionFile = path.join(TEST_SESSION_DIR, 'sess-fail.json');
+  const fake = loginSpawn((child) => {
+    child.stdout.write('step one\nLogin failed: bad credentials\n');
+    setTimeout(() => child.emit('exit', 2), 10);
+  });
+  const { app, state } = freshApp({ sessionFile, spawn: fake.spawn });
+  const agent = await authedAgent(app);
+  const pick = (b) => ({ result: b.result, steps: b.steps, latest: b.latest, running: b.running });
+  const before = await agent.get('/api/run');
+  const res = await agent.post('/api/login').send({ branch: 'js', username: 'alice@x.com' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.ok, false);
+  assert.equal(res.body.error, 'Login failed: bad credentials');
+  assert.equal(fs.existsSync(sessionFile), false);
+  const after = await agent.get('/api/run');
+  assert.deepEqual(pick(after.body), pick(before.body));
+});
+test('POST /api/login: missing, unknown and passwordless usernames -> 400', async () => {
+  const fake = loginSpawn(() => {});
+  const { app } = freshApp({
+    spawn: fake.spawn,
+    sheet: {
+      loadUsernames: async () => ({
+        accounts: [
+          { username: 'alice@x.com', password: 'secret' },
+          { username: 'nopw@x.com', password: '' },
+        ],
+      }),
+    },
+  });
+  const agent = await authedAgent(app);
+  let res = await agent.post('/api/login').send({ branch: 'js' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, 'select a username');
+  res = await agent.post('/api/login').send({ branch: 'js', username: 'ghost@x.com' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, 'unknown username');
+  res = await agent.post('/api/login').send({ branch: 'js', username: 'nopw@x.com' });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, 'no password configured for that username');
+  assert.equal(fake.calls.length, 0);
+});
+test('POST /api/login: 409 while a booking run is in progress', async () => {
+  const fake = loginSpawn(() => {});
+  const { app, state } = freshApp({ spawn: fake.spawn });
+  const agent = await authedAgent(app);
+  state.running = true;
+  const res = await agent.post('/api/login').send({ branch: 'js', username: 'alice@x.com' });
+  assert.equal(res.status, 409);
+  assert.match(res.body.error, /in progress/);
+  assert.equal(fake.calls.length, 0);
+});
+test('POST /api/logout: clears the session, terminates an in-flight login, 409 while running', async () => {
+  const sessionFile = path.join(TEST_SESSION_DIR, 'sess-logout.json');
+  writeSessionFile(sessionFile);
+  const fake = loginSpawn(() => {}); // login child never exits by itself
+  const { app, state } = freshApp({ sessionFile, spawn: fake.spawn });
+  const agent = await authedAgent(app);
+  let res = await agent.post('/api/logout').send({});
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(fs.existsSync(sessionFile), false);
+  // In-flight login is terminated by logout.
+  const loginP = agent.post('/api/login').send({ branch: 'js', username: 'alice@x.com' }).then((r) => r);
+  await new Promise((r) => setTimeout(r, 100));
+  const child = fake.children[0];
+  child.kill = (sig) => {
+    child.killed.push(sig);
+    child.exitCode = null;
+    setImmediate(() => child.emit('exit', null));
+    return true;
+  };
+  res = await agent.post('/api/logout').send({});
+  assert.equal(res.status, 200);
+  assert.deepEqual(child.killed, ['SIGINT']);
+  const login = await loginP;
+  assert.equal(login.status, 400);
+  // 409 while a booking run is active.
+  state.running = true;
+  res = await agent.post('/api/logout').send({});
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, 'Stop the run before logging out.');
+});
+test('POST /api/start with requireSession: needs a session for the selected username', async () => {
+  const sessionFile = path.join(TEST_SESSION_DIR, 'sess-start.json');
+  const fake = loginSpawn(() => {});
+  const { app, spawnCalls } = freshApp({ sessionFile, spawn: fake.spawn, requireSession: true });
+  const agent = await authedAgent(app);
+  await lockUsername(agent);
+  const body = { branch: 'js', tab: 'A1', username: 'alice@x.com' };
+  let res = await agent.post('/api/start').send(body);
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, 'Log in as this username before starting.');
+  writeSessionFile(sessionFile, { username: 'bob@x.com' });
+  res = await agent.post('/api/start').send(body);
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, 'Log in as this username before starting.');
+  assert.equal(fake.calls.length, 0);
+  // Matching (case-insensitive) session starts the run, reusing the saved session.
+  writeSessionFile(sessionFile, { username: 'Alice@X.com' });
+  res = await agent.post('/api/start').send(body);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const call = fake.calls[0];
+  const i = call.args.indexOf('--session-file');
+  assert.ok(i >= 0 && call.args[i + 1] === sessionFile);
+  assert.ok(call.args.includes('--require-session'));
+  assert.equal(call.opts.env.TTD_SESSION_FILE, sessionFile);
+  void spawnCalls;
 });

@@ -15,6 +15,7 @@ import { state as defaultState } from './runState.js';
 import { sessionMiddleware, requireAuth } from './auth.js';
 import { requestLogger, logger } from './logging.js';
 import { createRunner } from './run.js';
+import { SESSION_FILE } from './config.js';
 import { createAuthRouter } from './routes/authRoutes.js';
 import { createApiRouter } from './routes/apiRoutes.js';
 import { createStreamRouter } from './routes/streamRoutes.js';
@@ -30,6 +31,7 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
   const runner = createRunner(state, {
     spawn: deps.spawn,
     ensureCheckoutBrowser: deps.ensureCheckoutBrowser,
+    ...(deps.sessionFile ? { sessionFile: deps.sessionFile } : {}),
     appsScript: deps.appsScript,
     lockState: deps.lockState,
     webappUrlFor: deps.webappUrlFor,
@@ -95,6 +97,8 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
       sheet: deps.sheet,
       appsScript: deps.appsScript,
       lockState: deps.lockState,
+      sessionFile: deps.sessionFile || SESSION_FILE,
+      requireSession: deps.requireSession !== false,
     })
   );
   app.use('/stream', requireAuth, createStreamRouter({ state }));

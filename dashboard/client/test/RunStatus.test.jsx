@@ -454,13 +454,13 @@ describe('Dashboard home page', () => {
 
     const row = document.querySelector('.booking-controls');
     // Lock/Release and Start/Stop are single toggle buttons: idle shows Lock and Start.
-    for (const id of ['tab', 'gateway', 'username', 'lock', 'save-settings', 'start']) {
+    for (const id of ['tab', 'gateway', 'username', 'lock', 'ttd-session-toggle', 'save-settings', 'start']) {
       expect(row.contains(document.getElementById(id)), id).toBe(true);
     }
     expect(document.getElementById('release')).toBeNull();
     expect(document.getElementById('stop')).toBeNull();
     const order = [...row.querySelectorAll('select, button')].map((el) => el.id);
-    expect(order).toEqual(['tab', 'gateway', 'username', 'lock', 'save-settings', 'start']);
+    expect(order).toEqual(['tab', 'gateway', 'username', 'lock', 'ttd-session-toggle', 'save-settings', 'start']);
   });
 
   // A fetch stub for the Load / Clear tests. `upi()` is read on every request so
@@ -1018,6 +1018,8 @@ describe('Parallel Continue setting', () => {
         }
         if (url.startsWith('/api/usernames/js')) return json({ usernames: ['u1@x.com'] });
         if (url === '/api/run') return json({ steps: [], result: { status: 'idle' } });
+        // Start needs a saved TTD session for the selected username.
+        if (url === '/api/session') return json({ loggedIn: true, username: 'u1@x.com', userId: '42' });
         if (url === '/api/lock') return json({ ok: true });
         if (url === '/api/start') {
           starts.push(JSON.parse(opts.body));

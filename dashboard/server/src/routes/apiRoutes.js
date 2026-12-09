@@ -18,8 +18,10 @@ import {
   ALLOWED_GATEWAYS,
   DEFAULT_GATEWAY,
   DEFAULT_INJECT_POSITION,
+  SESSION_FILE,
   loadBranchConfig,
 } from '../config.js';
+import { readSession, clearSession, sessionMatches } from '../session.js';
 import { logger } from '../logging.js';
 import * as realSheet from '../sheet.js';
 import * as realAppsScript from '../appsScript.js';
@@ -60,6 +62,8 @@ export function createApiRouter({
   sheet = {},
   appsScript = {},
   lockState = {},
+  sessionFile = SESSION_FILE,
+  requireSession = true,
 }) {
   const router = express.Router();
 
@@ -102,6 +106,74 @@ export function createApiRouter({
       next();
     });
 
+
+  // ---- TTD session (separate from the booking run) ----
+  // The token stays in the engine-written session file; the browser only sees
+  // whether a session exists and which account it belongs to.
+  router.get('/session', (req, res) => {
+    const session = readSession(sessionFile);
+    return res.json({
+      loggedIn: !!session,
+      username: session ? session.username : '',
+      userId: session ? session.userId : '',
+    });
+  });
+
+  router.post(
+    '/login',
+    jsonBody,
+    asyncHandler(async (req, res) => {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      if (!username) {
+        return res.status(400).json({ ok: false, error: 'select a username' });
+      }
+      let account;
+      try {
+        const accountsData = await loadUsernames(_docId('js'), { timeout: 15 });
+        account = (accountsData.accounts || []).find((a) => a.username === username);
+      } catch (exc) {
+        logger.warning(`login: could not read Usernames tab: ${exc.message}`);
+        return res.status(400).json({ ok: false, error: 'could not read the Usernames sheet' });
+      }
+      if (!account) {
+        return res.status(400).json({ ok: false, error: 'unknown username' });
+      }
+      if (!account.password) {
+        return res.status(400).json({ ok: false, error: 'no password configured for that username' });
+      }
+      // browser_http (python-engine option) does not exist here; any value is ignored.
+      const result = await runner.startLogin(username, account.password);
+      if (!result.ok) {
+        const busy = /in progress/.test(result.error || '');
+        return res.status(busy ? 409 : 400).json({ ok: false, error: result.error });
+      }
+      const session = readSession(sessionFile);
+      return res.json({
+        ok: true,
+        username: session ? session.username : username,
+        userId: session ? session.userId : '',
+      });
+    })
+  );
+
+  router.post(
+    '/logout',
+    asyncHandler(async (req, res) => {
+      if (state && state.running) {
+        return res.status(409).json({ ok: false, error: 'Stop the run before logging out.' });
+      }
+      if (typeof runner.logout === 'function') await runner.logout();
+      const cleared = clearSession(sessionFile);
+      if (!cleared) {
+        return res.status(500).json({ ok: false, error: 'could not clear the saved TTD session' });
+      }
+      return res.json({ ok: true });
+    })
+  );
+
+  // ---- GET /api/hostname: the dashboard server machine's hostname ----
+  // Surfaced in the UI (red box) so the operator can see which host this
   // ---- GET /api/hostname: the dashboard server machine's hostname ----
   // Surfaced in the UI (red box) so the operator can see which host this
   // dashboard is running on. Falls back to an empty string if unavailable.
@@ -403,6 +475,16 @@ export function createApiRouter({
         return res.status(400).json({ ok: false, error: 'select a username' });
       }
       username = username.trim();
+      // The booking reuses the TTD session saved by Login; refuse without one.
+      if (requireSession) {
+        const session = readSession(sessionFile);
+        if (!sessionMatches(session, username)) {
+          return res.status(400).json({
+            ok: false,
+            error: 'Log in as this username before starting.',
+          });
+        }
+      }
 
       let accountsData;
       try {

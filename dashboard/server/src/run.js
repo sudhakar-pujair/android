@@ -16,8 +16,10 @@ import {
   ALLOWED_GATEWAYS,
   PYTHON_BIN,
   PROJECT_ROOT,
+  SESSION_FILE,
   loadBranchConfig,
 } from './config.js';
+import { readSession as realReadSession, clearSession as realClearSession } from './session.js';
 import { logger } from './logging.js';
 import { ensureCheckoutBrowser as realEnsureCheckoutBrowser } from './chrome.js';
 import os from 'node:os';
@@ -263,6 +265,17 @@ export function createRunner(state, deps = {}) {
   const spawn = deps.spawn || realSpawn;
   const logRoot = deps.logRoot || defaultLogRoot;
   const ensureCheckoutBrowser = deps.ensureCheckoutBrowser || realEnsureCheckoutBrowser;
+  // Saved TTD session (pre-login). The engine writes it; we only read metadata.
+  const sessionFile = deps.sessionFile || SESSION_FILE;
+  const readSession = deps.readSession || realReadSession;
+  const clearSession = deps.clearSession || realClearSession;
+  // Login / session keep-alive children (separate from the booking child in
+  // state.process, so stopRun() semantics are unchanged), plus guards for the
+  // async windows before they are spawned.
+  let loginChild = null;
+  let keepAliveChild = null;
+  let startingLogin = false;
+  let startingRun = false;
   // Reservation wiring (all injectable for tests).
   const appsScript = deps.appsScript || realAppsScript;
   const lockState = deps.lockState || realLockState;
@@ -401,6 +414,232 @@ export function createRunner(state, deps = {}) {
   }
 
   /**
+   * Log in to TTD in a separate engine process. The password is passed through
+   * the child env only, never argv or logs. The engine writes the saved session
+   * file; the dashboard reads only its non-secret metadata. The transcript is
+   * streamed to state.lines for /stream but is NOT fed to state.summary (it is
+   * not a booking run) and NOT saved to logs/booking (it would show up as an
+   * incomplete row in Logs > Recent runs).
+   *
+   * @param {string} username
+   * @param {string} password
+   * @returns {Promise<{ok:boolean,error:string|null}>}
+   */
+  function startLogin(username, password) {
+    if (state.running || startingRun) {
+      return Promise.resolve({ ok: false, error: 'a run is already in progress' });
+    }
+    if (loginChild || startingLogin) {
+      return Promise.resolve({ ok: false, error: 'a login is already in progress' });
+    }
+    const spawnLoginNow = () => {
+      if (state.running || startingRun) {
+        return Promise.resolve({ ok: false, error: 'a run is already in progress' });
+      }
+      if (loginChild) {
+        return Promise.resolve({ ok: false, error: 'a login is already in progress' });
+      }
+      const argv = [
+        PYTHON_BIN,
+        '-u',
+        '-X',
+        'utf8',
+        '-m',
+        'srivani_booking',
+        '--config',
+        'srivani-config.json',
+        '--login-only',
+        '--session-file',
+        sessionFile,
+        '--no-debug',
+      ];
+      let child;
+      try {
+        child = spawn(argv[0], argv.slice(1), {
+          cwd: BRANCHES.js,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            TTD_USERNAME: username,
+            TTD_PASSWORD: password,
+            TTD_SESSION_FILE: sessionFile,
+          },
+        });
+      } catch (exc) {
+        return Promise.resolve({ ok: false, error: `failed to start login: ${exc.message || exc}` });
+      }
+      loginChild = child;
+      logger.info(`TTD login started for ${username}`);
+      // Reset the transcript like a run start, but leave state.summary and
+      // state.running alone so Run Status / Run Result are not affected.
+      state.lines = [];
+      state.finished = false;
+      state.exitCode = null;
+      state.runId += 1;
+      const loginRunId = state.runId;
+      const forwardLine = (line) => {
+        if (state.runId !== loginRunId) return;
+        state.lines.push(line);
+        state.emit('line');
+      };
+      const endLoginStream = (code) => {
+        if (state.runId !== loginRunId) return;
+        state.running = false;
+        state.finished = true;
+        state.exitCode = code;
+        state.emit('end');
+      };
+      const isRealChild = typeof child.pid === 'number';
+      const rlOut = child.stdout ? readline.createInterface({ input: child.stdout }) : null;
+      const rlErr = child.stderr ? readline.createInterface({ input: child.stderr }) : null;
+      rlOut?.on('line', forwardLine);
+      rlErr?.on('line', forwardLine);
+      return new Promise((resolve) => {
+        let output = '';
+        let settled = false;
+        let closeFallbackTimer = null;
+        let sawExitCode = null;
+        const append = (chunk) => {
+          output = (output + chunk.toString()).slice(-8000);
+        };
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (closeFallbackTimer) {
+            clearTimeout(closeFallbackTimer);
+            closeFallbackTimer = null;
+          }
+          rlOut?.close();
+          rlErr?.close();
+          if (loginChild === child) loginChild = null;
+          resolve(result);
+        };
+        const finishFromExit = (code) => {
+          const exitCode = code === null ? 130 : code;
+          endLoginStream(exitCode);
+          if (code === 0) {
+            finish({ ok: true, error: null });
+            return;
+          }
+          const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          finish({
+            ok: false,
+            error: lines[lines.length - 1] || `TTD login exited with code ${code}`,
+          });
+        };
+        if (child.stdout) child.stdout.on('data', append);
+        if (child.stderr) child.stderr.on('data', append);
+        child.on('error', (err) => {
+          endLoginStream(1);
+          finish({ ok: false, error: `failed to start login: ${err.message || err}` });
+        });
+        child.on('close', (code) => {
+          finishFromExit(code ?? sawExitCode);
+        });
+        child.on('exit', (code) => {
+          sawExitCode = code;
+          if (!isRealChild) {
+            finishFromExit(code);
+            return;
+          }
+          closeFallbackTimer = setTimeout(() => finishFromExit(code), 250);
+          closeFallbackTimer.unref?.();
+        });
+      });
+    };
+    if (!keepAliveChild) {
+      return spawnLoginNow();
+    }
+    startingLogin = true;
+    const ka = keepAliveChild;
+    keepAliveChild = null;
+    return terminateChild(ka)
+      .catch(() => {})
+      .then(() => {
+        startingLogin = false;
+        return spawnLoginNow();
+      });
+  }
+  /** Stop an in-progress login or keep-alive process. The saved session is cleared by the route. */
+  async function logout() {
+    const child = loginChild;
+    loginChild = null;
+    const ka = keepAliveChild;
+    keepAliveChild = null;
+    await Promise.all([terminateChild(child), terminateChild(ka)]);
+    return { ok: true };
+  }
+  /**
+   * Quietly ping TTD for the saved session while idle so it stays active
+   * between login and Start. Never touches state.lines.
+   */
+  function keepSessionAlive() {
+    if (state.running || startingRun || loginChild || startingLogin || keepAliveChild) {
+      return Promise.resolve({ ok: false, skipped: 'busy' });
+    }
+    const session = readSession(sessionFile);
+    if (!session) {
+      return Promise.resolve({ ok: false, skipped: 'no-session' });
+    }
+    const argv = [
+      PYTHON_BIN,
+      '-u',
+      '-X',
+      'utf8',
+      '-m',
+      'srivani_booking',
+      '--config',
+      'srivani-config.json',
+      '--session-keepalive',
+      '--session-file',
+      sessionFile,
+      '--no-debug',
+    ];
+    let child;
+    try {
+      child = spawn(argv[0], argv.slice(1), {
+        cwd: BRANCHES.js,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          TTD_SESSION_FILE: sessionFile,
+        },
+      });
+    } catch (exc) {
+      logger.warning(`TTD session keep-alive spawn failed: ${exc.message || exc}`);
+      return Promise.resolve({ ok: false, transient: true });
+    }
+    keepAliveChild = child;
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (res) => {
+        if (settled) return;
+        settled = true;
+        if (keepAliveChild === child) keepAliveChild = null;
+        resolve(res);
+      };
+      if (child.stdout) child.stdout.on('data', () => {});
+      if (child.stderr) child.stderr.on('data', () => {});
+      child.on('error', (err) => {
+        logger.warning(`TTD session keep-alive error: ${err.message || err}`);
+        done({ ok: false, transient: true });
+      });
+      child.on('exit', (code) => {
+        if (code === 0) {
+          logger.info(`TTD session keep-alive OK for ${session.username}`);
+          done({ ok: true, expired: false });
+        } else if (code === 4) {
+          clearSession(sessionFile);
+          logger.warning(`Saved TTD session for ${session.username} expired on TTD server; cleared.`);
+          done({ ok: false, expired: true });
+        } else {
+          logger.warning(`TTD session keep-alive exited with code ${code}; keeping saved session.`);
+          done({ ok: false, transient: true });
+        }
+      });
+    });
+  }
+  /**
    * Start the branch's book script. Returns {ok, error}. `env`, when given, is
    * merged onto process.env for the child (e.g. TTD_USERNAME/TTD_PASSWORD). It
    * is never logged; only the argv is logged, and the password is never on argv.
@@ -451,54 +690,67 @@ export function createRunner(state, deps = {}) {
       continue_parallel
     );
 
-    // Ensure the payment checkout browser is live BEFORE we create any order.
-    const browser = await ensureCheckoutBrowser(branch);
-    if (!browser.ok) {
-      return { ok: false, error: browser.error };
-    }
-
-    // Single-threaded critical section (Node JS thread).
-    if (state.running) {
+    if (state.running || startingRun) {
       return { ok: false, error: 'a run is already in progress' };
     }
-
-    // Move any leftover markers from a prior run into logs/attempt and logs/payment so the
-    // engine's "Attempt already exists" guard does not block this fresh Start.
-    // Archived (not deleted), so a prior attempt can still be reviewed.
-    archiveMarkers(branch);
-
-    // Fresh transcript for this run.
-    state.lines = [];
-    state.finished = false;
-    state.exitCode = null;
-    state.runId += 1;
-    if (state.summary) state.summary.start();
-    const runId = state.runId;
-
-    let child;
-    try {
-      child = spawn(argv[0], argv.slice(1), {
-        cwd: BRANCHES[branch],
-        stdio: ['ignore', 'pipe', 'pipe'],
-        // VERBOSE=1 makes the engine print its full numbered transcript, which
-        // the dashboard turns into the step bar. The engine's behaviour is the
-        // same; only how much it prints changes (the booking log is written
-        // either way).
-        env: { ...process.env, ...(env || {}), VERBOSE: '1' },
-      });
-    } catch (exc) {
-      logger.error(`failed to start process ${JSON.stringify(argv)}: ${exc}`);
-      return { ok: false, error: `failed to start process: ${exc.message || exc}` };
+    if (loginChild || startingLogin) {
+      return { ok: false, error: 'TTD login is in progress' };
     }
-
-    state.process = child;
-    state.running = true;
-
-    logger.info(`run ${runId} started: branch=${branch} tab=${tab} argv=${JSON.stringify(argv)}`);
-    attachReader(child, runId);
-    return { ok: true, error: null };
+    startingRun = true;
+    try {
+      // Ensure the payment checkout browser is live BEFORE we create any order.
+      const browser = await ensureCheckoutBrowser(branch);
+      if (!browser.ok) {
+        return { ok: false, error: browser.error };
+      }
+      // Single-threaded critical section (Node JS thread).
+      if (state.running) {
+        return { ok: false, error: 'a run is already in progress' };
+      }
+      if (loginChild || startingLogin) {
+        return { ok: false, error: 'TTD login is in progress' };
+      }
+      if (keepAliveChild) {
+        const ka = keepAliveChild;
+        keepAliveChild = null;
+        await terminateChild(ka);
+      }
+      // Move any leftover markers from a prior run into logs/attempt and logs/payment so the
+      // engine's "Attempt already exists" guard does not block this fresh Start.
+      // Archived (not deleted), so a prior attempt can still be reviewed.
+      archiveMarkers(branch);
+      // Fresh transcript for this run.
+      state.lines = [];
+      state.finished = false;
+      state.exitCode = null;
+      state.runId += 1;
+      if (state.summary) state.summary.start();
+      const runId = state.runId;
+      let child;
+      try {
+        // The booking reuses the saved session from the pre-login (never logs in itself).
+        child = spawn(argv[0], argv.slice(1).concat(['--session-file', sessionFile, '--require-session']), {
+          cwd: BRANCHES[branch],
+          stdio: ['ignore', 'pipe', 'pipe'],
+          // VERBOSE=1 makes the engine print its full numbered transcript, which
+          // the dashboard turns into the step bar. The engine's behaviour is the
+          // same; only how much it prints changes (the booking log is written
+          // either way).
+          env: { ...process.env, ...(env || {}), TTD_SESSION_FILE: sessionFile, VERBOSE: '1' },
+        });
+      } catch (exc) {
+        logger.error(`failed to start process ${JSON.stringify(argv)}: ${exc}`);
+        return { ok: false, error: `failed to start process: ${exc.message || exc}` };
+      }
+      state.process = child;
+      state.running = true;
+      logger.info(`run ${runId} started: branch=${branch} tab=${tab} argv=${JSON.stringify(argv)}`);
+      attachReader(child, runId);
+      return { ok: true, error: null };
+    } finally {
+      startingRun = false;
+    }
   }
-
   /** Wait up to `ms` for the child to exit; resolves true if it exited. */
   function waitForExit(child, ms) {
     return new Promise((resolve) => {
@@ -520,6 +772,33 @@ export function createRunner(state, deps = {}) {
     });
   }
 
+  /** Gracefully terminate a spawned child process: SIGINT -> ~5s -> SIGTERM -> ~3s -> SIGKILL. */
+  async function terminateChild(child) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
+      return;
+    }
+    try {
+      child.kill('SIGINT');
+    } catch {
+      return;
+    }
+    if (await waitForExit(child, 5000)) {
+      return;
+    }
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      return;
+    }
+    if (await waitForExit(child, 3000)) {
+      return;
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // already gone
+    }
+  }
   /**
    * Terminate the running process. SIGINT -> ~5s -> SIGTERM -> ~3s -> SIGKILL.
    * Returns {ok, message}.
@@ -560,6 +839,7 @@ export function createRunner(state, deps = {}) {
         logger.warning('service stopping: stopping the booking in progress');
         await stopRun();
       }
+      await Promise.all([terminateChild(loginChild), terminateChild(keepAliveChild)]);
       // The run-end hook releases the username; wait for that call to finish.
       if (pendingUnlock) await pendingUnlock;
       // Still locked (a username was locked but no run was started, or the
@@ -604,5 +884,5 @@ export function createRunner(state, deps = {}) {
     return { ok: true, cleared: moved.length };
   }
 
-  return { startRun, stopRun, shutdown, clearAttempt };
+  return { startRun, stopRun, shutdown, clearAttempt, startLogin, logout, keepSessionAlive };
 }

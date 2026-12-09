@@ -57,6 +57,26 @@ function makeFetch({ authed = true, startResult, lockResult, overrides = {} } = 
       }
       return json({ ok: true });
     }
+    // Saved TTD session (default: logged out). POST /api/login saves one.
+    if (url === '/api/session') {
+      return json(makeFetch.session || overrides.session || { loggedIn: false, username: '', userId: '' });
+    }
+    if (url === '/api/login' && method === 'POST') {
+      makeFetch.lastLoginBody = JSON.parse(opts.body);
+      makeFetch.loginCalls += 1;
+      if (overrides.loginError) return json({ ok: false, error: overrides.loginError }, 400);
+      makeFetch.session = {
+        loggedIn: true,
+        username: makeFetch.lastLoginBody.username,
+        userId: '42',
+      };
+      return json({ ok: true, username: makeFetch.lastLoginBody.username, userId: '42' });
+    }
+    if (url === '/api/logout' && method === 'POST') {
+      makeFetch.logoutCalls += 1;
+      makeFetch.session = { loggedIn: false, username: '', userId: '' };
+      return json({ ok: true });
+    }
     if (url === '/api/start' && method === 'POST') {
       makeFetch.lastStartBody = JSON.parse(opts.body);
       return startResult || json({ ok: true });
@@ -477,5 +497,126 @@ describe('Dashboard panels and data', () => {
       expect(document.getElementById('status').textContent).toMatch(/select a sheet tab/i)
     );
     expect(makeFetch.lastStartBody).toBeUndefined();
+  });
+});
+
+describe('TTD pre-login', () => {
+  const LOGGED_IN = { loggedIn: true, username: 'user_a@x.com', userId: '42' };
+  let eventSources;
+  beforeEach(() => {
+    localStorage.clear();
+    makeFetch.session = undefined;
+    makeFetch.loginCalls = 0;
+    makeFetch.logoutCalls = 0;
+    makeFetch.lastLoginBody = undefined;
+    makeFetch.lastStartBody = undefined;
+    makeFetch.usernamesCalls = 0;
+    eventSources = 0;
+    global.EventSource = class {
+      constructor() {
+        eventSources += 1;
+      }
+      addEventListener() {}
+      close() {}
+    };
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const status = () => document.getElementById('ttd-session-status');
+  const toggle = () => document.getElementById('ttd-session-toggle');
+  async function renderReady(opts) {
+    vi.stubGlobal('fetch', makeFetch(opts));
+    render(<Dashboard />);
+    await screen.findByText('Booking Automation Launcher');
+    await waitFor(() => expect(document.querySelector('#username option[value="user_a@x.com"]')).not.toBeNull());
+  }
+  const pickUser = (name = 'user_a@x.com') =>
+    fireEvent.change(document.getElementById('username'), { target: { value: name } });
+  async function chooseAndSave(name = 'user_a@x.com') {
+    fireEvent.change(document.getElementById('tab'), { target: { value: 'A1' } });
+    pickUser(name);
+    fireEvent.click(document.getElementById('save-settings'));
+    await waitFor(() =>
+      expect(document.getElementById('status').textContent).toMatch(/configuration saved/i)
+    );
+  }
+  it('shows "Not logged in to TTD" by default, with Login disabled until a username is picked', async () => {
+    await renderReady();
+    await waitFor(() => expect(status().textContent).toBe('Not logged in to TTD'));
+    expect(toggle().textContent).toBe('Login');
+    expect(toggle()).toBeDisabled();
+    pickUser();
+    expect(toggle()).toBeEnabled();
+  });
+  it('Login POSTs {branch, username}, shows who is logged in and flips to Logout without opening a stream', async () => {
+    await renderReady();
+    pickUser();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(makeFetch.lastLoginBody).toBeTruthy());
+    expect(makeFetch.lastLoginBody).toEqual({ branch: 'js', username: 'user_a@x.com' });
+    await waitFor(() => expect(toggle().textContent).toBe('Logout'));
+    expect(status().textContent).toBe('Logged in as user_a@x.com (userId 42).');
+    expect(eventSources).toBe(0);
+    expect(document.getElementById('run-status')).not.toBeNull();
+    expect(document.body.textContent).not.toMatch(/Finished \(exit code/);
+  });
+  it('reads an existing session on load and shows it', async () => {
+    await renderReady({ overrides: { session: LOGGED_IN } });
+    pickUser();
+    await waitFor(() => expect(status().textContent).toBe('Logged in as user_a@x.com (userId 42)'));
+    expect(toggle().textContent).toBe('Logout');
+  });
+  it('a failed login shows the server error and keeps Start disabled', async () => {
+    await renderReady({ overrides: { loginError: 'Login failed: bad credentials' } });
+    await chooseAndSave();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(status().textContent).toBe('Login failed: bad credentials'));
+    expect(status()).toHaveClass('error');
+    expect(toggle().textContent).toBe('Login');
+    expect(document.getElementById('start')).toBeDisabled();
+  });
+  it('Logout POSTs /api/logout and returns to "Not logged in to TTD"', async () => {
+    await renderReady({ overrides: { session: LOGGED_IN } });
+    pickUser();
+    await waitFor(() => expect(toggle().textContent).toBe('Logout'));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(makeFetch.logoutCalls).toBe(1));
+    await waitFor(() => expect(toggle().textContent).toBe('Login'));
+    expect(status().textContent).toBe('Logged out of TTD.');
+    fireEvent.change(document.getElementById('username'), { target: { value: 'user_b@x.com' } });
+    await waitFor(() => expect(status().textContent).toBe('Not logged in to TTD'));
+  });
+  it('Start is blocked, with a reason, while the session belongs to another username; Clear TTD session logs out', async () => {
+    await renderReady({ overrides: { session: LOGGED_IN } });
+    await chooseAndSave('user_b@x.com');
+    expect(document.getElementById('start')).toBeDisabled();
+    expect(document.getElementById('start').title).toBe(
+      'Log in to TTD as the selected username before starting'
+    );
+    const clear = document.getElementById('ttd-session-clear');
+    expect(clear).not.toBeNull();
+    expect(clear.textContent).toBe('Clear TTD session');
+    fireEvent.click(clear);
+    await waitFor(() => expect(makeFetch.logoutCalls).toBe(1));
+    await waitFor(() => expect(document.getElementById('ttd-session-clear')).toBeNull());
+  });
+  it('Start is enabled when the session matches (case-insensitive) and the form is saved, and sends no login field', async () => {
+    await renderReady({
+      overrides: { session: { loggedIn: true, username: 'USER_A@x.com', userId: '42' } },
+    });
+    await chooseAndSave();
+    await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
+    fireEvent.click(document.getElementById('start'));
+    await waitFor(() => expect(makeFetch.lastStartBody).toBeTruthy());
+    expect(makeFetch.lastStartBody.username).toBe('user_a@x.com');
+    expect(Object.keys(makeFetch.lastStartBody)).not.toContain('password');
+  });
+  it('logging in with the form saved enables Start', async () => {
+    await renderReady();
+    await chooseAndSave();
+    expect(document.getElementById('start')).toBeDisabled();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
   });
 });

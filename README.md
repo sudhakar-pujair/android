@@ -91,7 +91,8 @@ cd ..
 
 ## Configure
 
-All booking settings live in **`js/srivani-config.json`**. Open it and set the
+All booking settings live in **`engine/srivani-config.json`** (the Python
+engine's config, kept exactly as shipped by python-engine). Open it and set the
 fields for your booking:
 
 ```jsonc
@@ -118,6 +119,16 @@ fields for your booking:
   }
 }
 ```
+
+> **Defaults changed with the Python engine.** The old JS engine config used
+> `continue_lead_ms: 500`, `continue_timeout_seconds: 30` and no
+> `quota_refresh_seconds`. The Python engine's config ships `continue_lead_ms: 0`,
+> `continue_timeout_seconds: 0` (no timeout), `quota_refresh_seconds: 120` and
+> `browser_http: false`; the dashboard shows these values. To get the old
+> behaviour back, edit them in `engine/srivani-config.json` (and the pinned
+> values in `engine/tests/test_config_defaults.py`). The clock offset is now
+> measured against TTD's `Date` header by default (`--ntp` is opt-in, the
+> dashboard never sends it).
 
 **Pilgrims and login accounts come from the Google Sheet** named by `sheet.doc`:
 

@@ -226,6 +226,10 @@ test('GET /api/config/js returns the config shape', async () => {
   assert.equal(res.body.supports_continue_lead, true);
   assert.deepEqual(res.body.gateways, ['UNION', 'ICICI', 'HDFC']);
   assert.equal(res.body.payment_gateway, 'UNION');
+  // Values come from engine/srivani-config.json (python-engine defaults).
+  assert.equal(res.body.continue_race_count, 3);
+  assert.equal(res.body.continue_lead_ms, 0);
+  assert.equal(res.body.quota_refresh_seconds, 120);
 });
 
 test('GET /api/config/bad returns 400', async () => {

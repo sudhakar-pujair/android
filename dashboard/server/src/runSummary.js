@@ -2,8 +2,9 @@
  * Turns the booking engine's verbose transcript into a structured run summary
  * (steps, quota, bank, result) that the dashboard shows instead of raw text.
  *
- * The engine is started with VERBOSE=1, so its output has stable, numbered step
- * lines ("[05] 15:35:44.731 [prep 3/7] ...") plus "-> detail" lines. This
+ * The engine always prints a verbose transcript (the dashboard still sets
+ * VERBOSE=1, which the Python engine ignores), so its output has stable,
+ * numbered step lines ("[05] 15:35:44.731 [prep 3/8] ...") plus "-> detail" lines. This
  * module reads those lines one at a time (feed) and keeps the summary current.
  * It only READS the transcript; it never changes what the engine does.
  *
@@ -191,7 +192,7 @@ export class RunSummary {
       this._set('signin', 'done', `userId ${m[1]}`);
       return undefined;
     }
-    if (/^\[prep 1\/7\]/.test(body)) {
+    if (/^\[prep 1\/\d+\]/.test(body)) {
       this._advance('account');
       this._set('account', 'active', 'Checking profile');
       return undefined;
@@ -202,13 +203,13 @@ export class RunSummary {
     }
 
     // -- quota --
-    if (/^\[prep 3\/7\]/.test(body)) {
+    if (/^\[prep 3\/\d+\]/.test(body)) {
       this._advance('quota');
       this._set('quota', 'active', 'Checking quota');
       return undefined;
     }
     if (
-      (m = /^Available Quota \(Current Day\):\s*(.*?) \| Quota Release Time:\s*(.*?) \| Reporting Time:\s*(.*?) \| Payment Pending:\s*(.*?) \| Success:\s*(.*)$/.exec(
+      (m = /^Available Quota (?:for \S+ )?\(Current Day\):\s*(.*?) \| Quota Release Time:\s*(.*?) \| Reporting Time:\s*(.*?) \| Payment Pending:\s*(.*?) \| Success:\s*(.*)$/.exec(
         body
       ))
     ) {
@@ -235,7 +236,9 @@ export class RunSummary {
     if (
       (m = /^NTP clock offset ([+-]?\d+) ms/.exec(body)) ||
       (m = /^Using offset ([+-]?\d+) ms/.exec(body)) ||
-      (m = /^NTP disabled; using TTD Date-header offset ([+-]?\d+) ms/.exec(body))
+      (m = /^NTP disabled; using TTD Date-header offset ([+-]?\d+) ms/.exec(body)) ||
+      // Python engine: TTD Date-header measurement (default) and its refinement.
+      (m = /^TTD server clock offset (?:refined to )?([+-]?\d+) ms/.exec(body))
     ) {
       this.clockOffsetMs = Number(m[1]);
       return undefined;
@@ -283,7 +286,7 @@ export class RunSummary {
       this._set('release', 'done', 'Quota available');
       return undefined;
     }
-    if (/^Fetching fresh quota snapshot at release time/.test(body)) {
+    if (/^Fetching fresh quota snapshot at release time/.test(body) || /^\d+ s to release: fetching live quota snapshot/.test(body)) {
       this.countdown = null;
       this.remaining = 'N/A';
       const r = this._step('release');
@@ -296,6 +299,9 @@ export class RunSummary {
 
     // -- reserve a slot (/dms/continue race) --
     if ((m = /^Racing (\d+) concurrent \/dms\/continue/.exec(body))) {
+      // The release time has been reached (python prints no separate line).
+      this.countdown = null;
+      this.remaining = 'N/A';
       this._advance('reserve');
       this._set('reserve', 'active', `Racing ${m[1]} requests`);
       return undefined;

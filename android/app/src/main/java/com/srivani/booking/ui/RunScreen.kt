@@ -1,0 +1,171 @@
+package com.srivani.booking.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.srivani.booking.domain.RunUiState
+
+/** Everything the Run screen shows and edits. */
+data class RunFormState(
+    val username: String = "",
+    val usernames: List<String> = emptyList(),
+    val tab: String = "",
+    val tabs: List<String> = emptyList(),
+    val gateway: String = "UNION",
+    val tickets: String = "0",
+    val noNtp: Boolean = false,
+    val showAadhaar: Boolean = false,
+    val quotaRefresh: Boolean = true,
+    val continueParallel: Boolean = true,
+    val sessionLabel: String? = null,
+    val busy: Boolean = false,
+    val message: String? = null,
+)
+
+class RunActions(
+    val onUsername: (String) -> Unit = {},
+    val onLoadUsernames: () -> Unit = {},
+    val onTab: (String) -> Unit = {},
+    val onGateway: (String) -> Unit = {},
+    val onTickets: (String) -> Unit = {},
+    val onNoNtp: (Boolean) -> Unit = {},
+    val onShowAadhaar: (Boolean) -> Unit = {},
+    val onQuotaRefresh: (Boolean) -> Unit = {},
+    val onParallel: (Boolean) -> Unit = {},
+    val onLogin: () -> Unit = {},
+    val onLogout: () -> Unit = {},
+    val onStart: () -> Unit = {},
+    val onStop: () -> Unit = {},
+)
+
+@Composable
+fun RunScreen(form: RunFormState, run: RunUiState, actions: RunActions, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Run", style = MaterialTheme.typography.headlineSmall)
+        val locked = run.running || form.busy
+
+        OutlinedTextField(
+            form.username, actions.onUsername, Modifier.fillMaxWidth(),
+            label = { Text("Username") }, singleLine = true, enabled = !locked,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = actions.onLoadUsernames, enabled = !locked) { Text("Load usernames") }
+            Picker("Pick username", form.usernames, form.username, enabled = !locked && form.usernames.isNotEmpty(), onPick = actions.onUsername)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Tab")
+            Picker(form.tab.ifEmpty { "Select tab" }, form.tabs, form.tab, enabled = !locked && form.tabs.isNotEmpty(), onPick = actions.onTab)
+            Text("Bank")
+            Picker(form.gateway, listOf("UNION", "ICICI", "HDFC"), form.gateway, enabled = !locked, onPick = actions.onGateway)
+        }
+        OutlinedTextField(
+            form.tickets, actions.onTickets, Modifier.fillMaxWidth(),
+            label = { Text("Tickets") }, singleLine = true, enabled = !locked,
+        )
+        ToggleRow("Skip NTP clock sync", form.noNtp, !locked, actions.onNoNtp)
+        ToggleRow("Show Aadhaar numbers", form.showAadhaar, !locked, actions.onShowAadhaar)
+        ToggleRow("Refresh quota while waiting", form.quotaRefresh, !locked, actions.onQuotaRefresh)
+        ToggleRow("Parallel continue", form.continueParallel, !locked, actions.onParallel)
+
+        Text(form.sessionLabel ?: "Not logged in to TTD", style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = actions.onLogin, enabled = !locked) { Text("Log in") }
+            Button(onClick = actions.onStart, enabled = !locked && form.sessionLabel != null) { Text("Start") }
+            OutlinedButton(onClick = actions.onStop, enabled = run.running) { Text("Stop") }
+            OutlinedButton(onClick = actions.onLogout, enabled = !locked && form.sessionLabel != null) { Text("Log out") }
+        }
+        form.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        StatusCard(run)
+        ResultCard(run)
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun Picker(label: String, options: List<String>, selected: String, enabled: Boolean, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, enabled = enabled) { Text(label) }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        for (o in options) {
+            DropdownMenuItem(text = { Text(o) }, onClick = { open = false; onPick(o) })
+        }
+    }
+}
+
+@Composable
+fun StatusCard(run: RunUiState) {
+    val s = run.summary
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Status", style = MaterialTheme.typography.titleMedium)
+            Text(
+                when {
+                    run.running -> "Running"
+                    run.finished -> "Finished (exit ${run.exitCode ?: "?"})"
+                    else -> "Idle"
+                },
+            )
+            if (s.latest.isNotBlank()) Text(s.latest)
+            s.countdown?.let { Text("Countdown: $it") }
+            s.bank?.let { Text("Bank: ${it.name}") }
+            s.orderId?.let { Text("Order: $it") }
+            s.quota.available?.let { Text("Quota available: $it") }
+            for (step in s.steps) {
+                Text("${marker(step.status)} ${step.label}${if (step.detail.isNotBlank()) ": ${step.detail}" else ""}")
+            }
+        }
+    }
+}
+
+private fun marker(status: String) = when (status) {
+    "done" -> "[x]"
+    "active" -> "[>]"
+    "failed" -> "[!]"
+    "skipped" -> "[-]"
+    else -> "[ ]"
+}
+
+@Composable
+fun ResultCard(run: RunUiState) {
+    val r = run.summary.result
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Result", style = MaterialTheme.typography.titleMedium)
+            Text(r.title)
+            if (r.message.isNotBlank()) Text(r.message)
+            r.ttdMessage?.let { Text("TTD: $it") }
+        }
+    }
+}

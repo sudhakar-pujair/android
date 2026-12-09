@@ -174,8 +174,6 @@ export function createApiRouter({
 
   // ---- GET /api/hostname: the dashboard server machine's hostname ----
   // Surfaced in the UI (red box) so the operator can see which host this
-  // ---- GET /api/hostname: the dashboard server machine's hostname ----
-  // Surfaced in the UI (red box) so the operator can see which host this
   // dashboard is running on. Falls back to an empty string if unavailable.
   router.get('/hostname', (req, res) => {
     let hostname = '';

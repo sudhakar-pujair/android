@@ -37,6 +37,8 @@ export function buildApp({ state = defaultState, deps = {} } = {}) {
     // the Booked button, so the client + URL source are wired here.
     loginDetails: deps.loginDetails,
     ...(deps.getLoginDetailsUrl ? { getLoginDetailsUrl: deps.getLoginDetailsUrl } : {}),
+    // Where run transcripts are saved (logs/booking); tests point it at a temp dir.
+    ...(deps.bookingLogRoot ? { logRoot: deps.bookingLogRoot } : {}),
   });
 
   // Exposed so index.js can stop a running booking and release the username

@@ -14,6 +14,10 @@ import request from 'supertest';
 import { buildApp } from '../src/app.js';
 import { RunState } from '../src/runState.js';
 import { logger } from '../src/logging.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const TEST_LOG_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-int-logs-'));
 
 // A fake ChildProcess the fake spawn returns.
 class FakeChild extends EventEmitter {
@@ -109,6 +113,8 @@ function makeDeps(overrides = {}) {
     appsScript,
     lockState,
     webappUrlFor,
+    // Keep run transcripts out of the repo's real logs/booking.
+    bookingLogRoot: () => TEST_LOG_ROOT,
     ...overrides,
   };
   return { deps, spawnCalls, appsScriptCalls, lockState };

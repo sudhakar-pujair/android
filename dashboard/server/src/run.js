@@ -210,8 +210,65 @@ function _toInt(value) {
  * stopRun. `deps.spawn` and `deps.ensureCheckoutBrowser` default to the real
  * implementations.
  */
+/** <LOG_ROOT or repo/logs>: the same root the log viewer and /api/runs read. */
+function defaultLogRoot() {
+  if (process.env.LOG_ROOT && process.env.LOG_ROOT.trim()) {
+    return path.resolve(process.env.LOG_ROOT.trim());
+  }
+  return path.join(PROJECT_ROOT, 'logs');
+}
+/** Filesystem-safe per-run token "YYYYMMDD-HHMMSS-mmm" in IST (matches /api/runs). */
+export function bookingLogStamp(nowMs = Date.now()) {
+  const ist = new Date(nowMs + 19800 * 1000);
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return (
+    `${ist.getUTCFullYear()}${p(ist.getUTCMonth() + 1)}${p(ist.getUTCDate())}-` +
+    `${p(ist.getUTCHours())}${p(ist.getUTCMinutes())}${p(ist.getUTCSeconds())}-${p(nowMs % 1000, 3)}`
+  );
+}
+/**
+ * Open <logRoot>/booking/run-<stamp>.log (owner-only, a fresh file per run) for
+ * the engine's stdout/stderr transcript. Feeds Logs > Recent runs and
+ * GET /api/runs. Never throws; write/close are no-ops if the file can't open.
+ */
+export function openBookingLog(root = defaultLogRoot(), nowMs = Date.now()) {
+  const target = path.join(root, 'booking', `run-${bookingLogStamp(nowMs)}.log`);
+  let fd = null;
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    try {
+      fd = fs.openSync(target, 'wx', 0o600);
+    } catch {
+      fd = fs.openSync(target, 'a', 0o600); // same-millisecond collision
+    }
+  } catch (exc) {
+    logger.warning(`booking log: could not open ${target}: ${exc.message}`);
+    fd = null;
+  }
+  return {
+    path: fd === null ? null : target,
+    write(line) {
+      if (fd === null) return;
+      try {
+        fs.writeSync(fd, line + '\n');
+      } catch {
+        /* a log-file problem must never break a booking run */
+      }
+    },
+    close() {
+      if (fd === null) return;
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+      fd = null;
+    },
+  };
+}
 export function createRunner(state, deps = {}) {
   const spawn = deps.spawn || realSpawn;
+  const logRoot = deps.logRoot || defaultLogRoot;
   const ensureCheckoutBrowser = deps.ensureCheckoutBrowser || realEnsureCheckoutBrowser;
   // Reservation wiring (all injectable for tests).
   const appsScript = deps.appsScript || realAppsScript;
@@ -284,10 +341,14 @@ export function createRunner(state, deps = {}) {
   function attachReader(child, runId) {
     let bookedFired = false; // guard so action=booked fires at most once per run
     let loginDetailsFired = false; // guard so the run-end append fires at most once
+    // The JS engine wrote logs/booking/run-<stamp>.log itself; the Python engine
+    // does not, so the dashboard saves the transcript (Logs > Recent runs).
+    const bookingLog = openBookingLog(logRoot());
 
     const feed = (line) => {
-      if (state.runId !== runId) return; // superseded run
       const clean = line.replace(/\n$/, '');
+      bookingLog.write(clean);
+      if (state.runId !== runId) return; // superseded run
       state.append(clean);
 
       // Booking-success signal: when the engine reports payment completion and
@@ -341,6 +402,9 @@ export function createRunner(state, deps = {}) {
       }
     };
     child.on('exit', onEnd);
+    // 'close' fires after stdout/stderr are drained, so no trailing lines are lost.
+    child.on('close', () => bookingLog.close());
+    child.on('error', () => bookingLog.close());
   }
 
   /**

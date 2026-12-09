@@ -367,6 +367,19 @@ globalThis.fetch = (input, init) => {
     assert.ok(text.includes('[NET  >>]') && text.includes('[NET  <<]'));
     assert.ok(!text.includes(TOKEN) && !text.includes('e2e-secret-pw'));
   });
+  const bookingDir = path.join(logRoot, 'booking');
+  const bookingLogs = fs.existsSync(bookingDir) ? fs.readdirSync(bookingDir).filter((f) => /^run-\d{8}-\d{6}-\d{3}\.log$/.test(f)) : [];
+  check('booking transcript logs/booking/run-*.log saved by the dashboard (Logs > Recent runs), no secrets', () => {
+    assert.ok(bookingLogs.length >= 1);
+    const text = bookingLogs.map((f) => fs.readFileSync(path.join(bookingDir, f), 'utf8')).join('\n');
+    assert.ok(/\[01\] \d{2}:\d{2}:\d{2}\.\d{3} /.test(text));
+    assert.ok(text.includes('/dms/continue'));
+    assert.ok(!text.includes(TOKEN) && !text.includes('e2e-secret-pw'));
+  });
+  const runsList = await api('GET', '/api/runs');
+  check('GET /api/runs lists the saved runs', () => {
+    assert.ok(runsList.data && Array.isArray(runsList.data.runs) && runsList.data.runs.length >= 1, runsList.text);
+  });
   const capDir = path.join(logRoot, 'payment-api-captures');
   check('payment-api-captures file under temp LOG_ROOT', () => {
     assert.ok(fs.existsSync(capDir) && fs.readdirSync(capDir).length >= 1);

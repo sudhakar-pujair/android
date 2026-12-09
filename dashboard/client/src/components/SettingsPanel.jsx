@@ -128,10 +128,9 @@ export default function SettingsPanel({
               type="checkbox"
               id="continue_parallel"
               aria-label="Parallel Continue"
-              checked={false}
-              disabled
-              readOnly
-              title="Parallel Continue is disabled (always runs sequentially)"
+              checked={continueParallel !== false}
+              onChange={(e) => onContinueParallelChange && onContinueParallelChange(e.target.checked)}
+              title="Ticked: all /dms/continue attempts at once. Unticked: one at a time."
             />
             <span className="flag-text">Parallel Continue</span>
           </div>

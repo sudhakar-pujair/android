@@ -83,9 +83,12 @@ export default function Dashboard() {
     const saved = readSettings();
     return !(saved && saved.quota_refresh === false);
   });
-  // Parallel Continue: always disabled (unchecked and locked; sequential mode
-  // always runs). Any older saved value in localStorage is ignored.
-  const continueParallel = false;
+  // Parallel Continue: ticked by default = every /dms/continue attempt goes out
+  // at once (first success wins); unticked = one at a time. Saved with Settings.
+  const [continueParallel, setContinueParallel] = useState(() => {
+    const saved = readSettings();
+    return !(saved && saved.continue_parallel === false);
+  });
   // Settings-tab edits of the flags above are held here until Save is
   // clicked; only then do they take effect (and persist).
   const [draftFlags, setDraftFlags] = useState(() => {
@@ -94,6 +97,7 @@ export default function Dashboard() {
       show_upi: !!(saved && saved.show_upi === true),
       hide_pilgrims: !!(saved && saved.hide_pilgrims === true),
       quota_refresh: !(saved && saved.quota_refresh === false),
+      continue_parallel: !(saved && saved.continue_parallel === false),
     };
   });
   const [supportsRetryCount, setSupportsRetryCount] = useState(true);
@@ -592,6 +596,13 @@ export default function Dashboard() {
     },
     [markDirty]
   );
+  const handleContinueParallelChange = useCallback(
+    (value) => {
+      setDraftFlags((d) => ({ ...d, continue_parallel: value }));
+      markDirty();
+    },
+    [markDirty]
+  );
   const handleShowAadhaarChange = useCallback(
     (value) => {
       setShowAadhaar(value);
@@ -713,12 +724,13 @@ export default function Dashboard() {
       hide_pilgrims: draftFlags.hide_pilgrims,
       quota_refresh: draftFlags.quota_refresh,
       slot_name: undefined, // Slot name removed; drops any older saved value
-      continue_parallel: undefined, // always disabled; drops any older saved value
+      continue_parallel: draftFlags.continue_parallel,
     });
     if (ok) {
       setShowUpi(draftFlags.show_upi);
       setHidePilgrims(draftFlags.hide_pilgrims);
       setQuotaRefresh(draftFlags.quota_refresh);
+      setContinueParallel(draftFlags.continue_parallel);
     }
     markClean();
     setStatusMsg(
@@ -757,7 +769,7 @@ export default function Dashboard() {
     if (branch === 'js') {
       body.continue_race_count = parseInt(retryCount, 10);
       body.continue_lead_ms = parseInt(continueLead, 10);
-      body.continue_parallel = false;
+      body.continue_parallel = continueParallel;
       body.quota_refresh_seconds = parseInt(quotaRefreshSeconds, 10);
     }
     try {
@@ -785,6 +797,7 @@ export default function Dashboard() {
     continueLead,
     quotaRefresh,
     quotaRefreshSeconds,
+    continueParallel,
     pilgrims,
     open,
     setLog,
@@ -1003,7 +1016,8 @@ export default function Dashboard() {
           showUpi={draftFlags.show_upi}
           onShowUpiChange={handleShowUpiChange}
           quotaRefresh={draftFlags.quota_refresh}
-          continueParallel={continueParallel}
+          continueParallel={draftFlags.continue_parallel}
+          onContinueParallelChange={handleContinueParallelChange}
           onQuotaRefreshChange={handleQuotaRefreshChange}
           hidePilgrims={draftFlags.hide_pilgrims}
           onHidePilgrimsChange={handleHidePilgrimsChange}

@@ -1044,28 +1044,38 @@ describe('Parallel Continue setting', () => {
   const saveSettings = () => fireEvent.click(document.getElementById('save-app-settings'));
   const stored = () => JSON.parse(localStorage.getItem('bookingLauncherSettings') || '{}');
 
-  it('is always unchecked and disabled, Start sends continue_parallel: false, and legacy saved true is ignored/dropped', async () => {
-    localStorage.setItem(
-      'bookingLauncherSettings',
-      JSON.stringify({ continue_parallel: true, retry_count: '5', continue_lead_ms: '500' })
-    );
+  it('is ticked and enabled by default, Start sends continue_parallel: true; unticking + Save sends false', async () => {
     const starts = stubApi();
     render(<Dashboard />);
     await pickAndLock();
     const box = document.getElementById('continue_parallel');
     expect(box).not.toBeNull();
-    expect(box).not.toBeChecked();
-    expect(box).toBeDisabled();
+    expect(box).toBeChecked();
+    expect(box).toBeEnabled();
     expect(screen.getByText('Parallel Continue')).toBeInTheDocument();
     saveForm(); // Start needs the form saved first
     await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
     fireEvent.click(document.getElementById('start'));
     await waitFor(() => expect(starts).toHaveLength(1));
-    expect(starts[0].continue_parallel).toBe(false);
-
-    // Saving drops any legacy continue_parallel flag from localStorage
+    expect(starts[0].continue_parallel).toBe(true);
+    // Untick, save: persisted and sent as false (sequential /dms/continue)
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
     saveSettings();
-    expect(stored().continue_parallel).toBeUndefined();
+    expect(stored().continue_parallel).toBe(false);
+  });
+
+  it('restores a saved unticked Parallel Continue and sends continue_parallel: false', async () => {
+    localStorage.setItem('bookingLauncherSettings', JSON.stringify({ continue_parallel: false }));
+    const starts = stubApi();
+    render(<Dashboard />);
+    await pickAndLock();
+    expect(document.getElementById('continue_parallel')).not.toBeChecked();
+    saveForm();
+    await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
+    fireEvent.click(document.getElementById('start'));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect(starts[0].continue_parallel).toBe(false);
   });
 
   it('has no Slot name setting, never sends slot_name, and drops an old saved one', async () => {
@@ -1117,14 +1127,20 @@ describe('Parallel Continue setting', () => {
         />
       );
 
-    it('renders the sequential chip schedule when Parallel Continue is disabled', () => {
+    it('renders the sequential chip schedule when Parallel Continue is unticked', () => {
       panel({ continueParallel: false });
       expect(screen.getByText(/16 attempts, one every 67 ms/)).toBeInTheDocument();
       expect(document.querySelectorAll('.schedule-list li')).toHaveLength(16);
       expect(screen.queryByText(/all at once/)).toBeNull();
       const box = document.getElementById('continue_parallel');
       expect(box.checked).toBe(false);
-      expect(box.disabled).toBe(true);
+      expect(box.disabled).toBe(false);
+    });
+
+    it('renders the all-at-once schedule when Parallel Continue is ticked', () => {
+      panel({ continueParallel: true });
+      expect(screen.getByText(/16 requests all at once/)).toBeInTheDocument();
+      expect(document.getElementById('continue_parallel').checked).toBe(true);
     });
   });
 });

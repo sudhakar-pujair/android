@@ -6,17 +6,17 @@ enters payment details or approves UPI itself.
 
 The project is two parts:
 
-- **`js/`** — the booking **engine**: a Node.js CLI that logs in, runs the
-  prerequisite calls, times the submission to the quota-release instant, fires
+- **`engine/`** — the booking **engine**: a Python 3.14 CLI
+  (`python -m srivani_booking`) that logs in, runs the prerequisite calls, times the submission to the quota-release instant, fires
   one booking request, and on success opens the bank checkout. Payment is always
   completed by hand.
 - **`dashboard/`** — the **web UI**: a single Node.js **Express** service that
   serves a **React** single-page app plus a JSON/SSE API. It lets you pick a
-  sheet tab, bank, and options, launches the `js` engine as a child process, and
+  sheet tab, bank, and options, launches the Python engine as a child process, and
   streams its live output to the browser.
 
 > The web layer was previously a Python/Flask app (`server/`); it has been
-> replaced by the Express + React stack in `dashboard/`. The engine in `js/` is
+> replaced by the Express + React stack in `dashboard/`. The engine in `engine/` is
 > the single source of truth for booking logic.
 
 ## Architecture
@@ -33,31 +33,36 @@ The project is two parts:
 │    upi|pilgrims|start|stop │
 │  - /stream (SSE log tail)  │
 └─────────────┬──────────────┘
-              │  spawns: node src/srivaniBooking.js --submit ...
+              │  spawns: python -u -X utf8 -m srivani_booking --submit ...
 ┌─────────────▼──────────────┐
-│ Booking engine             │   js/  (Node CLI; unchanged by the UI)
+│ Booking engine             │   engine/  (Python CLI; unchanged by the UI)
 │  - prep, countdown, book   │
 │  - payment checkout        │
 └────────────────────────────┘
 ```
 
-The Express server reads the engine's `js/srivani-config.json` and reuses
-`js/src/sheetSource.js` for sheet parsing. It never modifies anything under
-`js/`; it only reads config and runs the engine.
+The Express server reads the engine's `engine/srivani-config.json` and keeps its
+own copy of the sheet parser (`dashboard/server/src/lib/sheetSource.js`). It
+never modifies anything under `engine/`; it only reads config and runs the
+engine.
 
 ## Prerequisites
 
 Install these before anything else:
 
-- **Node.js 18 or newer** and **npm** (the engine and server are ESM).
+- **Node.js 18 or newer** and **npm** (the dashboard server and client; ESM).
   - macOS: `brew install node`
   - Ubuntu/Debian: `sudo apt-get install -y nodejs npm`
   - Verify: `node --version` (must print v18+).
+- **Python 3.14** (the booking engine).
+  - macOS: `brew install python@3.14`
+  - Windows: `py -3.14 --version`
+  - Verify: `python3.14 --version`.
 - **git** (to clone the repo).
 - **A desktop session with a visible browser** for the payment step. The
   checkout opens a real browser window you pay in by hand. On a headless server
   you need a desktop, X-forwarding, VNC, or a virtual display (xvfb) — or set
-  `"open_payment_page": false` in `js/srivani-config.json` to skip opening it.
+  `"open_payment_page": false` in `engine/srivani-config.json` to skip opening it.
 - **Google Chrome** (or Chromium/Edge) for the payment checkout.
 
 ## Install
@@ -70,8 +75,10 @@ From the repo root:
 ./install.sh
 ```
 
-This installs the dashboard dependencies, builds the React client, and sets up
-the engine with Playwright + Chromium. Safe to re-run.
+This installs the dashboard dependencies, builds the React client, and creates
+`engine/.venv` with the engine's Python requirements plus Playwright + Chromium.
+Safe to re-run. On Windows use `.\install.ps1` from PowerShell instead (see
+[Windows](#windows)).
 
 ### Option 2 — manual, step by step
 
@@ -83,9 +90,11 @@ npm run build              # builds the React client into client/dist
 cd ..
 
 # 2. Install the booking engine and its browser
-cd js
-npm install
-npx playwright install chromium   # (same as: npm run setup)
+cd engine
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements.txt     # add requirements-dev.txt for the tests
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m srivani_booking.setup_status   # verify Python, packages, Chromium, config
 cd ..
 ```
 
@@ -103,10 +112,12 @@ fields for your booking:
   "indian_citizenship_declared": true,// required legal declarations — must be true
   "corpus_split_accepted": true,
   "terms_accepted": true,
-  "continue_race_count": 10,          // total /dms/continue attempts, one at a time, spread over the lead window (1-100)
-  "continue_parallel": false,         // true = send those attempts all at once (first success wins) instead of one at a time; the dashboard ticks this by default
-  "continue_timeout_seconds": 30,     // per-request timeout (server is slow at release)
-  "continue_lead_ms": 100,            // fire /dms/continue this many ms before release
+  "continue_race_count": 3,           // total /dms/continue attempts (1-100)
+  "continue_parallel": true,          // optional; false = one at a time across the lead window (dashboard: --continue-sequential)
+  "continue_timeout_seconds": 0,      // per-request timeout, 0 = no timeout
+  "continue_lead_ms": 0,              // fire /dms/continue this many ms before release
+  "quota_refresh_seconds": 120,       // refresh the live quota snapshot this many seconds before release
+  "browser_http": false,              // true is not supported by the Python engine (prints a notice)
   "booking_parameters": {
     "slot_id": 31,
     "slot_name": null,
@@ -153,8 +164,9 @@ environment variables:
 | `APP_SECRET_KEY` | signs session cookies so logins survive restarts | random per start |
 | `PORT` | port the web server listens on | `5005` |
 | `HOST` | bind address (`127.0.0.1` = local only; `0.0.0.0` only behind a firewall) | `127.0.0.1` |
-| `NODE_BIN` | Node binary used to spawn the engine | `node` on `PATH` |
-| `JS_DIR` | override the engine directory | `<repo>/js` |
+| `NODE_BIN` | Node binary used to run the dashboard server (not the engine) | `node` on `PATH` |
+| `ENGINE_DIR` | override the engine directory (legacy alias: `JS_DIR`) | `<repo>/engine` |
+| `PYTHON_BIN` | Python interpreter that runs the engine | `engine/.venv/bin/python` (Windows: `engine\.venv\Scripts\python.exe`), else `python3`/`python` on `PATH` |
 | `CLIENT_DIST` | override the built React bundle served | `dashboard/client/dist` |
 
 Generate a secret key:
@@ -173,6 +185,8 @@ DevTools port (default `9333`). Start it first:
 ```sh
 ./start-chrome-debug.sh        # launches Chrome with --remote-debugging-port=9333
 ```
+
+On Windows: `.\start-chrome-debug.ps1`.
 
 (The web UI also auto-starts this before a run and refuses to book if it can't,
 so no unpayable order is ever created.)
@@ -199,6 +213,10 @@ APP_USERNAME=admin APP_PASSWORD=your-strong-password \
   npm start
 ```
 
+On Windows, `.\run.ps1 start|stop|status|restart|logs` does the same. Like
+`run.sh`, `run.ps1 start` takes over the port if a leftover dashboard of this
+project holds it, and refuses if another program does.
+
 Then open **http://127.0.0.1:5005** and log in. Pick a sheet tab, bank, and
 username, click **Start**, and complete the payment in the browser that opens.
 
@@ -215,15 +233,24 @@ npm run dev     # Vite dev server + Express API together (proxied)
 ## Tests
 
 ```sh
-cd dashboard && npm test     # Express (node:test) + React (vitest)
-cd js        && npm test     # engine unit tests (node --test, fully mocked)
+cd dashboard && npm test                    # Express (node:test) + React (vitest)
+cd engine && .venv/bin/python -m pytest     # engine unit tests (fully mocked)
+npm --prefix dashboard/server run test:e2e  # dashboard + engine against a loopback mock TTD/Sheets
 ```
 
 ## The engine directly (without the UI)
 
-See [`js/README.md`](js/README.md) for the full CLI: `npm run book`, `when`,
-`check`, `preview`, `clean`, `status`, `capture`, plus flags like
+See [`engine/README.md`](engine/README.md) for the full CLI. From `engine/`:
+`python -m srivani_booking --config srivani-config.json [--submit | --when | --check]`,
+`python -m srivani_booking.clean`, `python -m srivani_booking.setup_status`,
+`python -m srivani_booking.collect_payment_api --har <file>`, plus flags like
 `--tab`, `--gateway HDFC`, `--lead-ms`, `--continue-race-count`, `--debug`.
+
+## Windows
+
+`install.ps1`, `run.ps1` and `start-chrome-debug.ps1` are the PowerShell
+counterparts of the shell scripts (they come from python-engine). They have not
+been run on a Windows machine as part of this swap; see the engine swap report.
 
 ## Payment gateways
 

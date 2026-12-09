@@ -147,7 +147,7 @@ start() {
     exit 1
   fi
 
-  local engine_dir="${ENGINE_DIR:-${JS_DIR:-$SCRIPT_DIR/engine}}"
+  local engine_dir="${ENGINE_DIR:-${JS_DIR:-$ROOT_DIR/engine}}"
   if [[ -z "${PYTHON_BIN:-}" && ! -x "$engine_dir/.venv/bin/python" ]]; then
     warn "Engine venv not found at $engine_dir/.venv (run ./install.sh or set PYTHON_BIN); bookings will fall back to system python3."
   fi

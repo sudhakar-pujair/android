@@ -43,3 +43,6 @@ engine/.srivani-payment.json.lock
 *.har
 *.pcap
 *.pcapng
+
+# Old monitor captures/snapshots left from other branches (not used on python-ui)
+monitor/

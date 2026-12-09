@@ -1,15 +1,14 @@
 <#
 .SYNOPSIS
   Windows port of install.sh: one-shot installer for the Booking Automation
-  (dashboard + Python booking engine + monitor).
+  (dashboard + Python booking engine).
 
 .DESCRIPTION
   1. Checks for git, Node.js 20+ and Python 3.14 (offers winget installs).
   2. Dashboard: npm install for server + client, then builds the React client.
   3. Engine: creates engine\.venv with Python 3.14, installs
      engine\requirements.txt and Playwright Chromium.
-  4. Monitor: npm install in monitor\.
-  5. Optional -Deploy: registers a Scheduled Task that runs .\run.ps1 start at
+  4. Optional -Deploy: registers a Scheduled Task that runs .\run.ps1 start at
      logon (the Windows stand-in for the Linux systemd service).
 
   Safe to re-run. Works in Windows PowerShell 5.1 and PowerShell 7+.
@@ -33,7 +32,6 @@ $ErrorActionPreference = 'Stop'
 $RootDir    = $PSScriptRoot
 $DashDir    = Join-Path $RootDir 'dashboard'
 $EngineDir  = Join-Path $RootDir 'engine'
-$MonitorDir = Join-Path $RootDir 'monitor'
 $VenvPython = Join-Path $EngineDir '.venv\Scripts\python.exe'
 $MinNodeMajor = 20
 $TaskName = 'SrivaniBooking'
@@ -168,16 +166,7 @@ if (-not $SkipPlaywright) {
 Write-Log 'Booking engine ready (engine\.venv).'
 
 # ---------------------------------------------------------------------------
-# 4. Monitor scripts (Node)
-# ---------------------------------------------------------------------------
-if (Test-Path (Join-Path $MonitorDir 'package.json')) {
-  Write-Log 'Installing monitor\ dependencies ...'
-  Push-Location $MonitorDir
-  try { Invoke-Step 'monitor npm install' { & npm install | Out-Host } } finally { Pop-Location }
-}
-
-# ---------------------------------------------------------------------------
-# 5. Optional: start at logon (Scheduled Task)
+# 4. Optional: start at logon (Scheduled Task)
 # ---------------------------------------------------------------------------
 $deployed = $false
 if ($Deploy) {

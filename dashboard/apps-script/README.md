@@ -60,7 +60,7 @@ the sheet's "Login Details" tab (which already has that header row).
 
 ### Configuring the /exec URL on the server
 
-The `/exec` URL must **not** go in `js/srivani-config.json` (that engine config
+The `/exec` URL must **not** go in `engine/srivani-config.json` (that engine config
 file is off-limits). Instead the dashboard server reads it from the
 **`LOGIN_DETAILS_WEBAPP_URL`** environment variable
 (`dashboard/server/src/config.js` → `loginDetailsWebappUrl()`), read fresh on

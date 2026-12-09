@@ -69,7 +69,12 @@ export async function ensureCheckoutBrowser(branch) {
     return { ok: true, error: null };
   }
 
-  const script = path.join(PROJECT_ROOT, 'start-chrome-debug.sh');
+  // Windows has no bash: use the PowerShell port of the helper there.
+  const script = path.join(
+    PROJECT_ROOT,
+    process.platform === 'win32' ? 'start-chrome-debug.ps1' : 'start-chrome-debug.sh'
+  );
+  const isPs1 = script.toLowerCase().endsWith('.ps1');
   if (!fs.existsSync(script) || !fs.statSync(script).isFile()) {
     const msg =
       `Checkout browser is not running on port ${port} and the helper ${script} ` +
@@ -79,7 +84,7 @@ export async function ensureCheckoutBrowser(branch) {
     return { ok: false, error: msg };
   }
   try {
-    fs.accessSync(script, fs.constants.X_OK);
+    if (!isPs1) fs.accessSync(script, fs.constants.X_OK);
   } catch {
     const msg =
       `Checkout browser is not running on port ${port} and the helper ${script} ` +
@@ -97,7 +102,10 @@ export async function ensureCheckoutBrowser(branch) {
   let spawnError = null;
   let child;
   try {
-    child = spawn(script, [], {
+    const [cmd, args] = isPs1
+      ? ['powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script]]
+      : [script, []];
+    child = spawn(cmd, args, {
       cwd: PROJECT_ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

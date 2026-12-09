@@ -33,10 +33,10 @@ dashboard/client/dist/
 # and the engine's attempt/payment markers. These are per-run artifacts and the
 # markers can contain live order data, so they must never be committed.
 dashboard/.dashboard.pid
-js/srivani-attempt.json
-js/srivani-payment.json
-js/.srivani-attempt.json.lock
-js/.srivani-payment.json.lock
+engine/srivani-attempt.json
+engine/srivani-payment.json
+engine/.srivani-attempt.json.lock
+engine/.srivani-payment.json.lock
 # Network captures. These record full request headers and form bodies, so they
 # contain live session tokens, login passwords and pilgrim ID numbers. They are
 # also huge (tens to hundreds of MB). Keep them local, never commit them.

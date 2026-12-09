@@ -14,7 +14,7 @@ import {
   BRANCHES,
   BranchError,
   ALLOWED_GATEWAYS,
-  NODE_BIN,
+  PYTHON_BIN,
   PROJECT_ROOT,
   loadBranchConfig,
 } from './config.js';
@@ -28,7 +28,7 @@ import { webappUrlFor as realWebappUrlFor } from './branchConfig.js';
 import { loginDetailsWebappUrl as realLoginDetailsWebappUrl } from './config.js';
 
 // The engine prints this line only when payment completion is observed
-// (js/src/srivaniBooking.js). It is the dashboard's booking-success signal.
+// (engine/srivani_booking). It is the dashboard's booking-success signal.
 const BOOKING_SUCCESS_MARKER = 'Payment completion observed.';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -129,8 +129,12 @@ export function buildArgv(
   }
 
   const argv = [
-    NODE_BIN,
-    'src/srivaniBooking.js',
+    PYTHON_BIN,
+    '-u',
+    '-X',
+    'utf8',
+    '-m',
+    'srivani_booking',
     '--config',
     'srivani-config.json',
     '--submit',

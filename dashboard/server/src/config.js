@@ -4,8 +4,8 @@
  * Direct analogue of the top-of-file constants and `load_branch_config` in
  * server/app.py. PROJECT_ROOT is resolved from this file's location
  * (dashboard/server/src/config.js -> up three levels to the workspace root),
- * so BRANCHES.js points at <workspace>/js and start-chrome-debug.sh is at
- * PROJECT_ROOT/start-chrome-debug.sh. JS_DIR env override preserved.
+ * so BRANCHES.js points at <workspace>/engine and start-chrome-debug.sh is at
+ * PROJECT_ROOT/start-chrome-debug.sh. ENGINE_DIR env override (legacy JS_DIR honoured).
  */
 
 import fs from 'node:fs';
@@ -18,11 +18,15 @@ const __dirname = path.dirname(__filename);
 // dashboard/server/src -> dashboard/server -> dashboard -> workspace root.
 export const PROJECT_ROOT = path.resolve(__dirname, '..', '..', '..');
 
-export const JS_DIR = process.env.JS_DIR || path.join(PROJECT_ROOT, 'js');
+// Python engine directory. ENGINE_DIR wins; the legacy JS_DIR env is still honoured.
+export const ENGINE_DIR =
+  process.env.ENGINE_DIR || process.env.JS_DIR || path.join(PROJECT_ROOT, 'engine');
+// Kept as an alias so existing imports (log routes) keep working.
+export const JS_DIR = ENGINE_DIR;
 
-// Branch -> engine directory map. Only the js engine exists.
+// Branch -> engine directory map. Only the engine exists (API key stays 'js').
 export const BRANCHES = {
-  js: JS_DIR,
+  js: ENGINE_DIR,
 };
 
 // Payment gateways (banks) the UI offers and the server accepts. This list is
@@ -45,14 +49,25 @@ export const DEFAULT_INJECT_POSITION = 2;
 // srivani-config.json omits payment_remote_debugging_port.
 export const DEFAULT_PAYMENT_DEBUG_PORT = 9333;
 
-/** Resolve the Node executable. Honors NODE_BIN env override, else 'node'. */
-export const NODE_BIN = process.env.NODE_BIN || 'node';
+/**
+ * Resolve the Python executable that runs the engine. PYTHON_BIN env wins, else
+ * the engine's own venv interpreter if present, else python3 (python on Windows).
+ */
+function resolvePythonBin() {
+  if (process.env.PYTHON_BIN) return process.env.PYTHON_BIN;
+  for (const rel of [['.venv', 'bin', 'python'], ['.venv', 'Scripts', 'python.exe']]) {
+    const candidate = path.join(ENGINE_DIR, ...rel);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+export const PYTHON_BIN = resolvePythonBin();
 
 /**
  * Resolve the "Login Details" Apps Script web app /exec URL, read FRESH on
  * every call. Resolution order:
  *   1. The LOGIN_DETAILS_WEBAPP_URL environment variable (per-deploy override).
- *   2. The `sheet.login_details_webapp` key in js/srivani-config.json, so the
+ *   2. The `sheet.login_details_webapp` key in engine/srivani-config.json, so the
  *      URL can travel with the repo/deploy without needing an env var set on
  *      the host (e.g. an EC2 box where the var was never exported).
  * Returns undefined (and the run-end append is skipped) when neither is set.
@@ -65,7 +80,7 @@ export function loginDetailsWebappUrl() {
   // to avoid a circular import, and swallow any read/parse error so a missing
   // or malformed file simply yields undefined (append skipped, never throws).
   try {
-    const configPath = path.join(JS_DIR, 'srivani-config.json');
+    const configPath = path.join(ENGINE_DIR, 'srivani-config.json');
     const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
     const url = (config.sheet || {}).login_details_webapp;
     return typeof url === 'string' && url.trim() ? url.trim() : undefined;
@@ -116,9 +131,9 @@ export function loadBranchConfig(branch) {
     tabs: Object.keys(tabs).sort(),
     default_tab: sheet.default_tab ?? null,
     continue_race_count: config.continue_race_count ?? DEFAULT_CONTINUE_RACE_COUNT,
-    // Retry times applies to the js engine.
+    // Retry times applies to the engine.
     supports_retry_count: branch === 'js',
-    // Continue lead (ms) supported on the js engine.
+    // Continue lead (ms) supported on the engine.
     continue_lead_ms: config.continue_lead_ms ?? DEFAULT_CONTINUE_LEAD_MS,
     supports_continue_lead: branch === 'js',
     quota_refresh_seconds: config.quota_refresh_seconds ?? DEFAULT_QUOTA_REFRESH_SECONDS,

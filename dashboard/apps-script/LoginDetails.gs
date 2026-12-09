@@ -22,7 +22,7 @@
 //   4. Copy the /exec URL it gives you.
 //   5. Set it as the LOGIN_DETAILS_WEBAPP_URL environment variable for the
 //      dashboard server (see dashboard/apps-script/README.md). Do NOT put this
-//      URL in js/srivani-config.json.
+//      URL in engine/srivani-config.json.
 //   To push later edits live you must redeploy a NEW VERSION
 //   (Deploy -> Manage deployments -> edit -> New version -> Deploy); saving the
 //   editor alone does not change what the /exec URL serves.

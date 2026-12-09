@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { checkCredentials, isSafeNext, safeEqual } from '../src/auth.js';
 import { buildArgv } from '../src/run.js';
-import { normalizeGateway, NODE_BIN } from '../src/config.js';
+import { normalizeGateway, PYTHON_BIN } from '../src/config.js';
 import { paymentDebugPort } from '../src/chrome.js';
 import { _rows, _norm, extractUpi, loadUsernames, parsePilgrims } from '../src/sheet.js';
 import { parseCursor, formatLineFrame, formatEndFrame } from '../src/routes/streamRoutes.js';
@@ -67,7 +67,7 @@ test('isSafeNext: all guard cases', () => {
 
 // ---------------- buildArgv ----------------
 
-const BASE = [NODE_BIN, 'src/srivaniBooking.js', '--config', 'srivani-config.json', '--submit', '--tab', 'A1'];
+const BASE = [PYTHON_BIN, '-u', '-X', 'utf8', '-m', 'srivani_booking', '--config', 'srivani-config.json', '--submit', '--tab', 'A1'];
 
 test('buildArgv: base argv for a valid tab', () => {
   assert.deepEqual(buildArgv('js', 'A1', false, false, false, 2), BASE);

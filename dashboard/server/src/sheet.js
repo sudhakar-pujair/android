@@ -1,5 +1,5 @@
 /**
- * Sheet access — reuses the engine's js/src/sheetSource.js exported functions
+ * Sheet access — reuses lib/sheetSource.js's exported functions
  * and ports the pieces that are either unexported or diverge from Flask.
  *
  * REUSED (behavior matches Flask): parseCredentials, resolveTabUrl, exportUrl,
@@ -25,8 +25,8 @@ import {
   gvizUrl,
   fetchCsv,
   isPublishCsvUrl,
-} from '../../../js/src/sheetSource.js';
-import { SheetError } from '../../../js/src/errors.js';
+} from './lib/sheetSource.js';
+import { SheetError } from './lib/errors.js';
 
 export { parseCredentials, resolveTabUrl, exportUrl, gvizUrl, fetchCsv, isPublishCsvUrl };
 

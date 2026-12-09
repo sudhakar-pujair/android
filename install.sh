@@ -2,19 +2,18 @@
 #
 # install.sh — one-shot installer for the whole Booking Automation project.
 #
-# This project is Node.js only. It has two parts:
-#   - dashboard/  the web UI: an Express server that serves a React SPA.
-#   - js/         the booking engine: a Node.js CLI that uses Playwright +
-#                 Chromium for the payment-checkout browser.
-# (An older Python/Flask web layer under server/ has been fully replaced by
-#  dashboard/, so no Python, pip or venv is required anymore.)
+# The project has two parts:
+#   - dashboard/  the web UI: an Express server that serves a React SPA (Node).
+#   - engine/     the booking engine: a Python 3.14 CLI (python -m
+#                 srivani_booking) that uses Playwright + Chromium for the
+#                 payment-checkout browser. Lives in engine/.venv.
 #
 # Target: Ubuntu (e.g. an EC2 server) or macOS. Installs everything needed to
 # run both the web UI and the booking engine:
-#   1. System prerequisites (git, Node.js 20+, npm) via the NodeSource apt repo
-#      on Ubuntu/Debian or Homebrew on macOS.
+#   1. System prerequisites (git, Node.js 20+, npm, Python 3.14) via the
+#      NodeSource apt repo / apt on Ubuntu/Debian or Homebrew on macOS.
 #   2. The dashboard/ web stack (Express + React) via npm.
-#   3. The js/ booking engine + its Playwright Chromium browser via npm.
+#   3. The engine/ venv, its pip requirements and Playwright Chromium.
 #   4. (Optional) The systemd service so the web UI starts on boot, via
 #      deploy/install-service.sh — only with --deploy (or DEPLOY=1) on a
 #      systemd host, and it needs sudo/root.
@@ -33,7 +32,7 @@
 # NOTE: the payment checkout step opens a VISIBLE browser and needs a graphical
 # display session. On a headless Ubuntu server, run it under a desktop, X
 # forwarding, or a virtual display (xvfb), or set "open_payment_page": false
-# in js/srivani-config.json.
+# in engine/srivani-config.json.
 
 set -euo pipefail
 
@@ -47,7 +46,7 @@ MIN_NODE_MAJOR=20
 # Major version installed when Node is missing or too old (NodeSource / brew).
 NODE_INSTALL_MAJOR=20
 DASHBOARD_DIR="$ROOT_DIR/dashboard"
-ENGINE_DIR="$ROOT_DIR/js"
+ENGINE_DIR="$ROOT_DIR/engine"
 
 # Opt-in deployment: install + enable the systemd service after the app is
 # built. Enabled by --deploy / -d on the command line or DEPLOY=1 in the env.
@@ -210,17 +209,54 @@ fi
 log "Dashboard dependencies installed and client built (Express + React)."
 
 # ----------------------------------------------------------------------------
-# 4. Booking engine (Node CLI + Playwright Chromium) via js/'s own setup
-#    script, which runs: npm install && npx playwright install chromium.
+# 4. Booking engine (Python 3.14 venv + pip + Playwright Chromium).
 # ----------------------------------------------------------------------------
-log "Setting up the booking engine in js/ (Node deps + Playwright Chromium) ..."
-if [[ ! -f "$ENGINE_DIR/package.json" ]]; then
-  err "Missing $ENGINE_DIR/package.json — the booking engine (js/) is not present."
+find_python() {
+  local c
+  for c in python3.14 python3; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3, 14) else 1)' 2>/dev/null; then
+      command -v "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+install_python() {
+  if [[ "$(uname -s)" == "Darwin" ]] && command -v brew >/dev/null 2>&1; then
+    log "Installing Python 3.14 via Homebrew (brew install python@3.14)..."
+    brew install python@3.14 || return 1
+    return 0
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    log "Installing Python 3.14 via apt (needs a distro/PPA that provides python3.14)..."
+    install_apt_packages python3.14 python3.14-venv || return 1
+    return 0
+  fi
+  return 1
+}
+log "Setting up the booking engine in engine/ (Python 3.14 venv + Playwright Chromium) ..."
+if [[ ! -f "$ENGINE_DIR/requirements.txt" ]]; then
+  err "Missing $ENGINE_DIR/requirements.txt — the booking engine (engine/) is not present."
   exit 1
 fi
-( cd "$ENGINE_DIR" && npm run setup )
-log "Booking engine ready (js/)."
-
+PYTHON_EXE="$(find_python || true)"
+if [[ -z "$PYTHON_EXE" ]]; then
+  warn "Python 3.14 not detected; attempting to install it..."
+  install_python || true
+  PYTHON_EXE="$(find_python || true)"
+fi
+if [[ -z "$PYTHON_EXE" ]]; then
+  err "Python 3.14 is required for the booking engine. Install it and re-run:"
+  err "  macOS:   brew install python@3.14"
+  err "  Ubuntu:  sudo apt-get install python3.14 python3.14-venv (may need the deadsnakes PPA)"
+  exit 1
+fi
+log "Using $("$PYTHON_EXE" --version) at $PYTHON_EXE."
+"$PYTHON_EXE" -m venv "$ENGINE_DIR/.venv"
+"$ENGINE_DIR/.venv/bin/python" -m pip install --upgrade pip
+"$ENGINE_DIR/.venv/bin/python" -m pip install -r "$ENGINE_DIR/requirements.txt"
+"$ENGINE_DIR/.venv/bin/python" -m playwright install chromium
+log "Booking engine ready (engine/.venv)."
 # ----------------------------------------------------------------------------
 # 5. (Optional) Deploy as a systemd service so the web UI starts on boot.
 #    Opt-in via --deploy / DEPLOY=1. Requires systemd and root/sudo; delegated
@@ -310,5 +346,5 @@ cat <<EOF
 
 Reminder: the payment checkout opens a VISIBLE browser and needs a graphical
 display. On a headless server use a desktop session, X forwarding, or xvfb,
-or set "open_payment_page": false in js/srivani-config.json.
+or set "open_payment_page": false in engine/srivani-config.json.
 EOF

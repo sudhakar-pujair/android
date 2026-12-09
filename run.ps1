@@ -92,6 +92,32 @@ function Invoke-BuildOrExit {
   }
 }
 
+# Port takeover, mirroring run.sh: a leftover dashboard of THIS project holding
+# the port is replaced (unless a booking is running); any other holder is refused.
+function Resolve-PortHolder {
+  $conns = Get-NetTCPConnection -LocalPort ([int]$Port) -State Listen -ErrorAction SilentlyContinue
+  if (-not $conns) { return }
+  $mine = [regex]::Escape((Join-Path $DashDir 'server\src\index.js'))
+  foreach ($c in @($conns)) {
+    $holderPid = $c.OwningProcess
+    $info = Get-CimInstance Win32_Process -Filter "ProcessId = $holderPid" -ErrorAction SilentlyContinue
+    $cmd = if ($info) { "$($info.CommandLine)" } else { '' }
+    $isMine = ($info -and $info.Name -match '^node(\.exe)?$' -and $cmd -match $mine)
+    if (-not $isMine) {
+      Write-Err "Port $Port is in use by another process (PID $holderPid). Free it or start with a different port, e.g. `$env:PORT=5006; .\run.ps1 start"
+      exit 1
+    }
+    $booking = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match '^python' -and "$($_.CommandLine)" -match 'srivani_booking' }
+    if ($booking) {
+      Write-Err 'A booking is in progress (srivani_booking is running); not replacing the dashboard on this port.'
+      exit 1
+    }
+    Write-Warn "Port $Port is held by a previous dashboard of this project (PID $holderPid); stopping it ..."
+    & taskkill.exe /PID $holderPid /T /F 2>$null | Out-Null
+    Start-Sleep -Milliseconds 500
+  }
+}
 function Start-Dashboard {
   $procId = Get-RunningPid
   if ($procId) { Write-Warn "Already running (PID $procId) on http://${BindHost}:$Port"; return }
@@ -111,6 +137,7 @@ function Start-Dashboard {
   if (-not $env:PYTHON_BIN -and -not (Test-Path (Join-Path $RootDir 'engine\.venv\Scripts\python.exe'))) {
     Write-Warn 'engine\.venv is missing, so bookings will fail. Run .\install.ps1 first.'
   }
+  Resolve-PortHolder
   Write-Log "Starting booking-dashboard on http://${BindHost}:$Port ..."
   # The hidden child inherits these plus every other variable in this session.
   $env:HOST = $BindHost
@@ -142,7 +169,7 @@ function Stop-Dashboard {
   }
   Write-Log "Stopping (PID $procId) ..."
   # Windows has no SIGTERM: ask first, then force the whole process tree (the
-  # server may have started the Python engine or a monitor).
+  # server may have started the Python engine).
   & taskkill.exe /PID $procId /T 2>$null | Out-Null
   $waited = 0
   while ((Get-Process -Id $procId -ErrorAction SilentlyContinue) -and $waited -lt 10) {

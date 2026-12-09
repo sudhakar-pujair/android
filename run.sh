@@ -18,7 +18,7 @@
 #
 # Environment overrides (passed through to the server; see README):
 #   PORT (default 5005), HOST (default 127.0.0.1),
-#   APP_USERNAME, APP_PASSWORD, APP_SECRET_KEY, NODE_BIN, JS_DIR, CLIENT_DIST
+#   APP_USERNAME, APP_PASSWORD, APP_SECRET_KEY, NODE_BIN, ENGINE_DIR, PYTHON_BIN, CLIENT_DIST
 #
 # Example with login protection:
 #   APP_USERNAME=admin APP_PASSWORD=secret \
@@ -73,8 +73,8 @@ running_pid() {
 port_pid() { { lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true; } | head -n 1; }
 # The working directory of a PID.
 pid_cwd() { { lsof -a -p "$1" -d cwd -Fn 2>/dev/null || true; } | sed -n 's/^n//p' | head -n 1; }
-# A booking engine (Node srivaniBooking.js or C# srivani-book) is running.
-booking_running() { pgrep -f 'srivaniBooking\.js|srivani-book' >/dev/null 2>&1; }
+# A booking engine (Python srivani_booking or C# srivani-book) is running.
+booking_running() { pgrep -f 'srivani_booking|srivani-book' >/dev/null 2>&1; }
 # Is PID a dashboard of THIS project: the Node server (server/src/index.js)
 # or the C# dashboard (srivani-dashboard), run from inside this folder?
 project_dashboard() {
@@ -147,6 +147,10 @@ start() {
     exit 1
   fi
 
+  local engine_dir="${ENGINE_DIR:-${JS_DIR:-$SCRIPT_DIR/engine}}"
+  if [[ -z "${PYTHON_BIN:-}" && ! -x "$engine_dir/.venv/bin/python" ]]; then
+    warn "Engine venv not found at $engine_dir/.venv (run ./install.sh or set PYTHON_BIN); bookings will fall back to system python3."
+  fi
   log "Starting $APP_NAME on http://$HOST:$PORT ..."
   # Detach fully: nohup ignores SIGHUP (terminal close), the trailing & backgrounds
   # it, and disown removes it from this shell's job table so Ctrl+C never reaches it.

@@ -208,6 +208,15 @@ class RunController(
         }
     }
 
+    // ---- preview ----
+
+    /** Pilgrims and UPI of [tab] from the sheet. Does not touch the engine state machine. Throws on failure. */
+    suspend fun loadPreview(tab: String): TabPreview {
+        val cfg = settings()
+        if (cfg.tabs?.containsKey(tab) != true) throw IllegalArgumentException("invalid tab: '$tab'")
+        return sheets.loadPilgrims(cfg.toEngineSettingsJson(), tab)
+    }
+
     // ---- run ----
 
     /** Validate, reserve the engine, and start the run in the background. Returns once it has started. */

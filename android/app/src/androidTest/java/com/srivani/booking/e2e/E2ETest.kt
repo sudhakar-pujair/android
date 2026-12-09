@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -79,6 +80,18 @@ class E2ETest {
             runCatching { graph.controller.logout() }
             runCatching { graph.controller.unlock() }
         }
+    }
+
+    @Test
+    fun pilgrimsAndUpiAreShownAndTicketsAreAutomatic() {
+        rule.waitUntil(60_000) { rule.onAllNodesWithText("Tickets: 1").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("E2E Pilgrim · 30 · M · Aadhaar ********9012").assertExists()
+        rule.onNodeWithText("UPI: ***@okbank").assertExists()
+        rule.onAllNodes(isToggleable())[2].performClick() // Show Aadhaar numbers (after Show UPI and Skip NTP)
+        rule.onNodeWithText("E2E Pilgrim · 30 · M · Aadhaar 123456789012").assertExists()
+        rule.onAllNodes(isToggleable())[0].performClick() // Show UPI
+        rule.onNodeWithText("UPI: e2e@okbank").assertExists()
+        assertEquals(0, mock().getJSONArray("loginDetails").length())
     }
 
     @Test
@@ -166,7 +179,8 @@ class E2ETest {
 
     private fun loginThroughTheUi() {
         setText("Username", USER)
-        setText("Tickets", "1")
+        // Tickets come from the pilgrim count of the tab (one sheet row in the mock).
+        rule.waitUntil(60_000) { rule.onAllNodesWithText("Tickets: 1").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Log in").performClick()
         rule.waitUntil(240_000) { rule.onAllNodesWithText("Logged in as $USER").fetchSemanticsNodes().isNotEmpty() }
     }

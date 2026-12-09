@@ -148,6 +148,11 @@ def merge_config(defaults: dict[str, Any], settings: dict[str, Any]) -> dict[str
     return config
 
 
+def merged_config_json(defaults_json: str, settings_json: str) -> str:
+    """The effective config (defaults overlaid with the app settings) as JSON."""
+    return json.dumps(merge_config(json.loads(defaults_json or "{}"), json.loads(settings_json or "{}")))
+
+
 def write_runtime_config(defaults_json: str, settings_json: str, dest_path: str) -> str:
     """Write the merged runtime ``srivani-config.json`` and return its path."""
     config = merge_config(json.loads(defaults_json or "{}"), json.loads(settings_json or "{}"))

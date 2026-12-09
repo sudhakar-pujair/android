@@ -44,8 +44,15 @@ interface Engine {
 
 data class Account(val username: String, val password: String)
 
+data class Pilgrim(val name: String, val age: Int, val gender: String, val idProofType: String, val idProofNumber: String)
+
+data class TabPreview(val pilgrims: List<Pilgrim>, val upi: String?)
+
 /** Sheet access through the Python facade (`srivani_android.bridge`). */
 interface SheetsGateway {
     /** Accounts of the Usernames tab. Throws on failure; the message holds no password. */
     suspend fun loadUsernames(docId: String): List<Account>
+
+    /** Pilgrims and UPI of a booking tab (one sheet fetch). [settingsJson] is the app settings JSON; throws on failure. */
+    suspend fun loadPilgrims(settingsJson: String, tab: String): TabPreview
 }

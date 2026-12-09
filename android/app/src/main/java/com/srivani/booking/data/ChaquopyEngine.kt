@@ -6,7 +6,9 @@ import com.chaquo.python.Python
 import com.srivani.booking.domain.Account
 import com.srivani.booking.domain.Engine
 import com.srivani.booking.domain.EngineRequest
+import com.srivani.booking.domain.Pilgrim
 import com.srivani.booking.domain.SheetsGateway
+import com.srivani.booking.domain.TabPreview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -121,6 +123,7 @@ class PythonSheets(
     context: Context,
     private val executor: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     private val mockOrigin: String? = null,
+    private val defaultsJson: () -> String = { "{}" },
 ) :
     SheetsGateway {
     private val appContext = context.applicationContext
@@ -134,5 +137,21 @@ class PythonSheets(
             val o = arr.getJSONObject(i)
             Account(o.getString("username"), o.getString("password"))
         }
+    }
+
+    override suspend fun loadPilgrims(settingsJson: String, tab: String): TabPreview = withContext(executor) {
+        val py = python(appContext)
+        val config = py.getModule("srivani_android.runner").callAttr("merged_config_json", defaultsJson(), settingsJson).toString()
+        val text = py.getModule("srivani_android.bridge").callAttr("load_tab_preview", config, tab, 15, mockOrigin).toString()
+        val json = JSONObject(text)
+        if (json.has("error")) throw RemoteException(json.getString("error"))
+        val arr = json.getJSONArray("pilgrims")
+        TabPreview(
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Pilgrim(o.getString("name"), o.optInt("age"), o.getString("gender"), o.getString("id_proof_type"), o.getString("id_proof_number"))
+            },
+            if (json.isNull("upi_vpa")) null else json.getString("upi_vpa"),
+        )
     }
 }

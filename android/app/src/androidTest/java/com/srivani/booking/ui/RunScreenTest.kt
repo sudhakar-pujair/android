@@ -4,8 +4,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.performClick
 import com.srivani.booking.data.ThemeMode
+import com.srivani.booking.domain.Pilgrim
 import com.srivani.booking.domain.RunResult
 import com.srivani.booking.domain.RunSummary
 import com.srivani.booking.domain.RunUiState
@@ -73,5 +79,45 @@ class RunScreenTest {
         rule.onNodeWithText("Booked").assertExists()
         rule.onNodeWithText("Payment confirmed").assertExists()
         rule.onNodeWithText("something went wrong").assertExists()
+    }
+
+    @Test
+    fun pilgrimsCardShowsMaskedIdsAndUpiAndTogglesRevealThem() {
+        val pilgrims = listOf(Pilgrim("Asha", 34, "F", "Aadhaar", "123456789012"))
+        rule.setContent {
+            var form by remember { mutableStateOf(RunFormState(pilgrims = pilgrims, upi = "asha1@okbank")) }
+            AppTheme(ThemeMode.LIGHT) {
+                RunScreen(
+                    form,
+                    RunUiState(),
+                    RunActions(onShowAadhaar = { form = form.copy(showAadhaar = it) }, onShowUpi = { form = form.copy(showUpi = it) }),
+                )
+            }
+        }
+        rule.onNodeWithText("Tickets: 1").assertExists()
+        rule.onNodeWithText("Tickets").assertDoesNotExist()
+        rule.onNodeWithText("Asha · 34 · F · Aadhaar ********9012").assertExists()
+        rule.onNodeWithText("UPI: *****@okbank").assertExists()
+        // Switch order: Show UPI (Pilgrims card), Skip NTP, Show Aadhaar, Refresh quota, Parallel.
+        rule.onAllNodes(isToggleable())[2].performClick()
+        rule.onNodeWithText("Asha · 34 · F · Aadhaar 123456789012").assertExists()
+        rule.onAllNodes(isToggleable())[0].performClick()
+        rule.onNodeWithText("UPI: asha1@okbank").assertExists()
+    }
+
+    @Test
+    fun showAadhaarAndShowUpiRevealTheValues() {
+        val pilgrims = listOf(Pilgrim("Asha", 34, "F", "Aadhaar", "123456789012"))
+        rule.setContent {
+            AppTheme(ThemeMode.LIGHT) {
+                RunScreen(
+                    RunFormState(pilgrims = pilgrims, upi = "asha1@okbank", showAadhaar = true, showUpi = true),
+                    RunUiState(),
+                    RunActions(),
+                )
+            }
+        }
+        rule.onNodeWithText("Asha · 34 · F · Aadhaar 123456789012").assertExists()
+        rule.onNodeWithText("UPI: asha1@okbank").assertExists()
     }
 }

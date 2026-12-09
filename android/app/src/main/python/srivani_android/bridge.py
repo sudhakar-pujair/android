@@ -74,13 +74,8 @@ def _tab_rows(config_json: str, tab: str, timeout: float) -> list[list[str]]:
     return _run(_rows_for(url, timeout))
 
 
-def load_pilgrims(config_json: str, tab: str, timeout: float = 15) -> str:
-    """``{"pilgrims": [...]}`` for a booking tab, shaped like ``/api/pilgrims``."""
-    try:
-        pilgrims = sheet_source.parse_pilgrims(_tab_rows(config_json, tab, timeout))
-    except SheetError as exc:
-        return _error(exc)
-    out = [
+def _pilgrims_json(rows: list[list[str]]) -> list[dict[str, Any]]:
+    return [
         {
             "name": p["name"],
             "age": p["age"],
@@ -88,8 +83,18 @@ def load_pilgrims(config_json: str, tab: str, timeout: float = 15) -> str:
             "id_proof_type": PROOF_LABEL.get(p["id_proof_type"], str(p["id_proof_type"])),
             "id_proof_number": p["id_proof_number"],
         }
-        for p in pilgrims
+        for p in sheet_source.parse_pilgrims(rows)
     ]
+
+
+def load_pilgrims(config_json: str, tab: str, timeout: float = 15, mock_origin: Optional[str] = None) -> str:
+    """``{"pilgrims": [...]}`` for a booking tab, shaped like ``/api/pilgrims``."""
+    try:
+        with _mock_origin(mock_origin):
+            rows = _tab_rows(config_json, tab, timeout)
+        out = _pilgrims_json(rows)
+    except SheetError as exc:
+        return _error(exc)
     return json.dumps({"pilgrims": out}, ensure_ascii=False)
 
 
@@ -102,10 +107,22 @@ def extract_upi(rows: list[list[str]]) -> Any:
     return None
 
 
-def load_upi(config_json: str, tab: str, timeout: float = 15) -> str:
+def load_upi(config_json: str, tab: str, timeout: float = 15, mock_origin: Optional[str] = None) -> str:
     """``{"upi_vpa": str|null}`` for a booking tab, shaped like ``/api/upi``."""
     try:
-        rows = _tab_rows(config_json, tab, timeout)
+        with _mock_origin(mock_origin):
+            rows = _tab_rows(config_json, tab, timeout)
     except SheetError as exc:
         return _error(exc)
     return json.dumps({"upi_vpa": extract_upi(rows)}, ensure_ascii=False)
+
+
+def load_tab_preview(config_json: str, tab: str, timeout: float = 15, mock_origin: Optional[str] = None) -> str:
+    """``{"pilgrims": [...], "upi_vpa": str|null}`` from a single sheet fetch."""
+    try:
+        with _mock_origin(mock_origin):
+            rows = _tab_rows(config_json, tab, timeout)
+        out = _pilgrims_json(rows)
+    except SheetError as exc:
+        return _error(exc)
+    return json.dumps({"pilgrims": out, "upi_vpa": extract_upi(rows)}, ensure_ascii=False)

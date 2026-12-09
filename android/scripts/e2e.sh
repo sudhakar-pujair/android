@@ -32,7 +32,7 @@ EMU_PID=""
 STARTED_EMU=0
 RC=1
 # Number of tests in the e2e package (later features bump this).
-EXPECTED_TESTS="${EXPECTED_TESTS:-2}"
+EXPECTED_TESTS="${EXPECTED_TESTS:-3}"
 
 log() { printf '[e2e] %s\n' "$*"; }
 

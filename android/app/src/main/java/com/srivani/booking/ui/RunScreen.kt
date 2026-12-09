@@ -24,7 +24,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.srivani.booking.domain.Pilgrim
 import com.srivani.booking.domain.RunUiState
+import com.srivani.booking.domain.maskId
+import com.srivani.booking.domain.maskUpi
+
+/** Load state of the pilgrims/UPI preview. */
+sealed interface PreviewState {
+    data object Idle : PreviewState
+    data object Loading : PreviewState
+    data class Error(val message: String) : PreviewState
+}
 
 /** Everything the Run screen shows and edits. */
 data class RunFormState(
@@ -33,7 +43,10 @@ data class RunFormState(
     val tab: String = "",
     val tabs: List<String> = emptyList(),
     val gateway: String = "UNION",
-    val tickets: String = "0",
+    val pilgrims: List<Pilgrim> = emptyList(),
+    val upi: String? = null,
+    val showUpi: Boolean = false,
+    val preview: PreviewState = PreviewState.Idle,
     val noNtp: Boolean = false,
     val showAadhaar: Boolean = false,
     val quotaRefresh: Boolean = true,
@@ -48,7 +61,8 @@ class RunActions(
     val onLoadUsernames: () -> Unit = {},
     val onTab: (String) -> Unit = {},
     val onGateway: (String) -> Unit = {},
-    val onTickets: (String) -> Unit = {},
+    val onShowUpi: (Boolean) -> Unit = {},
+    val onRefreshPreview: () -> Unit = {},
     val onNoNtp: (Boolean) -> Unit = {},
     val onShowAadhaar: (Boolean) -> Unit = {},
     val onQuotaRefresh: (Boolean) -> Unit = {},
@@ -82,10 +96,7 @@ fun RunScreen(form: RunFormState, run: RunUiState, actions: RunActions, modifier
             Text("Bank")
             Picker(form.gateway, listOf("UNION", "ICICI", "HDFC"), form.gateway, enabled = !locked, onPick = actions.onGateway)
         }
-        OutlinedTextField(
-            form.tickets, actions.onTickets, Modifier.fillMaxWidth(),
-            label = { Text("Tickets") }, singleLine = true, enabled = !locked,
-        )
+        PilgrimsCard(form, locked, actions)
         ToggleRow("Skip NTP clock sync", form.noNtp, !locked, actions.onNoNtp)
         ToggleRow("Show Aadhaar numbers", form.showAadhaar, !locked, actions.onShowAadhaar)
         ToggleRow("Refresh quota while waiting", form.quotaRefresh, !locked, actions.onQuotaRefresh)
@@ -102,6 +113,37 @@ fun RunScreen(form: RunFormState, run: RunUiState, actions: RunActions, modifier
 
         StatusCard(run)
         ResultCard(run)
+    }
+}
+
+@Composable
+private fun PilgrimsCard(form: RunFormState, locked: Boolean, actions: RunActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Pilgrims", style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = actions.onRefreshPreview, enabled = !locked && form.preview != PreviewState.Loading) { Text("Refresh") }
+            }
+            Text("Tickets: ${form.pilgrims.size}")
+            when (val p = form.preview) {
+                PreviewState.Loading -> Text("Loading pilgrims...")
+                is PreviewState.Error -> Text(p.message, color = MaterialTheme.colorScheme.error)
+                PreviewState.Idle -> {}
+            }
+            for (p in form.pilgrims) {
+                val id = if (form.showAadhaar) p.idProofNumber else maskId(p.idProofNumber)
+                Text("${p.name} · ${p.age} · ${p.gender} · ${p.idProofType} $id")
+            }
+            form.upi?.let { upi ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("UPI: ${if (form.showUpi) upi else maskUpi(upi)}")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Show UPI", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = form.showUpi, onCheckedChange = actions.onShowUpi)
+                    }
+                }
+            }
+        }
     }
 }
 

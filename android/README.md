@@ -84,7 +84,12 @@ install. Android may show a Play Protect warning for an app not from the Play St
 On **Run**:
 
 1. Type the username or tap **Load usernames** (non-locked names from the reservation web app),
-   pick the tab, bank (UNION / ICICI / HDFC) and the number of tickets for the Login Details row.
+   pick the tab and the bank (UNION / ICICI / HDFC). There is no tickets field: the **Pilgrims**
+   card loads the tab's pilgrims from the sheet (also on tab change and **Refresh**), shows
+   `Tickets: N` (N = number of pilgrims, recorded in the Login Details row) and one line per pilgrim.
+   IDs are masked unless **Show Aadhaar numbers** is on; the UPI ID is masked (`***@okbank`)
+   unless **Show UPI** is on. If the sheet cannot be read the card shows the error and tickets is 0;
+   Start stays available because the engine reads the sheet itself.
 2. **Log in** reserves the username through the web app (when configured) and logs in to TTD.
    The password comes from the Usernames sheet; it is handed to the engine in memory and is never
    saved by the app. The TTD session (token and cookies) is kept only in

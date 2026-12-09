@@ -13,7 +13,9 @@ import com.srivani.booking.domain.RunUiState
 import com.srivani.booking.domain.StartParams
 import com.srivani.booking.service.BatteryOptimization
 import com.srivani.booking.service.RunService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -96,10 +98,40 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             g.settingsRepo.settings.collect { raw ->
                 val tabs = raw.withDefaults(g.defaultsJson).tabs?.keys?.toList().orEmpty()
+                val before = _form.value.tab
                 _form.update { it.copy(tabs = tabs, tab = it.tab.takeIf { t -> t in tabs } ?: tabs.firstOrNull().orEmpty()) }
+                if (_form.value.tab != before || _form.value.preview == PreviewState.Idle) refreshPreview()
             }
         }
         refreshSession()
+    }
+
+    fun selectTab(tab: String) {
+        _form.update { it.copy(tab = tab) }
+        refreshPreview()
+    }
+
+    private var previewJob: Job? = null
+
+    /** Load the pilgrims and UPI of the selected tab (the latest request wins). */
+    fun refreshPreview() {
+        val tab = _form.value.tab
+        previewJob?.cancel()
+        if (tab.isEmpty()) {
+            _form.update { it.copy(pilgrims = emptyList(), upi = null, preview = PreviewState.Idle) }
+            return
+        }
+        previewJob = viewModelScope.launch {
+            _form.update { it.copy(preview = PreviewState.Loading) }
+            try {
+                val p = c.loadPreview(tab)
+                _form.update { it.copy(pilgrims = p.pilgrims, upi = p.upi, preview = PreviewState.Idle) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _form.update { it.copy(pilgrims = emptyList(), upi = null, preview = PreviewState.Error(e.message ?: "Could not load pilgrims")) }
+            }
+        }
     }
 
     fun refreshSession() {
@@ -159,11 +191,6 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
 
     fun start() {
         val f = _form.value
-        val tickets = f.tickets.trim().toIntOrNull()
-        if (tickets == null || tickets < 0 || tickets > 99) {
-            _form.update { it.copy(message = "Tickets must be a number from 0 to 99") }
-            return
-        }
         viewModelScope.launch {
             _form.update { it.copy(busy = true, message = null) }
             val r = c.start(
@@ -175,7 +202,7 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
                     gateway = f.gateway,
                     quotaRefresh = f.quotaRefresh,
                     continueParallel = f.continueParallel,
-                    tickets = tickets,
+                    tickets = f.pilgrims.size,
                 ),
             )
             if (r.ok) RunService.start(getApplication())

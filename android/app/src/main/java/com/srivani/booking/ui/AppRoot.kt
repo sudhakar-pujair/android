@@ -71,9 +71,10 @@ fun AppRoot() {
                             RunActions(
                                 onUsername = { v -> runVm.edit { it.copy(username = v) } },
                                 onLoadUsernames = runVm::loadUsernames,
-                                onTab = { v -> runVm.edit { it.copy(tab = v) } },
+                                onTab = runVm::selectTab,
                                 onGateway = { v -> runVm.edit { it.copy(gateway = v) } },
-                                onTickets = { v -> runVm.edit { it.copy(tickets = v) } },
+                                onShowUpi = { v -> runVm.edit { it.copy(showUpi = v) } },
+                                onRefreshPreview = runVm::refreshPreview,
                                 onNoNtp = { v -> runVm.edit { it.copy(noNtp = v) } },
                                 onShowAadhaar = { v -> runVm.edit { it.copy(showAadhaar = v) } },
                                 onQuotaRefresh = { v -> runVm.edit { it.copy(quotaRefresh = v) } },

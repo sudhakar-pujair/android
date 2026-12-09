@@ -60,7 +60,15 @@ private class FakeLoginDetails : LoginDetails {
 }
 
 private class FakeSheets(val accounts: List<Account>) : SheetsGateway {
+    var preview = TabPreview(listOf(Pilgrim("Asha", 34, "F", "Aadhaar", "123456789012")), "a@okbank")
+    var previewError: Exception? = null
+    val previewCalls = mutableListOf<Pair<String, String>>()
     override suspend fun loadUsernames(docId: String) = accounts
+    override suspend fun loadPilgrims(settingsJson: String, tab: String): TabPreview {
+        previewCalls += settingsJson to tab
+        previewError?.let { throw it }
+        return preview
+    }
 }
 
 /** Engine that plays a scripted transcript, optionally waiting for a gate (to test Stop). */
@@ -123,11 +131,12 @@ class RunControllerTest {
     private fun controller(
         accounts: List<Account> = listOf(Account("a@x.com", PASSWORD)),
         eng: Engine = engine,
+        sheets: SheetsGateway = FakeSheets(accounts),
     ) = RunController(
         engine = eng,
         appsScript = appsScript,
         loginDetails = details,
-        sheets = FakeSheets(accounts),
+        sheets = sheets,
         sessionStorage = storage,
         settings = { settings },
         runLogs = RunLogStore(logRoot),
@@ -135,6 +144,36 @@ class RunControllerTest {
         scope = scope,
         hostname = { "pixel-8" },
     )
+
+    @Test
+    fun loadPreviewReturnsThePilgrimsOfAKnownTabWithoutTouchingTheEngine() = runBlocking {
+        val sheets = FakeSheets(emptyList())
+        val p = controller(sheets = sheets).loadPreview("A1")
+        assertEquals("Asha", p.pilgrims.single().name)
+        assertEquals("a@okbank", p.upi)
+        assertEquals("A1", sheets.previewCalls.single().second)
+        assertTrue(engine.requests.isEmpty())
+    }
+
+    @Test
+    fun loadPreviewRejectsAnUnknownTabAndPropagatesGatewayFailures() = runBlocking {
+        val sheets = FakeSheets(emptyList())
+        val c = controller(sheets = sheets)
+        try {
+            c.loadPreview("ZZ")
+            org.junit.Assert.fail("expected failure")
+        } catch (e: IllegalArgumentException) {
+            assertEquals("invalid tab: 'ZZ'", e.message)
+        }
+        assertTrue(sheets.previewCalls.isEmpty())
+        sheets.previewError = java.io.IOException("sheet down")
+        try {
+            c.loadPreview("A1")
+            org.junit.Assert.fail("expected failure")
+        } catch (e: java.io.IOException) {
+            assertEquals("sheet down", e.message)
+        }
+    }
 
     private val params = StartParams(username = "a@x.com", tab = "A1", tickets = 2)
 

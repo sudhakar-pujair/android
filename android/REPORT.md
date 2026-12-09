@@ -33,7 +33,7 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
 | Chrome launch and CDP payment observer (`chrome.js`, `cdp.py`) | Replaced by the WebView checkout screen. UNION / ICICI payment completion is not observed (see Limitations in README). |
 | Clear attempt marker (`POST /api/attempt/clear`) | Not ported. Before each run the app moves leftover attempt/payment markers to `<noBackupFilesDir>/engine/attempt/` and `.../engine/payment/` (port of the dashboard's `archiveMarkers`), so no manual clear is needed. |
 | Log clear endpoints (`DELETE /api/logs/:kind`) | Not ported. Saved transcripts can be opened and deleted one at a time on the Logs screen. Engine debug logs (`debug/run-*.log`) and payment captures stay in private app storage and are not shown. |
-| Pilgrims and UPI preview (`/api/pilgrims/:branch`, `/api/upi/:branch`) | Python functions exist (`bridge.load_pilgrims`, `bridge.load_upi`) but there is no screen for them; Tickets is a manual field on the Run screen. |
+| Pilgrims and UPI preview (`/api/pilgrims/:branch`, `/api/upi/:branch`) | Ported: the Run screen's Pilgrims card (one sheet fetch via `bridge.load_tab_preview`), masked IDs and UPI like the dashboard, read-only `Tickets: N` = pilgrim count. |
 | `/api/hostname` | The Login Details row uses the phone model (`Build.MODEL`) as hostname. |
 | Usernames list, lock / unlock / booked, Login Details append, session, keep-alive, start / stop, run summary | Ported to Kotlin (`AppsScriptClient`, `LoginDetailsClient`, `RunController`, `SessionKeepAlive`, `RunSummary`). `RunSummary` is checked against golden output of `dashboard/server/src/runSummary.js` for 16 fixture transcripts. |
 

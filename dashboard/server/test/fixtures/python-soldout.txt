@@ -1,0 +1,28 @@
+[01] 14:02:18.373 Loading booking data from the configured Google Sheet (CSV)...
+     -> Loaded 1 pilgrim(s) from the sheet.
+09-Dec-2026: 1 pilgrims; slot null (id=31); donation INR 10000; Darshan INR 500; total INR 10500.
+     -> Reporting Time (slotName) Auto — will read slottime from the website.
+Pilgrims to be submitted (1):
+  #  Name                     Age  Gender  ID Proof   ID Number   
+  -- ------------------------ ---  ------- ---------- ------------
+  1  E2E Pilgrim               30  Male    Aadhaar    ********9012
+[02] 14:02:18.430 Logging in as e2e.user@example.com (POST /v1/authenticate)...
+     -> Login OK. Authenticated as userId U1.
+     -> User context loaded (/user/getUserContext).
+[03] 14:02:18.442 Checking for previous markers (srivani-attempt.json, srivani-payment.json)...
+     -> srivani-attempt.json: not present.
+     -> srivani-payment.json: not present.
+     -> No previous markers; starting clean.
+[04] 14:02:18.442 [prep 1/8] Account profile (/common/getUserDetail)...
+     -> Profile matches the authenticated account.
+[05] 14:02:18.443 [prep 2/8] Donor flag (/common/isDonorFlag)...
+     -> Donor flag fetched.
+[06] 14:02:18.444 [prep 3/8] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...
+----------------------------------------------------------------------------------------------------------------------------------------------
+Available Quota for 09-Dec-2026 (Current Day): 0 | Quota Release Time: 13:52:18 | Reporting Time: 04:00 PM | Payment Pending: 0 | Success: 500
+----------------------------------------------------------------------------------------------------------------------------------------------
+     -> Reporting Time (slotName) noted from quota summary: 04:00 PM
+     -> Amounts OK: donation INR 10000 in [10000,49999]; price INR 500/person.
+     -> WARNING: Today's released quota appears exhausted (success=500, released=500, pending=0, quotaCount=0, release=13:52:18 IST passed).
+STOPPED: Today's SRIVANI quota is already sold out (success=500/500, pending=0). Start before quotaReleaseTime on the next booking day.
+API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138430.json (5 requests; 0 payment candidates).

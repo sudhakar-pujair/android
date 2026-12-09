@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test test"
+    "test": "node --test test",
+    "test:e2e": "node test/e2e.pythonEngine.mjs"
   },
   "dependencies": {
     "cookie-session": "^2",

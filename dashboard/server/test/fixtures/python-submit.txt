@@ -1,0 +1,78 @@
+[01] 14:02:18.558 Loading booking data from the configured Google Sheet (CSV)...
+     -> Loaded 1 pilgrim(s) from the sheet.
+09-Dec-2026: 1 pilgrims; slot null (id=31); donation INR 10000; Darshan INR 500; total INR 10500.
+     -> Reporting Time (slotName) Auto — will read slottime from the website.
+Pilgrims to be submitted (1):
+  #  Name                     Age  Gender  ID Proof   ID Number   
+  -- ------------------------ ---  ------- ---------- ------------
+  1  E2E Pilgrim               30  Male    Aadhaar    ********9012
+[02] 14:02:18.594 Logging in as e2e.user@example.com (POST /v1/authenticate)...
+     -> Login OK. Authenticated as userId U1.
+     -> User context loaded (/user/getUserContext).
+[03] 14:02:18.605 Checking for previous markers (srivani-attempt.json, srivani-payment.json)...
+     -> srivani-attempt.json: not present.
+     -> srivani-payment.json: not present.
+     -> No previous markers; starting clean.
+[04] 14:02:18.605 [prep 1/8] Account profile (/common/getUserDetail)...
+     -> Profile matches the authenticated account.
+[05] 14:02:18.606 [prep 2/8] Donor flag (/common/isDonorFlag)...
+     -> Donor flag fetched.
+[06] 14:02:18.607 [prep 3/8] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...
+-----------------------------------------------------------------------------------------------------------------------------------------------
+Available Quota for 09-Dec-2026 (Current Day): 10 | Quota Release Time: 14:02:26 | Reporting Time: 04:00 PM | Payment Pending: 0 | Success: 100
+-----------------------------------------------------------------------------------------------------------------------------------------------
+     -> Reporting Time (slotName) noted from quota summary: 04:00 PM
+     -> Amounts OK: donation INR 10000 in [10000,49999]; price INR 500/person.
+[07] 14:02:18.608 [prep 4/8] Trusts and sub-trusts (/eDonation/trustsandsubtrusts)...
+     -> Trust list fetched.
+[08] 14:02:18.609 [prep 5/8] Donation entitlement (/dms/getnoOfPersons/10000)...
+     -> Donation entitles 1 person(s); requested 1.
+[09] 14:02:18.609 [prep 6/8] Validate amount (/dms/validateAmount)...
+     -> Amount accepted.
+[10] 14:02:18.611 [prep 7/8] Link status (/common/getlinkstatus)...
+     -> Link status fetched.
+[11] 14:02:18.611 [prep 8/8] Fetching payment gateways (GET /common/banks)...
+     -> UNION gateway selected (pgId=1, from TTD).
+[12] 14:02:18.612 Measuring clock offset against TTD booking server (127.0.0.1:51894)...
+     -> TTD server clock offset -106 ms from 10 HTTP Date response(s) (±494 ms) (read-only; system clock unchanged).
+[13] 14:02:18.612 Preparation complete. Only /dms/continue and booking remain after the timer.
+     -> TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).
+     -> Release time 14:02:26 IST (server clock). /dms/continue lead replaced (0 ms -> +388 ms local = offset -106 ms + uncertainty 494 ms + lead 0 ms) -> fires at 14:02:25.612 local IST, no later than 14:02:26.000 on TTD's clock (system clock unchanged).
+     -> 120 s to release: fetching live quota snapshot from server...
+-----------------------------------------------------------------------------------------------------------------------------------------------
+Available Quota for 09-Dec-2026 (Current Day): 10 | Quota Release Time: 14:02:26 | Reporting Time: 04:00 PM | Payment Pending: 0 | Success: 100
+-----------------------------------------------------------------------------------------------------------------------------------------------
+     Remaining Time 00:00:06 (release 14:02:26 IST)
+     Remaining Time 00:00:05 (release 14:02:26 IST)
+     Remaining Time 00:00:04 (release 14:02:26 IST)
+     Remaining Time 00:00:03 (release 14:02:26 IST)
+     Remaining Time 00:00:02 (release 14:02:26 IST)
+     Remaining Time 00:00:01 (release 14:02:26 IST)
+     Remaining Time 00:00:00 (release 14:02:26 IST)
+     -> Reporting Time (slotName) cached from quota summary: 04:00 PM — not delaying /dms/continue.
+[14] 14:02:25.613 Racing 2 concurrent /dms/continue requests (no per-request timeout)...
+[15] 14:02:25.617 /dms/continue racer 2 WON in 3 ms.
+[16] 14:02:25.618 Starting POST /dms/srivaniCurrentDayDarshanBooking (attempt 1; local IST)...
+     -> Booking POST sent 0.80 ms after the nonce arrived.
+     -> Quota-open gap: /dms/continue first succeeded 488 ms EARLY (backend opened before the published time) vs published 14:02:26 IST (release -488 ms, TTD clock; measured after the response, so it includes ~1 network RTT — the true open is a bit earlier than shown). Tune continue_lead_ms from this over several runs.
+[17] 14:02:25.619 POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 200; elapsed 1.6 ms (local IST).
+     -> Booking response received; attempt marker: srivani-attempt.json.
+---------------------------------------------------------------
+
+BOOKING RESPONSE (srivani-response):
+
+{
+  "orderId": "ORD-E2E-1",
+  "darshanBookingPilgrimList": []
+}
+
+---------------------------------------------------------------
+Order ID: ORD-E2E-1
+[18] 14:02:25.620 Reading pilgrim details confirmed by the server...
+Server response did not contain a recognizable pilgrim list.
+Review the BOOKING RESPONSE printed above for the exact fields TTD returned.
+Booking request accepted by TTD. Payment is NOT yet done.
+[19] 14:02:25.620 Automatic payment initiation disabled. Continue via your TTD account.
+Review the existing order in your TTD account: http://127.0.0.1:51894/#/devotee-dashboard/dashboard
+Payment completion was not observed. Finish payment and confirm the order in TTD history.
+API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates).

@@ -377,3 +377,48 @@ test('remaining time follows the countdown, then is N/A once the release has pas
   feed(b, 'Remaining Time N/A (server did not report a quota release time); not waiting.');
   assert.equal(b.snapshot().remaining, 'N/A');
 });
+// ---- real Python engine transcripts (captured from the mocked e2e run) ----
+const FIXTURES = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures');
+function summarizeFixture(name, code) {
+  const s = new RunSummary();
+  s.start();
+  for (const line of fs.readFileSync(path.join(FIXTURES, name), 'utf8').split('\n')) s.feed(line);
+  s.finish(code);
+  return s.snapshot();
+}
+test('python engine: sold-out preview stops at Release with the quota banner parsed', () => {
+  const snap = summarizeFixture('python-soldout.txt', 2);
+  assert.equal(snap.username, 'e2e.user@example.com');
+  assert.equal(snap.quota.available, '0');
+  assert.equal(snap.quota.success, '500');
+  assert.equal(snap.quota.reporting, '04:00 PM');
+  assert.deepEqual(snap.steps.map((s) => s.status), ['done', 'done', 'done', 'failed', 'skipped', 'skipped', 'skipped']);
+  assert.equal(snap.result.status, 'failed');
+  assert.match(snap.result.message, /sold out/);
+});
+test('python engine: mocked --submit run fills quota, offset, bank, release, reserve and book steps', () => {
+  const snap = summarizeFixture('python-submit.txt', 0);
+  assert.equal(snap.quota.available, '10');
+  assert.equal(snap.bank.name, 'UNION');
+  assert.equal(snap.clockOffsetMs, -106);
+  assert.equal(snap.quotaOpenGapMs, -488);
+  assert.equal(snap.orderId, 'ORD-E2E-1');
+  assert.equal(snap.steps.find((s) => s.id === 'account').status, 'done');
+  assert.equal(snap.steps.find((s) => s.id === 'release').status, 'done');
+  assert.equal(snap.steps.find((s) => s.id === 'reserve').detail, 'Won in 3 ms');
+  assert.equal(snap.steps.find((s) => s.id === 'book').status, 'done');
+  assert.equal(snap.result.status, 'pending');
+  assert.equal(snap.remaining, 'N/A');
+});
+test('python engine: prep step count and wording variants', () => {
+  const s = new RunSummary();
+  s.start();
+  s.feed('[04] 14:02:18.605 [prep 1/8] Account profile (/common/getUserDetail)...');
+  assert.equal(s.snapshot().steps[1].status, 'active');
+  s.feed('[06] 14:02:18.607 [prep 3/8] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...');
+  assert.equal(s.snapshot().steps[2].status, 'active');
+  s.feed('     -> TTD server clock offset refined to +12 ms (±30 ms). x');
+  assert.equal(s.snapshot().clockOffsetMs, 12);
+  s.feed('     -> 120 s to release: fetching live quota snapshot from server...');
+  assert.equal(s.snapshot().remaining, 'N/A');
+});

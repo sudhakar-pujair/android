@@ -1,0 +1,359 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": null,
+  "userId": null,
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": null,
+   "releaseTime": null,
+   "reporting": null,
+   "pending": null,
+   "success": null
+  },
+  "clockOffsetMs": null,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": "N/A",
+  "latest": "/dms/continue racer 2: TTD rate limit hit",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "Starting"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "failed",
+    "detail": "Too many hits. Please try after some time."
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "failed",
+   "title": "Could not reserve a slot",
+   "message": "TTD says: \"Too many hits. Please try after some time.\". No booking was sent.",
+   "ttdMessage": "Too many hits. Please try after some time."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "/dms/continue racer 2: TTD rate limit hit",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "Too many hits. Please try after some time."
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"Too many hits. Please try after some time.\". No booking was sent.",
+    "ttdMessage": "Too many hits. Please try after some time."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "/dms/continue racer 2: TTD rate limit hit",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "Too many hits. Please try after some time."
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"Too many hits. Please try after some time.\". No booking was sent.",
+    "ttdMessage": "Too many hits. Please try after some time."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "/dms/continue racer 2: TTD rate limit hit",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "Too many hits. Please try after some time."
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"Too many hits. Please try after some time.\". No booking was sent.",
+    "ttdMessage": "Too many hits. Please try after some time."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "/dms/continue racer 2: TTD rate limit hit",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "Too many hits. Please try after some time."
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"Too many hits. Please try after some time.\". No booking was sent.",
+    "ttdMessage": "Too many hits. Please try after some time."
+   }
+  }
+ }
+}

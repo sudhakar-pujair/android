@@ -1,0 +1,374 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": "anand091987@gmail.com",
+  "userId": "12998786",
+  "bank": {
+   "name": "ICICI",
+   "pgId": 11
+  },
+  "orderId": null,
+  "quota": {
+   "available": "0",
+   "releaseTime": "09:03:00",
+   "reporting": null,
+   "pending": "0",
+   "success": "691"
+  },
+  "clockOffsetMs": 5,
+  "quotaOpenGapMs": 23565727,
+  "countdown": null,
+  "remaining": "N/A",
+  "latest": "Terminal outcome reached; markers archived to log.",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "userId 12998786"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": "Profile matches"
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": "0 available · release 09:03:00"
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "done",
+    "detail": "Already open"
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "done",
+    "detail": "Won in 182 ms"
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "failed",
+    "detail": "Rejected"
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "failed",
+   "title": "Booking not completed",
+   "message": "TTD says: \"Cannot book as quota exceeded\". No payment was started.",
+   "ttdMessage": "Cannot book as quota exceeded"
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Terminal outcome reached; markers archived to log.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "Rejected"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Booking not completed",
+    "message": "TTD says: \"Cannot book as quota exceeded\". No payment was started.",
+    "ttdMessage": "Cannot book as quota exceeded"
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Terminal outcome reached; markers archived to log.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "Rejected"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Booking not completed",
+    "message": "TTD says: \"Cannot book as quota exceeded\". No payment was started.",
+    "ttdMessage": "Cannot book as quota exceeded"
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Terminal outcome reached; markers archived to log.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "Rejected"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Booking not completed",
+    "message": "TTD says: \"Cannot book as quota exceeded\". No payment was started.",
+    "ttdMessage": "Cannot book as quota exceeded"
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Terminal outcome reached; markers archived to log.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "Rejected"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Booking not completed",
+    "message": "TTD says: \"Cannot book as quota exceeded\". No payment was started.",
+    "ttdMessage": "Cannot book as quota exceeded"
+   }
+  }
+ }
+}

@@ -1,0 +1,354 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": null,
+  "userId": null,
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": null,
+   "releaseTime": null,
+   "reporting": null,
+   "pending": null,
+   "success": null
+  },
+  "clockOffsetMs": null,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": null,
+  "latest": "POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 500; elapsed 987.4 ms (local IST).",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "Starting"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "failed",
+    "detail": "HTTP 500 · 987 ms"
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "uncertain",
+   "title": "Result unknown. Check TTD history",
+   "message": "Booking result is unknown. Check TTD transaction history before retrying."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 500; elapsed 987.4 ms (local IST).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "HTTP 500 · 987 ms"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "uncertain",
+    "title": "Result unknown. Check TTD history",
+    "message": "Booking result is unknown. Check TTD transaction history before retrying."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 500; elapsed 987.4 ms (local IST).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "HTTP 500 · 987 ms"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "uncertain",
+    "title": "Result unknown. Check TTD history",
+    "message": "Booking result is unknown. Check TTD transaction history before retrying."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 500; elapsed 987.4 ms (local IST).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "HTTP 500 · 987 ms"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "uncertain",
+    "title": "Result unknown. Check TTD history",
+    "message": "Booking result is unknown. Check TTD transaction history before retrying."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 500; elapsed 987.4 ms (local IST).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "failed",
+     "detail": "HTTP 500 · 987 ms"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "uncertain",
+    "title": "Result unknown. Check TTD history",
+    "message": "Booking result is unknown. Check TTD transaction history before retrying."
+   }
+  }
+ }
+}

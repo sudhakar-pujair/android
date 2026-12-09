@@ -1,0 +1,369 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": "e2e.user@example.com",
+  "userId": null,
+  "bank": {
+   "name": "UNION",
+   "pgId": 1
+  },
+  "orderId": "ORD-E2E-1",
+  "quota": {
+   "available": "10",
+   "releaseTime": "14:02:26",
+   "reporting": "04:00 PM",
+   "pending": "0",
+   "success": "100"
+  },
+  "clockOffsetMs": -106,
+  "quotaOpenGapMs": -488,
+  "countdown": null,
+  "remaining": "N/A",
+  "latest": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates).",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "Signing in as e2e.user@example.com"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": "Profile matches"
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": "10 available · release 14:02:26"
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "done",
+    "detail": "Opens in 00:00:00"
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "done",
+    "detail": "Won in 3 ms"
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "done",
+    "detail": "Order ORD-E2E-1"
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "active",
+    "detail": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates)."
+   }
+  ],
+  "result": {
+   "status": "pending",
+   "title": "Payment not confirmed",
+   "message": "Payment completion was not observed. Finish the payment and confirm the order in TTD history."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": {
+    "name": "UNION",
+    "pgId": 1
+   },
+   "orderId": "ORD-E2E-1",
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "100"
+   },
+   "clockOffsetMs": -106,
+   "quotaOpenGapMs": -488,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Opens in 00:00:00"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 3 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order ORD-E2E-1"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "active",
+     "detail": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates)."
+    }
+   ],
+   "result": {
+    "status": "pending",
+    "title": "Payment not confirmed",
+    "message": "Payment completion was not observed. Finish the payment and confirm the order in TTD history."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": {
+    "name": "UNION",
+    "pgId": 1
+   },
+   "orderId": "ORD-E2E-1",
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "100"
+   },
+   "clockOffsetMs": -106,
+   "quotaOpenGapMs": -488,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Opens in 00:00:00"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 3 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order ORD-E2E-1"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "active",
+     "detail": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates)."
+    }
+   ],
+   "result": {
+    "status": "pending",
+    "title": "Payment not confirmed",
+    "message": "Payment completion was not observed. Finish the payment and confirm the order in TTD history."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": {
+    "name": "UNION",
+    "pgId": 1
+   },
+   "orderId": "ORD-E2E-1",
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "100"
+   },
+   "clockOffsetMs": -106,
+   "quotaOpenGapMs": -488,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Opens in 00:00:00"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 3 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order ORD-E2E-1"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "active",
+     "detail": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates)."
+    }
+   ],
+   "result": {
+    "status": "pending",
+    "title": "Payment not confirmed",
+    "message": "Payment completion was not observed. Finish the payment and confirm the order in TTD history."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": {
+    "name": "UNION",
+    "pgId": 1
+   },
+   "orderId": "ORD-E2E-1",
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "100"
+   },
+   "clockOffsetMs": -106,
+   "quotaOpenGapMs": -488,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Opens in 00:00:00"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 3 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order ORD-E2E-1"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "active",
+     "detail": "API capture saved: /tmp/logs/payment-api-captures/payment-api-capture-1796805138593.json (14 requests; 2 payment candidates)."
+    }
+   ],
+   "result": {
+    "status": "pending",
+    "title": "Payment not confirmed",
+    "message": "Payment completion was not observed. Finish the payment and confirm the order in TTD history."
+   }
+  }
+ }
+}

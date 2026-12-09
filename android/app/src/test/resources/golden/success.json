@@ -1,0 +1,369 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": "anand091987@gmail.com",
+  "userId": "12998786",
+  "bank": {
+   "name": "ICICI",
+   "pgId": 11
+  },
+  "orderId": "DNI123456",
+  "quota": {
+   "available": "0",
+   "releaseTime": "09:03:00",
+   "reporting": null,
+   "pending": "0",
+   "success": "691"
+  },
+  "clockOffsetMs": 5,
+  "quotaOpenGapMs": 23565727,
+  "countdown": null,
+  "remaining": "N/A",
+  "latest": "Payment completion observed. Darshan receipt remains independently unverified; review it in TTD transaction history.",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "userId 12998786"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": "Profile matches"
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": "0 available · release 09:03:00"
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "done",
+    "detail": "Already open"
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "done",
+    "detail": "Won in 182 ms"
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "done",
+    "detail": "Order DNI123456"
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "done",
+    "detail": "Payment completed"
+   }
+  ],
+  "result": {
+   "status": "success",
+   "title": "Payment completed",
+   "message": "Payment completion observed. The darshan receipt is not verified here; check TTD transaction history."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": "DNI123456",
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Payment completion observed. Darshan receipt remains independently unverified; review it in TTD transaction history.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order DNI123456"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "done",
+     "detail": "Payment completed"
+    }
+   ],
+   "result": {
+    "status": "success",
+    "title": "Payment completed",
+    "message": "Payment completion observed. The darshan receipt is not verified here; check TTD transaction history."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": "DNI123456",
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Payment completion observed. Darshan receipt remains independently unverified; review it in TTD transaction history.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order DNI123456"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "done",
+     "detail": "Payment completed"
+    }
+   ],
+   "result": {
+    "status": "success",
+    "title": "Payment completed",
+    "message": "Payment completion observed. The darshan receipt is not verified here; check TTD transaction history."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": "DNI123456",
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Payment completion observed. Darshan receipt remains independently unverified; review it in TTD transaction history.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order DNI123456"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "done",
+     "detail": "Payment completed"
+    }
+   ],
+   "result": {
+    "status": "success",
+    "title": "Payment completed",
+    "message": "Payment completion observed. The darshan receipt is not verified here; check TTD transaction history."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": "anand091987@gmail.com",
+   "userId": "12998786",
+   "bank": {
+    "name": "ICICI",
+    "pgId": 11
+   },
+   "orderId": "DNI123456",
+   "quota": {
+    "available": "0",
+    "releaseTime": "09:03:00",
+    "reporting": null,
+    "pending": "0",
+    "success": "691"
+   },
+   "clockOffsetMs": 5,
+   "quotaOpenGapMs": 23565727,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Payment completion observed. Darshan receipt remains independently unverified; review it in TTD transaction history.",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 12998786"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 09:03:00"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "done",
+     "detail": "Already open"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "done",
+     "detail": "Won in 182 ms"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "done",
+     "detail": "Order DNI123456"
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "done",
+     "detail": "Payment completed"
+    }
+   ],
+   "result": {
+    "status": "success",
+    "title": "Payment completed",
+    "message": "Payment completion observed. The darshan receipt is not verified here; check TTD transaction history."
+   }
+  }
+ }
+}

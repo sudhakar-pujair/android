@@ -1,0 +1,5 @@
+     -> Remaining Time N/A (server did not report a quota release time); checking Available Quota before booking.
+     -> Poll 2: quotaCount=0 (need 4).
+     -> Quota is available; will fire /dms/continue immediately.
+Scheduled /dms/continue start has already arrived; firing now.
+     -> 30 s to release: fetching live quota snapshot from server...

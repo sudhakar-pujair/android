@@ -1,0 +1,4 @@
+[16] 15:00:00.000 Starting POST /dms/srivaniCurrentDayDarshanBooking (attempt 1; local IST)...
+[17] 15:00:01.000 POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 500; elapsed 987.4 ms (local IST).
+UNKNOWN RESULT: Booking result is unknown. Check TTD transaction history before retrying.
+STOPPED: should not replace it

@@ -17,6 +17,13 @@ val syncEngine by tasks.registering(Sync::class) {
     into(engineStageDir)
 }
 
+val engineAssetsDir = layout.buildDirectory.dir("generated/engine-assets")
+// The engine's default config ships as an asset so the app can overlay its settings on it
+// (Chaquopy only packages the .py files staged above). Nothing is copied into the repo.
+val syncEngineConfig by tasks.registering(Sync::class) {
+    from("${rootDir}/../engine/srivani-config.json")
+    into(engineAssetsDir)
+}
 android {
     namespace = "com.srivani.booking"
     compileSdk = 35
@@ -45,6 +52,11 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(engineAssetsDir)
+        }
+    }
     buildFeatures {
         compose = true
     }
@@ -71,13 +83,20 @@ chaquopy {
 tasks.matching { Regex("merge.*PythonSources").matches(it.name) }
     .configureEach { dependsOn(syncEngine) }
 
+tasks.matching { Regex("merge.*Assets").matches(it.name) }
+    .configureEach { dependsOn(syncEngineConfig) }
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.security.crypto)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

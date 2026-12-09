@@ -1,0 +1,354 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": null,
+  "userId": null,
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": null,
+   "releaseTime": null,
+   "reporting": null,
+   "pending": null,
+   "success": null
+  },
+  "clockOffsetMs": null,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": null,
+  "latest": "",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "active",
+    "detail": "Starting"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "pending",
+    "detail": ""
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "pending",
+    "detail": ""
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "pending",
+    "detail": ""
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "pending",
+    "detail": ""
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "pending",
+    "detail": ""
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "pending",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "incomplete",
+   "title": "Incomplete",
+   "message": "This log has no final outcome."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "active",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "pending",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "pending",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "pending",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "pending",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "pending",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "pending",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "pending",
+    "title": "Run finished",
+    "message": "The run ended without a payment confirmation. Check TTD history."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run ended with an error",
+    "message": "The engine exited with code 2."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "stopped",
+    "title": "Run stopped",
+    "message": "The run was stopped before it finished."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "stopped",
+    "title": "Run stopped",
+    "message": "The run was stopped before it finished."
+   }
+  }
+ }
+}

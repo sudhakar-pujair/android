@@ -1,0 +1,354 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": "a@b.com",
+  "userId": null,
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": null,
+   "releaseTime": null,
+   "reporting": null,
+   "pending": null,
+   "success": null
+  },
+  "clockOffsetMs": null,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": null,
+  "latest": "Logging in as a@b.com (POST /v1/authenticate)...",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "failed",
+    "detail": "Signing in as a@b.com"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "failed",
+   "title": "Run stopped",
+   "message": "Login failed: bad credentials"
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "Logging in as a@b.com (POST /v1/authenticate)...",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Signing in as a@b.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Login failed: bad credentials"
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "Logging in as a@b.com (POST /v1/authenticate)...",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Signing in as a@b.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Login failed: bad credentials"
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "Logging in as a@b.com (POST /v1/authenticate)...",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Signing in as a@b.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Login failed: bad credentials"
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": null,
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "Logging in as a@b.com (POST /v1/authenticate)...",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "failed",
+     "detail": "Signing in as a@b.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Login failed: bad credentials"
+   }
+  }
+ }
+}

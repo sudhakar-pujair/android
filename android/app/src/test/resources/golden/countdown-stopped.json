@@ -1,0 +1,354 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": "a@b.com",
+  "userId": "7",
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": "10",
+   "releaseTime": "14:02:26",
+   "reporting": null,
+   "pending": "1",
+   "success": "100"
+  },
+  "clockOffsetMs": 12,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": "00:00:06",
+  "latest": "TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "userId 7"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": "Profile matches"
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": "10 available · release 14:02:26"
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "failed",
+    "detail": "Opens in 00:00:06"
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "stopped",
+   "title": "Run stopped",
+   "message": "Stopped before finishing. If an attempt file exists, check TTD history before another attempt."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": "7",
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": null,
+    "pending": "1",
+    "success": "100"
+   },
+   "clockOffsetMs": 12,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "00:00:06",
+   "latest": "TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 7"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": "Opens in 00:00:06"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "stopped",
+    "title": "Run stopped",
+    "message": "Stopped before finishing. If an attempt file exists, check TTD history before another attempt."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": "7",
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": null,
+    "pending": "1",
+    "success": "100"
+   },
+   "clockOffsetMs": 12,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "00:00:06",
+   "latest": "TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 7"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": "Opens in 00:00:06"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "stopped",
+    "title": "Run stopped",
+    "message": "Stopped before finishing. If an attempt file exists, check TTD history before another attempt."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": "7",
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": null,
+    "pending": "1",
+    "success": "100"
+   },
+   "clockOffsetMs": 12,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "00:00:06",
+   "latest": "TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 7"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": "Opens in 00:00:06"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "stopped",
+    "title": "Run stopped",
+    "message": "Stopped before finishing. If an attempt file exists, check TTD history before another attempt."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": "a@b.com",
+   "userId": "7",
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "10",
+    "releaseTime": "14:02:26",
+    "reporting": null,
+    "pending": "1",
+    "success": "100"
+   },
+   "clockOffsetMs": 12,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "00:00:06",
+   "latest": "TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "userId 7"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "10 available · release 14:02:26"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": "Opens in 00:00:06"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "stopped",
+    "title": "Run stopped",
+    "message": "Stopped before finishing. If an attempt file exists, check TTD history before another attempt."
+   }
+  }
+ }
+}

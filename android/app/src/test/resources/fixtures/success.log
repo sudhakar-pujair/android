@@ -1,0 +1,51 @@
+[01] 15:35:43.292 Loading booking data from the configured Google Sheet (CSV)...
+     -> Loaded 4 pilgrim(s) from the sheet.
+11-Nov-2026: 4 pilgrims; slot null (id=31); donation INR 40000; Darshan INR 2000; total INR 42000.
+Pilgrims to be submitted (4):
+  1  S RAJESWARI               57  Female  Aadhaar    669796461537
+[02] 15:35:44.165 Logging in as anand091987@gmail.com (POST /v1/authenticate)...
+     -> Login OK. Authenticated as userId 12998786.
+[03] 15:35:44.445 [prep 1/7] Account profile (/common/getUserDetail)...
+     -> Profile matches the authenticated account.
+[04] 15:35:44.664 [prep 2/7] Donor flag (/common/isDonorFlag)...
+     -> Donor flag fetched.
+[05] 15:35:44.731 [prep 3/7] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...
+---------------------------------------------------------------
+Available Quota (Current Day): 0 | Quota Release Time: 09:03:00 | Reporting Time: N/A | Payment Pending: 0 | Success: 691
+---------------------------------------------------------------
+     -> Amounts OK: donation INR 40000 in [10000,49999]; price INR 500/person.
+[10] 15:35:45.249 Fetching payment gateways (GET /common/banks)...
+     -> ICICI gateway selected (pgId=11, from TTD).
+[11] 15:35:45.299 Measuring clock offset via NTP (time.google.com)...
+     -> NTP clock offset +5 ms (read-only; system clock unchanged).
+[12] 15:35:45.353 Preparation complete. Only /dms/continue and booking remain after the timer.
+     -> DNS resolver warmed for: tirupatibalaji.ap.gov.in, docs.google.com, securegw.paytm.in.
+     -> TTD server time now: 15:35:45 IST. /dms/continue opens (TTD quotaReleaseTime): 09:03:00 IST — 06:32:45 ago (TTD clock).
+     -> Release time 09:03:00 IST (server clock). /dms/continue target: release -100 ms.
+     -> Scheduled /dms/continue start has already arrived (server clock). Proceeding now.
+[13] 15:35:45.370 Fetching fresh quota snapshot at release time...
+---------------------------------------------------------------
+Available Quota (Current Day): 0 | Quota Release Time: 09:03:00 | Reporting Time: N/A | Payment Pending: 0 | Success: 691
+---------------------------------------------------------------
+[14] 15:35:45.539 Racing 10 concurrent /dms/continue requests (per-request timeout 30s)...
+[15] 15:35:45.722 /dms/continue racer 1 WON in 182 ms.
+     -> Quota-open gap: /dms/continue first succeeded 23565727 ms late vs published 09:03:00 IST (release +23565727 ms, TTD clock; measured after the response, so it includes ~1 network RTT).
+[16] 15:35:45.726 Starting POST /dms/srivaniCurrentDayDarshanBooking (attempt 1; local IST)...
+[17] 15:35:45.943 POST /dms/srivaniCurrentDayDarshanBooking (attempt 1): response received, HTTP 200; elapsed 217.0 ms (local IST).
+     -> Booking response received; attempt marker: srivani-attempt.json.
+---------------------------------------------------------------
+
+BOOKING RESPONSE (srivani-response):
+
+{
+  "orderId": "DNI123456",
+  "amount": 42000
+}
+
+---------------------------------------------------------------
+Order ID: DNI123456
+[18] 15:36:00.000 Reading pilgrim details confirmed by the server...
+Booking request accepted by TTD. Payment is NOT yet done.
+[19] 15:36:01.000 Order created. Opening the browser for ICICI checkout...
+     -> https://pay.example.com/checkout?token=SECRET123
+Payment completion observed. Darshan receipt remains independently unverified; review it in TTD transaction history.

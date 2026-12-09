@@ -1,0 +1,359 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": null,
+  "userId": null,
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": "0",
+   "releaseTime": null,
+   "reporting": null,
+   "pending": null,
+   "success": null
+  },
+  "clockOffsetMs": null,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": "N/A",
+  "latest": "Poll 2: quotaCount=0 (need 4).",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "Starting"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": ""
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "active",
+    "detail": "Waiting for quota (0 available)"
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "failed",
+    "detail": "INTERNAL_ERROR"
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "failed",
+   "title": "Could not reserve a slot",
+   "message": "TTD says: \"INTERNAL_ERROR\". No booking was sent.",
+   "ttdMessage": "INTERNAL_ERROR"
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Poll 2: quotaCount=0 (need 4).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "active",
+     "detail": "Waiting for quota (0 available)"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "INTERNAL_ERROR"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"INTERNAL_ERROR\". No booking was sent.",
+    "ttdMessage": "INTERNAL_ERROR"
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Poll 2: quotaCount=0 (need 4).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "active",
+     "detail": "Waiting for quota (0 available)"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "INTERNAL_ERROR"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"INTERNAL_ERROR\". No booking was sent.",
+    "ttdMessage": "INTERNAL_ERROR"
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Poll 2: quotaCount=0 (need 4).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "active",
+     "detail": "Waiting for quota (0 available)"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "INTERNAL_ERROR"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"INTERNAL_ERROR\". No booking was sent.",
+    "ttdMessage": "INTERNAL_ERROR"
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": null,
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": null,
+    "reporting": null,
+    "pending": null,
+    "success": null
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": "N/A",
+   "latest": "Poll 2: quotaCount=0 (need 4).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Starting"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": ""
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "active",
+     "detail": "Waiting for quota (0 available)"
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "failed",
+     "detail": "INTERNAL_ERROR"
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Could not reserve a slot",
+    "message": "TTD says: \"INTERNAL_ERROR\". No booking was sent.",
+    "ttdMessage": "INTERNAL_ERROR"
+   }
+  }
+ }
+}

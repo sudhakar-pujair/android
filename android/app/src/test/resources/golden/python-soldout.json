@@ -1,0 +1,354 @@
+{
+ "log": {
+  "running": false,
+  "exitCode": null,
+  "startedAt": 0,
+  "username": "e2e.user@example.com",
+  "userId": null,
+  "bank": null,
+  "orderId": null,
+  "quota": {
+   "available": "0",
+   "releaseTime": "13:52:18",
+   "reporting": "04:00 PM",
+   "pending": "0",
+   "success": "500"
+  },
+  "clockOffsetMs": null,
+  "quotaOpenGapMs": null,
+  "countdown": null,
+  "remaining": null,
+  "latest": "WARNING: Today's released quota appears exhausted (success=500, released=500, pending=0, quotaCount=0, release=13:52:18 IST passed).",
+  "steps": [
+   {
+    "id": "signin",
+    "label": "Sign in",
+    "status": "done",
+    "detail": "Signing in as e2e.user@example.com"
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "status": "done",
+    "detail": "Profile matches"
+   },
+   {
+    "id": "quota",
+    "label": "Quota",
+    "status": "done",
+    "detail": "0 available · release 13:52:18"
+   },
+   {
+    "id": "release",
+    "label": "Release",
+    "status": "failed",
+    "detail": ""
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve slot",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "book",
+    "label": "Book",
+    "status": "skipped",
+    "detail": ""
+   },
+   {
+    "id": "payment",
+    "label": "Payment",
+    "status": "skipped",
+    "detail": ""
+   }
+  ],
+  "result": {
+   "status": "failed",
+   "title": "Run stopped",
+   "message": "Today's SRIVANI quota is already sold out (success=500/500, pending=0). Start before quotaReleaseTime on the next booking day."
+  }
+ },
+ "run": {
+  "0": {
+   "running": false,
+   "exitCode": 0,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "13:52:18",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "500"
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "WARNING: Today's released quota appears exhausted (success=500, released=500, pending=0, quotaCount=0, release=13:52:18 IST passed).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 13:52:18"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Today's SRIVANI quota is already sold out (success=500/500, pending=0). Start before quotaReleaseTime on the next booking day."
+   }
+  },
+  "2": {
+   "running": false,
+   "exitCode": 2,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "13:52:18",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "500"
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "WARNING: Today's released quota appears exhausted (success=500, released=500, pending=0, quotaCount=0, release=13:52:18 IST passed).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 13:52:18"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Today's SRIVANI quota is already sold out (success=500/500, pending=0). Start before quotaReleaseTime on the next booking day."
+   }
+  },
+  "130": {
+   "running": false,
+   "exitCode": 130,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "13:52:18",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "500"
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "WARNING: Today's released quota appears exhausted (success=500, released=500, pending=0, quotaCount=0, release=13:52:18 IST passed).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 13:52:18"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Today's SRIVANI quota is already sold out (success=500/500, pending=0). Start before quotaReleaseTime on the next booking day."
+   }
+  },
+  "null": {
+   "running": false,
+   "exitCode": null,
+   "startedAt": 1700000000000,
+   "username": "e2e.user@example.com",
+   "userId": null,
+   "bank": null,
+   "orderId": null,
+   "quota": {
+    "available": "0",
+    "releaseTime": "13:52:18",
+    "reporting": "04:00 PM",
+    "pending": "0",
+    "success": "500"
+   },
+   "clockOffsetMs": null,
+   "quotaOpenGapMs": null,
+   "countdown": null,
+   "remaining": null,
+   "latest": "WARNING: Today's released quota appears exhausted (success=500, released=500, pending=0, quotaCount=0, release=13:52:18 IST passed).",
+   "steps": [
+    {
+     "id": "signin",
+     "label": "Sign in",
+     "status": "done",
+     "detail": "Signing in as e2e.user@example.com"
+    },
+    {
+     "id": "account",
+     "label": "Account",
+     "status": "done",
+     "detail": "Profile matches"
+    },
+    {
+     "id": "quota",
+     "label": "Quota",
+     "status": "done",
+     "detail": "0 available · release 13:52:18"
+    },
+    {
+     "id": "release",
+     "label": "Release",
+     "status": "failed",
+     "detail": ""
+    },
+    {
+     "id": "reserve",
+     "label": "Reserve slot",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "book",
+     "label": "Book",
+     "status": "skipped",
+     "detail": ""
+    },
+    {
+     "id": "payment",
+     "label": "Payment",
+     "status": "skipped",
+     "detail": ""
+    }
+   ],
+   "result": {
+    "status": "failed",
+    "title": "Run stopped",
+    "message": "Today's SRIVANI quota is already sold out (success=500/500, pending=0). Start before quotaReleaseTime on the next booking day."
+   }
+  }
+ }
+}

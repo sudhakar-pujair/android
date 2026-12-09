@@ -1,0 +1,11 @@
+[14] 15:00:00.000 Racing 10 concurrent /dms/continue requests (per-request timeout 30s)...
+[15] 15:00:00.100 /dms/continue racer 2: TTD rate limit hit
+---------------------------------------------------------------
+
+TTD RATE LIMIT RESPONSE (srivani-response):
+
+Racer 1:
+{
+  "error": "Too many hits. Please try after some time."
+}
+---------------------------------------------------------------

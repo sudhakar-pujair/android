@@ -1,0 +1,15 @@
+[02] 15:00:00.000 Logging in as a@b.com (POST /v1/authenticate)...
+     -> Login OK. Authenticated as userId 7.
+[04] 14:02:18.605 [prep 1/8] Account profile (/common/getUserDetail)...
+     -> Profile matches the authenticated account.
+[06] 14:02:18.607 [prep 3/8] SRIVANI quota summary (/dms/darshansummarySrivaniCurrentDay)...
+---------------------------------------------------------------
+Available Quota for 09-Dec-2026 (Current Day): 10 | Quota Release Time: 14:02:26 | Reporting Time: N/A | Payment Pending: 1 | Success: 100
+---------------------------------------------------------------
+     -> TTD server clock offset refined to +12 ms (±30 ms). x
+[13] 14:02:18.612 Preparation complete. Only /dms/continue and booking remain after the timer.
+     -> TTD server time now: 14:02:18 IST. /dms/continue opens (TTD quotaReleaseTime): 14:02:26 IST — in 00:00:07 (TTD clock).
+     Remaining Time 00:00:07 (release 14:02:26 IST)
+     Remaining Time 00:00:06 (release 14:02:26 IST)
+
+Stopped. If an attempt file exists, check TTD history before another attempt.

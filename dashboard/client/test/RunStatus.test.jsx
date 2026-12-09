@@ -6,7 +6,7 @@ import RecentRuns from '../src/components/RecentRuns.jsx';
 import Modal from '../src/components/Modal.jsx';
 import Dashboard from '../src/components/Dashboard.jsx';
 import ConfigurationPanel from '../src/components/ConfigurationPanel.jsx';
-import SettingsPanel, { SLOT_NAMES, DEFAULT_SLOT_NAME } from '../src/components/SettingsPanel.jsx';
+import SettingsPanel from '../src/components/SettingsPanel.jsx';
 import CopyButton from '../src/components/CopyButton.jsx';
 
 // jsdom has no scrolling; page changes call window.scrollTo.
@@ -1068,33 +1068,20 @@ describe('Parallel Continue setting', () => {
     expect(stored().continue_parallel).toBeUndefined();
   });
 
-  it('defaults Slot name to 04:00 PM, includes 02:30 PM, and allows saving 02:30 PM or Auto', async () => {
-    stubApi();
+  it('has no Slot name setting, never sends slot_name, and drops an old saved one', async () => {
+    // The engine reads the reporting time from the quota refresh before release.
+    const starts = stubApi();
+    localStorage.setItem('bookingLauncherSettings', JSON.stringify({ slot_name: '04:00 PM' }));
     render(<Dashboard />);
-    await screen.findByText(/No run yet/);
-
-    const slotOptions = Array.from(document.getElementById('slot-name').options).map((o) => o.value);
-    expect(slotOptions).toEqual(['', '04:00 PM', '02:00 PM', '02:30 PM', '03:00 PM', '03:30 PM']);
-    expect(DEFAULT_SLOT_NAME).toBe('04:00 PM');
-
-    const slotSelect = document.getElementById('slot-name');
-    expect(slotSelect.value).toBe('04:00 PM');
-
-    fireEvent.change(slotSelect, { target: { value: '02:30 PM' } });
+    await pickAndLock();
+    expect(document.getElementById('slot-name')).toBeNull();
+    expect(screen.queryByText('Slot name')).toBeNull();
     saveSettings();
-    expect(stored().slot_name).toBe('02:30 PM');
-
-    fireEvent.change(slotSelect, { target: { value: '' } });
-    saveSettings();
-    expect(stored().slot_name).toBe('');
-  });
-
-  it('falls back to default 04:00 PM when localStorage holds an unrecognized slot_name', async () => {
-    stubApi();
-    localStorage.setItem('bookingLauncherSettings', JSON.stringify({ slot_name: '11:00 AM' }));
-    render(<Dashboard />);
-    await screen.findByText(/No run yet/);
-    expect(document.getElementById('slot-name').value).toBe('04:00 PM');
+    expect('slot_name' in stored()).toBe(false);
+    await waitFor(() => expect(document.getElementById('start')).toBeEnabled());
+    fireEvent.click(document.getElementById('start'));
+    await waitFor(() => expect(starts).toHaveLength(1));
+    expect('slot_name' in starts[0]).toBe(false);
   });
 
   it('never warns about parallel burst on Start regardless of Continue lead', async () => {

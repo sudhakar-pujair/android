@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ConfigurationPanel from './ConfigurationPanel.jsx';
-import SettingsPanel, { SLOT_NAMES, DEFAULT_SLOT_NAME } from './SettingsPanel.jsx';
+import SettingsPanel from './SettingsPanel.jsx';
 import Modal from './Modal.jsx';
 import RunStatus from './RunStatus.jsx';
 import RunResult from './RunResult.jsx';
@@ -101,13 +101,6 @@ export default function Dashboard() {
   const [supportsContinueLead, setSupportsContinueLead] = useState(true);
   const [continueLead, setContinueLead] = useState('0');
   const [quotaRefreshSeconds, setQuotaRefreshSeconds] = useState('30');
-  // Custom reporting time (Slot name). Defaults to 04:00 PM; Auto ('') reads it from the website.
-  const [slotName, setSlotName] = useState(() => {
-    const saved = readSettings();
-    const v =
-      saved && typeof saved.slot_name === 'string' ? saved.slot_name : DEFAULT_SLOT_NAME;
-    return SLOT_NAMES.some((o) => o.value === v) ? v : DEFAULT_SLOT_NAME;
-  });
   const [theme, setTheme] = useState('light');
 
   // Run / status.
@@ -622,14 +615,6 @@ export default function Dashboard() {
     },
     [markDirty]
   );
-
-  const handleSlotNameChange = useCallback(
-    (value) => {
-      setSlotName(value);
-      markDirty();
-    },
-    [markDirty]
-  );
   const handleQuotaRefreshSecondsChange = useCallback(
     (value) => {
       setQuotaRefreshSeconds(value);
@@ -727,7 +712,7 @@ export default function Dashboard() {
       show_upi: draftFlags.show_upi,
       hide_pilgrims: draftFlags.hide_pilgrims,
       quota_refresh: draftFlags.quota_refresh,
-      slot_name: slotName.trim(),
+      slot_name: undefined, // Slot name removed; drops any older saved value
       continue_parallel: undefined, // always disabled; drops any older saved value
     });
     if (ok) {
@@ -741,7 +726,7 @@ export default function Dashboard() {
       !ok,
       ok ? SAVED_MESSAGE_MS : 0
     );
-  }, [showAadhaar, retryCount, continueLead, quotaRefreshSeconds, slotName, draftFlags, markClean, setStatusMsg]);
+  }, [showAadhaar, retryCount, continueLead, quotaRefreshSeconds, draftFlags, markClean, setStatusMsg]);
 
   // ---- Start / Stop ----
   const start = useCallback(async () => {
@@ -774,7 +759,6 @@ export default function Dashboard() {
       body.continue_lead_ms = parseInt(continueLead, 10);
       body.continue_parallel = false;
       body.quota_refresh_seconds = parseInt(quotaRefreshSeconds, 10);
-      if (slotName.trim()) body.slot_name = slotName.trim();
     }
     try {
       const { ok, data } = await postJson('/api/start', body);
@@ -801,7 +785,6 @@ export default function Dashboard() {
     continueLead,
     quotaRefresh,
     quotaRefreshSeconds,
-    slotName,
     pilgrims,
     open,
     setLog,
@@ -1032,8 +1015,6 @@ export default function Dashboard() {
           onContinueLeadChange={handleContinueLeadChange}
           quotaRefreshSeconds={quotaRefreshSeconds}
           onQuotaRefreshSecondsChange={handleQuotaRefreshSecondsChange}
-          slotName={slotName}
-          onSlotNameChange={handleSlotNameChange}
           theme={theme}
           onThemeChange={handleThemeChange}
           hasWallpaper={hasWallpaper}

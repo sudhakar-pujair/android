@@ -384,7 +384,6 @@ export function createApiRouter({
       // Quota refresh 30 s before release: on unless explicitly turned off.
       const quota_refresh = body.quota_refresh !== false;
       const quota_refresh_seconds = body.quota_refresh_seconds ?? null;
-      const slot_name = body.slot_name ?? null;
       // Parallel Continue: on unless explicitly turned off.
       const continue_parallel = body.continue_parallel !== false;
 
@@ -454,7 +453,6 @@ export function createApiRouter({
           tickets,
           quota_refresh,
           quota_refresh_seconds,
-          slot_name,
           continue_parallel
         );
       } catch (exc) {

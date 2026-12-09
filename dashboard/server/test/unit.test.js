@@ -112,20 +112,13 @@ test('buildArgv: quota_refresh_seconds is passed, validated, and dropped when re
     /Quota refresh/
   );
 });
-test('buildArgv: slot_name is passed to js, validated, and ignored when empty', () => {
-  assert.deepEqual(
-    buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, null, '04:00 PM'),
-    [...BASE, '--slot-name', '04:00 PM']
-  );
-  assert.deepEqual(buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, null, '  '), BASE);
-  assert.throws(
-    () => buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, null, 'noon'),
-    /Slot name/
-  );
+test('buildArgv: never sends --slot-name (reporting time comes from the quota refresh)', () => {
+  const argv = buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, 120);
+  assert.ok(!argv.includes('--slot-name'));
 });
 test('buildArgv: continue_parallel adds --continue-sequential only when explicitly false', () => {
   const args = (parallel) =>
-    buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, null, null, parallel);
+    buildArgv('js', 'A1', false, false, false, 2, null, null, null, true, null, parallel);
   assert.deepEqual(args(false), [...BASE, '--continue-sequential']);
   for (const onOrDefault of [true, undefined, null, 'false', 0]) {
     assert.deepEqual(args(onOrDefault), BASE);

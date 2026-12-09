@@ -115,7 +115,6 @@ export function buildArgv(
   continue_lead_ms = null,
   quota_refresh = true,
   quota_refresh_seconds = null,
-  slot_name = null,
   continue_parallel = true
 ) {
   if (!(branch in BRANCHES)) {
@@ -174,14 +173,8 @@ export function buildArgv(
     }
     argv.push('--quota-refresh-seconds', String(secs));
   }
-  // Custom reporting time (e.g. "04:00 PM"); empty means read it from the website.
-  if (branch === 'js' && slot_name != null && String(slot_name).trim() !== '') {
-    const slot = String(slot_name).trim();
-    if (!/^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(slot)) {
-      throw new BranchError('Slot name must look like "04:00 PM"');
-    }
-    argv.push('--slot-name', slot);
-  }
+  // No --slot-name: the engine reads the reporting time (slottime) from the
+  // quota refresh before release, so a fixed Slot name is no longer offered.
   // Parallel Continue unticked: send the /dms/continue attempts one at a time.
   if (branch === 'js' && continue_parallel === false) argv.push('--continue-sequential');
   return argv;
@@ -428,7 +421,6 @@ export function createRunner(state, deps = {}) {
     tickets = 0,
     quota_refresh = true,
     quota_refresh_seconds = null,
-    slot_name = null,
     continue_parallel = true
   ) {
     // Remember the branch so the booked/unlock hooks can resolve its web app.
@@ -456,7 +448,6 @@ export function createRunner(state, deps = {}) {
       continue_lead_ms,
       quota_refresh,
       quota_refresh_seconds,
-      slot_name,
       continue_parallel
     );
 

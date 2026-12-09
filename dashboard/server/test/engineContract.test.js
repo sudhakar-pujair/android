@@ -21,7 +21,7 @@ function parse(flags) {
 }
 
 test('engine parse_cli accepts every flag buildArgv can send, with matching values', { skip: !engineReady }, () => {
-  const argv = buildArgv('js', 'A1', true, true, true, 2, 7, 'HDFC', 250, true, 45, '04:00 PM', false);
+  const argv = buildArgv('js', 'A1', true, true, true, 2, 7, 'HDFC', 250, true, 45, false);
   const r = parse(argv.slice(PREFIX));
   assert.equal(r.status, 0, r.err);
   const a = JSON.parse(r.out);
@@ -34,7 +34,7 @@ test('engine parse_cli accepts every flag buildArgv can send, with matching valu
   assert.equal(a.lead_ms, 250);
   assert.equal(a.gateway, 'HDFC');
   assert.equal(a.quota_refresh_seconds, 45);
-  assert.equal(a.slot_name, '04:00 PM');
+  assert.equal(a.slot_name, null);
   assert.equal(a.continue_sequential, true);
 });
 

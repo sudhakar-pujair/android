@@ -12,6 +12,7 @@ import com.srivani.booking.data.ChaquopyEngine
 import com.srivani.booking.data.EnginePaths
 import com.srivani.booking.data.LoginDetailsClient
 import com.srivani.booking.data.MarkerArchive
+import com.srivani.booking.data.PythonRuntime
 import com.srivani.booking.data.PythonSheets
 import com.srivani.booking.data.RunLogStore
 import com.srivani.booking.data.SecureStore
@@ -80,6 +81,7 @@ class App : Application() {
         super.onCreate()
         createChannels()
         graph = AppGraph(this)
+        PythonRuntime.startInBackground(this)
         graph.startKeepAlive()
     }
 

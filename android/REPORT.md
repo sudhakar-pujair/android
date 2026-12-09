@@ -70,13 +70,18 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
 - A physical phone, the `x86_64` ABI, a signed release build, OEM battery savers, the Android 14+
   6-hour `dataSync` limit, Stop pressed during a real countdown on a device (covered by JVM
   controller tests and adapter pytest), and session keep-alive timing on a device.
-- Early attempts at the end-to-end run saw the app process abort right after a cold emulator
-  boot while Chaquopy started Python (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`
-  in `hwuiTask`, i.e. the process was exiting), even for `EngineSmokeTest`. Python start is now
-  serialized (`ChaquopyEngine.kt`), and the script boots the emulator with
-  `-gpu swiftshader_indirect`. The last three full runs (two from a cold boot) passed. The root
-  cause was not proven.
-
+- Startup abort on a cold emulator boot (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`
+  in `hwuiTask`, seen in early runs even for `EngineSmokeTest`). A mutex used after destruction in
+  `hwuiTask` is a process that is already exiting, so the abort is a symptom of the process being
+  torn down (instrumentation ending or the emulator being stopped), not of Python start. The
+  cause was not reproduced again after these changes, so it is not proven to be a single bug.
+  Hardening: Python now starts through one path, `data/PythonRuntime.ensureStarted` (synchronized,
+  idempotent) used by `App`, `ChaquopyEngine`, `PythonSheets` and `EngineSmokeTest`, and `App`
+  starts it once on a 16 MB-stack thread so it never starts lazily during the first frame.
+  `e2e.sh` fails on `FORTIFY`, `Fatal signal`, `tombstone` or `Process ... has died` in logcat.
+  Result: `bash scripts/e2e-repeat.sh 5` passed 5/5 from cold boots (65 to 67 s each, no abort
+  lines, "python started in 1.1 to 1.8 s"). One earlier attempt lost its emulator because the
+  tool session that launched the script was killed, not because of the app.
 ## Other additions
 
 - Homebrew: `python@3.13` (Chaquopy needs a build Python of the same minor version;

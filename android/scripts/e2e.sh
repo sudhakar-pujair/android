@@ -6,7 +6,7 @@
 # Starts the mock (python3, 127.0.0.1 only), boots the AVD headless when no device is online,
 # builds and installs the debug + androidTest APKs, `adb reverse`s the mock port, points the debug
 # app at it (SRIVANI_MOCK_ORIGIN via <noBackupFilesDir>/mock-origin.txt) and runs
-# com.srivani.booking.e2e.E2ETest. Then it greps logcat for the test password and token.
+# every test in the com.srivani.booking.e2e package. Then it greps logcat for the test password and token.
 # It never contacts real TTD, banks, Google Sheets or Apps Script. Everything it started is stopped
 # on exit (mock, adb reverse, and the emulator only if this script booted it).
 set -u
@@ -31,6 +31,8 @@ MOCK_PID=""
 EMU_PID=""
 STARTED_EMU=0
 RC=1
+# Number of tests in the e2e package (later features bump this).
+EXPECTED_TESTS="${EXPECTED_TESTS:-2}"
 
 log() { printf '[e2e] %s\n' "$*"; }
 
@@ -110,19 +112,34 @@ TEST_APK="$ANDROID_DIR/app/build/outputs/apk/androidTest/debug/app-debug-android
 "$ADB" logcat -c
 
 # ---- run the test
-log "running E2ETest"
-"$ADB" shell am instrument -w -r -e class "${E2E_TEST:-com.srivani.booking.e2e.E2ETest}" \
+log "running e2e tests"
+if [ -n "${E2E_TEST:-}" ]; then FILTER=(-e class "$E2E_TEST"); else FILTER=(-e package "$PKG.e2e"); fi
+"$ADB" shell am instrument -w -r "${FILTER[@]}" \
   "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" >"$WORK/instrument.txt" 2>&1
 grep -E "^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|INSTRUMENTATION_RESULT|INSTRUMENTATION_CODE)" "$WORK/instrument.txt" | head -80
-"$ADB" logcat -d >"$WORK/logcat.txt" 2>&1
+"$ADB" logcat -b all -d >"$WORK/logcat.txt" 2>&1
 
 FAIL=0
 # Raw instrumentation status codes: 1 start, 0 pass, -1 error, -2 failure, -3 ignored, -4 assumption failure (skipped).
 PASSED=$(grep -c "^INSTRUMENTATION_STATUS_CODE: 0" "$WORK/instrument.txt")
 if grep -Eq "^INSTRUMENTATION_STATUS_CODE: (-1|-2|-3|-4)" "$WORK/instrument.txt"; then FAIL=1; fi
 if ! grep -q "^INSTRUMENTATION_CODE: -1" "$WORK/instrument.txt"; then FAIL=1; fi
-if [ -z "${E2E_TEST:-}" ] && [ "$PASSED" -lt 2 ]; then log "expected 2 passing tests, saw $PASSED"; FAIL=1; fi
-log "$PASSED test(s) passed"
+if [ -z "${E2E_TEST:-}" ] && [ "$PASSED" -ne "$EXPECTED_TESTS" ]; then log "expected $EXPECTED_TESTS passing tests, saw $PASSED"; FAIL=1; fi
+log "$PASSED test(s) passed (expected $EXPECTED_TESTS)"
+grep -E "^INSTRUMENTATION_STATUS: test=" "$WORK/instrument.txt" | sort -u | sed 's/^INSTRUMENTATION_STATUS: test=/[e2e]   test: /'
+# Process aborts: any of these in logcat is a failure even when the tests passed.
+if grep -E "FORTIFY|Fatal signal|tombstone|Process com\.srivani\.booking has died" "$WORK/logcat.txt" >"$WORK/abort.txt"; then
+  log "FAIL: process abort markers in logcat:"
+  head -10 "$WORK/abort.txt"
+  FAIL=1
+else
+  log "no FORTIFY / Fatal signal / tombstone / process-died lines in logcat"
+fi
+if [ -n "${E2E_LOG_DIR:-}" ] && [ -d "$E2E_LOG_DIR" ]; then
+  # Redact the test-only secrets before keeping a copy.
+  sed -e "s/$PASSWORD/<pw>/g" -e "s/$TOKEN/<token>/g" "$WORK/logcat.txt" >"$E2E_LOG_DIR/logcat.txt"
+  grep -E "^INSTRUMENTATION" "$WORK/instrument.txt" >"$E2E_LOG_DIR/instrument.txt"
+fi
 
 # No secrets in logcat (password, token).
 if grep -F -e "$PASSWORD" -e "$TOKEN" "$WORK/logcat.txt" >/dev/null; then

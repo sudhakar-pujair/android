@@ -3,7 +3,7 @@ package com.srivani.booking
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
+import com.srivani.booking.data.PythonRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Before
@@ -15,8 +15,7 @@ class EngineSmokeTest {
     @Before
     fun setUp() {
         val ctx: Context = InstrumentationRegistry.getInstrumentation().targetContext
-        if (!Python.isStarted()) Python.start(AndroidPlatform(ctx))
-        py = Python.getInstance()
+        py = PythonRuntime.ensureStarted(ctx)
     }
 
     @Test
@@ -34,5 +33,16 @@ class EngineSmokeTest {
         // The engine prints usage and exits 2 for --help.
         val rc = py.getModule("srivani_android.runner").callAttr("engine_help").toInt()
         assertEquals(2, rc)
+    }
+
+    @Test
+    fun concurrentEnsureStartedStartsPythonOnce() {
+        val ctx: Context = InstrumentationRegistry.getInstrumentation().targetContext
+        val results = java.util.concurrent.ConcurrentLinkedQueue<Python>()
+        val threads = (1..8).map { Thread { results.add(PythonRuntime.ensureStarted(ctx)) } }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(8, results.size)
+        org.junit.Assert.assertTrue(PythonRuntime.startCount <= 1)
     }
 }

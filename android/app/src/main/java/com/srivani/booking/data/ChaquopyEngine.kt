@@ -3,7 +3,6 @@ package com.srivani.booking.data
 import android.content.Context
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import com.srivani.booking.domain.Account
 import com.srivani.booking.domain.Engine
 import com.srivani.booking.domain.EngineRequest
@@ -27,16 +26,7 @@ class EnginePaths(
     val sessionSentinel: File get() = File(logRoot, "ttd-session.json")
 }
 
-private val pythonStartLock = Any()
-
-/** Starts Python once. Serialized: the engine thread and the sheet loader can race here on first use. */
-private fun python(context: Context): Python {
-    synchronized(pythonStartLock) {
-        if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
-    }
-    return Python.getInstance()
-}
-
+private fun python(context: Context): Python = PythonRuntime.ensureStarted(context)
 /** Receives engine output lines from Python. */
 class LineSink(private val onLineFn: (String) -> Unit) {
     @Suppress("unused") // called from Python

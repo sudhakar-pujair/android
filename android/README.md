@@ -17,6 +17,7 @@ The desktop engine (`engine/`) and dashboard (`dashboard/`) are unchanged and st
 | `app/build.gradle.kts` | Stages `../engine/srivani_booking/*.py` and `../engine/srivani-config.json` into `build/generated/` at build time; no engine copy is committed |
 | `mock-server/mock_server.py` | Loopback mock of TTD, Google Sheets and both Apps Script web apps (used by the end-to-end test only) |
 | `scripts/e2e.sh` | Emulator end-to-end test against the mock |
+| `scripts/e2e-repeat.sh` | Runs e2e.sh N times from cold boots and summarises |
 | `REPORT.md` | Engine changes, dashboard features not ported, what is not verified |
 
 ## Build
@@ -111,14 +112,16 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=/opt/homebrew/share/a
 ./gradlew testDebugUnitTest                 # JVM tests (run summary golden files, clients, controller)
 ./gradlew connectedDebugAndroidTest         # device tests, needs an emulator or phone (E2ETest skips itself)
 bash scripts/e2e.sh                         # emulator end-to-end against the mock (boots AVD srivani-test if no device)
+bash scripts/e2e-repeat.sh 5                # e2e.sh N times, each from a cold-booted emulator, with a summary table
 # adapter tests (desktop Python with the engine's test deps):
 PYTHONPATH=../engine:app/src/main/python ../engine/.venv/bin/python -m pytest app/src/test/python
 ```
 
 `scripts/e2e.sh` starts `mock-server/mock_server.py` on `127.0.0.1:18765` (`MOCK_PORT` to
 change), uses `adb reverse` so the emulator's `127.0.0.1` reaches it, writes the mock origin to the
-debug app's private `no_backup/mock-origin.txt`, runs `E2ETest`, checks logcat for the test
-password and token, and stops the mock (and the emulator, if it booted it). It never contacts real
+debug app's private `no_backup/mock-origin.txt`, runs the `com.srivani.booking.e2e` package
+(`EXPECTED_TESTS`, default 2), checks logcat for the test password and token and for
+FORTIFY / Fatal signal / tombstone / process-died lines, and stops the mock (and the emulator, if it booted it). It never contacts real
 TTD, banks, Google Sheets or Apps Script.
 
 ## Limitations

@@ -87,7 +87,8 @@ def test_wlpg_cancel_closes_the_checkout_screen(monkeypatch):
     async def go():
         browser = await AndroidCheckoutBrowser(bridge).start()
         task = asyncio.ensure_future(
-            browser.open(f"{ttd_http.BASE}/pg/sendWLPGRequest.jsp?payload=abc", "t", "n", {}, None, None)
+            browser.open(f"{ttd_http.BASE}/pg/sendWLPGRequest.jsp?payload=abc", "t", "n",
+                         {"order_id": ORDER_ID, "amount": RUPEES}, None, None)
         )
         await asyncio.sleep(0.2)
         task.cancel()
@@ -170,3 +171,139 @@ def test_razorpay_details_are_never_retried_on_failure(monkeypatch):
         assert server.count(razorpay_payment.PAYMENT_PATH) == 1
     finally:
         server.stop()
+
+
+# ---- WLPG payment evidence -> the engine's PaymentCompletion
+
+import threading
+from urllib.parse import urlencode
+
+AMOUNT = "10500.00"
+MID, TXNID, CHECKSUM = "MID-1", "TXN-77", "chk-SECRET-1"
+
+
+def txn(**over):
+    base = {"ORDERID": ORDER_ID, "MID": MID, "TXNID": TXNID, "STATUS": "TXN_SUCCESS", "RESPCODE": "01",
+            "CURRENCY": "INR", "TXNAMOUNT": AMOUNT, "CHECKSUMHASH": CHECKSUM}
+    base.update(over)
+    return base
+
+
+def poll_event(t=None, order=ORDER_ID, mid=MID, result=("S", "01"), status=200, host="https://securegw.paytm.in"):
+    t = t or txn()
+    body = {"body": {"isPollingRequired": False, "txnInfo": t,
+                     "resultInfo": {"resultStatus": result[0], "resultCode": result[1]}}}
+    url = f"{host}/theia/v1/transactionStatus?{urlencode({'mid': mid, 'orderId': order})}"
+    return json.dumps({"kind": "paytm", "url": url, "status": status, "body": json.dumps(body)})
+
+
+def callback_event(t=None):
+    return json.dumps({"kind": "callback", "url": f"{ttd_http.BASE}/wlpgpayment/getPaymentResponsePaytm",
+                       "body": urlencode(t or txn())})
+
+
+def ack_event(order=ORDER_ID, amount=RUPEES):
+    return json.dumps({"kind": "ack",
+                       "location": f"{ttd_http.BASE}/index.html#/acknowledgement_Srivani_currentday/{order}/{amount}"})
+
+
+def run_wlpg(events, ids=None, capsys=None):
+    """Open the checkout with a bridge that posts ``events`` from another thread; return the on_update states."""
+    states = []
+
+    def post_all(sink):
+        def go():
+            for text in events:
+                sink.post(text)
+        t = threading.Thread(target=go)
+        t.start()
+        t.join()
+
+    bridge = FakeBridge()
+    bridge.on_open = post_all
+
+    async def go():
+        browser = await AndroidCheckoutBrowser(bridge).start()
+        url = f"{ttd_http.BASE}/pg/sendWLPGRequest.jsp?payload=abc"
+        ids_ = {"order_id": ORDER_ID, "amount": RUPEES} if ids is None else ids
+        try:
+            return await browser.open(url, "tok-1", "nonce-1", ids_, lambda obs: states.append(obs["state"]) or True, None)
+        finally:
+            await browser.close()
+
+    return asyncio.run(go()), states
+
+
+@pytest.fixture(autouse=False)
+def no_mock(monkeypatch):
+    monkeypatch.delenv("SRIVANI_MOCK_ORIGIN", raising=False)
+
+
+def test_wlpg_valid_poll_callback_and_ack_report_completion(no_mock, capsys):
+    snap, states = run_wlpg([poll_event(), callback_event(), ack_event()])
+    assert snap["state"] == "payment_completion_observed"
+    assert states[-1] == "payment_completion_observed"
+    out = capsys.readouterr().out
+    assert CHECKSUM not in out and "tok-1" not in out and "nonce-1" not in out
+    assert "Payment completion is observed automatically" in out
+
+
+def test_wlpg_evidence_order_does_not_matter(no_mock):
+    snap, _ = run_wlpg([callback_event(), ack_event(), poll_event()])
+    assert snap["state"] == "payment_completion_observed"
+
+
+def test_wlpg_poll_from_a_mock_host_is_treated_as_paytm(no_mock):
+    snap, _ = run_wlpg([poll_event(host="http://127.0.0.1:18765"), callback_event(), ack_event()])
+    assert snap["state"] == "payment_completion_observed"
+
+
+def test_wlpg_failed_payment_is_never_observed(no_mock):
+    failed = txn(STATUS="TXN_FAILURE", RESPCODE="227")
+    snap, states = run_wlpg([poll_event(failed, result=("F", "227")), callback_event(failed), ack_event()])
+    assert snap is None and states == []
+
+
+def test_wlpg_failure_redirect_is_never_observed(no_mock):
+    failed = txn(STATUS="TXN_FAILURE", RESPCODE="227")
+    bad_ack = json.dumps({"kind": "ack", "location": f"{ttd_http.BASE}/index.html#/payment-failed"})
+    snap, states = run_wlpg([callback_event(failed), bad_ack])
+    assert snap is None and states == []
+
+
+def test_wlpg_gateway_success_without_callback_is_only_unverified(no_mock):
+    snap, states = run_wlpg([poll_event()])
+    assert snap["state"] == "gateway_success_ttd_unverified"
+    assert "payment_completion_observed" not in states
+
+
+def test_wlpg_ack_without_callback_body_is_ignored(no_mock):
+    snap, states = run_wlpg([poll_event(), ack_event()])
+    assert snap["state"] == "gateway_success_ttd_unverified"
+    assert "payment_completion_observed" not in states
+
+
+@pytest.mark.parametrize("events", [
+    [poll_event(order="OTHER"), callback_event(txn(ORDERID="OTHER")), ack_event(order="OTHER")],
+    [poll_event(txn(TXNAMOUNT="1.00")), callback_event(txn(TXNAMOUNT="1.00")), ack_event(amount=1)],
+    [poll_event(), callback_event(), ack_event(amount=1)],
+    [poll_event(txn(MID="OTHER"), mid="OTHER"), callback_event(), ack_event()],
+    [poll_event(txn(TXNID="OTHER")), callback_event(), ack_event()],
+    [poll_event(), callback_event(txn(CHECKSUMHASH="different")), ack_event()],
+], ids=["order", "amount", "ack-amount", "mid", "txnid", "checksum"])
+def test_wlpg_wrong_identity_evidence_is_never_observed(no_mock, events):
+    snap, states = run_wlpg(events)
+    assert "payment_completion_observed" not in states
+    assert snap is None or snap["state"] in ("payment_confirmation_conflict", "gateway_success_ttd_unverified")
+
+
+def test_wlpg_malformed_events_are_ignored(no_mock):
+    junk = ["not json", "[]", "null", json.dumps({"kind": "paytm", "url": 5, "status": 200, "body": 1}),
+            json.dumps({"kind": "unknown"}), json.dumps({"kind": "ack", "location": None})]
+    snap, states = run_wlpg(junk + [poll_event(), callback_event(), ack_event()])
+    assert snap["state"] == "payment_completion_observed"
+
+
+def test_wlpg_missing_ids_raise_a_payment_error(no_mock):
+    with pytest.raises(PaymentError, match="Missing new order/amount"):
+        run_wlpg([], ids={})

@@ -17,14 +17,20 @@ class CheckoutRequest private constructor(
     val cookies: List<CheckoutCookie>,
     val html: String?,
     val baseUrl: String?,
+    val events: ((String) -> Unit)? = null,
 ) {
     val done = CompletableFuture<String>()
 
     override fun toString(): String = "CheckoutRequest(razorpay=$razorpay)"
 
     companion object {
-        fun wlpg(url: String, token: String, nonce: String, cookies: List<CheckoutCookie>) =
-            CheckoutRequest(false, url, token, nonce, cookies, null, null)
+        fun wlpg(
+            url: String,
+            token: String,
+            nonce: String,
+            cookies: List<CheckoutCookie>,
+            events: ((String) -> Unit)? = null,
+        ) = CheckoutRequest(false, url, token, nonce, cookies, null, null, events)
 
         fun razorpay(html: String, baseUrl: String) = CheckoutRequest(true, null, null, null, emptyList(), html, baseUrl)
     }

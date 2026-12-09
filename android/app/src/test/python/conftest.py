@@ -118,9 +118,14 @@ class FakeBridge:
         self.razorpay_calls = []
         self.closed = 0
         self.razorpay_result = razorpay_result
+        self.events = None
+        self.on_open = None  # optional callable(events) run inside openWlpg, e.g. to post evidence
 
-    def openWlpg(self, url, token, nonce, cookies_json):
+    def openWlpg(self, url, token, nonce, cookies_json, events=None):
         self.wlpg_calls.append((url, token, nonce, cookies_json))
+        self.events = events
+        if self.on_open is not None:
+            self.on_open(events)
 
     def openRazorpay(self, html, base_url):
         self.razorpay_calls.append((html, base_url))

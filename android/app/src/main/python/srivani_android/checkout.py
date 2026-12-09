@@ -12,7 +12,8 @@ Kotlin ``CheckoutBridge`` (a WebView screen) off the event loop.
 
 ``bridge`` methods (all blocking, called from an executor thread):
 
-* ``openWlpg(url, token, nonce, cookiesJson)``  returns when the user leaves the checkout screen.
+* ``openWlpg(url, token, nonce, cookiesJson, events)``  returns when the user leaves the checkout screen;
+  ``events.post(json_text)`` receives the payment evidence the WebView saw (see ``_Evidence``).
 * ``openRazorpay(html, baseUrl)``  returns the Razorpay handler result as JSON text
   (``{razorpay_payment_id, razorpay_order_id, razorpay_signature}`` or ``{"dismissed": true}``),
   or an empty string when the screen was closed without a result.
@@ -27,12 +28,19 @@ import contextlib
 import json
 import sys
 from typing import Any, Callable, Iterator, Optional
+from urllib.parse import urlsplit
 
 from srivani_booking import http as ttd_http
 from srivani_booking import icici_payment, razorpay_payment
 from srivani_booking.errors import PaymentError
 from srivani_booking.log import ok, step
-from srivani_booking.payment_confirmation import RazorpayCompletion
+from srivani_booking.payment_confirmation import (
+    CALLBACK_PATH,
+    PAYTM,
+    STATUS_PATH,
+    PaymentCompletion,
+    RazorpayCompletion,
+)
 
 
 async def _call_blocking(bridge: Any, fn: Callable[..., Any], *args: Any) -> Any:
@@ -57,6 +65,69 @@ class _Context:
 
     async def add_cookies(self, items: list[dict[str, Any]]) -> None:
         self.cookies.extend(items)
+
+
+class _Evidence:
+    """Receives the WebView's raw payment evidence and replays it into the engine's ``PaymentCompletion``.
+
+    ``post(text)`` is called from the Kotlin WebView thread; the replay runs on the engine loop. All
+    validation (order, amount, identities, checksum overlap, conflicts) stays in the engine. Evidence only
+    feeds the observer: it never triggers a TTD call.
+    """
+
+    def __init__(self, completion: PaymentCompletion, loop: asyncio.AbstractEventLoop) -> None:
+        self._completion = completion
+        self._loop = loop
+        self._callback_body: Optional[str] = None
+        self.closed = False
+
+    def post(self, text: Any) -> None:
+        try:
+            event = json.loads(str(text))
+        except ValueError:
+            return
+        if not isinstance(event, dict) or self.closed:
+            return
+        try:
+            self._loop.call_soon_threadsafe(self._handle, event)
+        except RuntimeError:  # loop already closed
+            pass
+
+    def _handle(self, event: dict[str, Any]) -> None:
+        try:
+            kind = event.get("kind")
+            if kind == "paytm":
+                body = event.get("body")
+                url = event.get("url")
+                status = event.get("status")
+                if not isinstance(body, str) or not isinstance(url, str) or status != 200:
+                    return
+                # Always the canonical Paytm origin: a debug mock host never reaches engine validation.
+                query = urlsplit(url).query
+                self._completion.observe(PAYTM + STATUS_PATH + "?" + query, "POST", 200, {}, None, {}, body)
+            elif kind == "callback":
+                body = event.get("body")
+                if isinstance(body, str):
+                    self._callback_body = body
+                    return
+            elif kind == "ack":
+                location = event.get("location")
+                if self._callback_body is None or not isinstance(location, str):
+                    return
+                self._completion.observe(
+                    ttd_http.BASE + CALLBACK_PATH,
+                    "POST",
+                    302,
+                    {"content-type": "application/x-www-form-urlencoded"},
+                    self._callback_body,
+                    {"location": location},
+                    None,
+                )
+            else:
+                return
+            self._completion.publish()
+        except Exception:  # noqa: BLE001 - malformed evidence stays unpromoted
+            pass
 
 
 class AndroidCheckoutBrowser:
@@ -103,10 +174,26 @@ class AndroidCheckoutBrowser:
         url = icici_payment.checkout_url(raw_url)
         icici_payment.session_headers(token, nonce)  # validates token / nonce shape
         step("TTD checkout is opening in the in-app browser.")
-        ok("Complete payment there, then close the checkout screen. Payment completion cannot be observed here.")
+        ok("Payment completion is observed automatically. Close the checkout screen when finished.")
+        ids = ids or {}
+        try:
+            completion = PaymentCompletion(ids.get("order_id"), ids.get("amount"), on_update)
+        except ValueError:
+            raise PaymentError("Missing new order/amount for payment observation.") from None
+        evidence = _Evidence(completion, asyncio.get_running_loop())
         cookies = json.dumps(self.context.cookies if self.context else [])
-        await _call_blocking(self._bridge, self._bridge.openWlpg, url, token, nonce, cookies)
-        return None
+        try:
+            await _call_blocking(self._bridge, self._bridge.openWlpg, url, token, nonce, cookies, evidence)
+            await asyncio.sleep(0)  # let evidence posted just before the screen closed be replayed
+        finally:
+            evidence.closed = True
+            if not completion.publish(force=True):
+                sys.stdout.write(
+                    "Payment evidence remains unsaved; the saved payment state may be stale. "
+                    "Check the order in TTD history.\n"
+                )
+                sys.stdout.flush()
+        return completion.snapshot()
 
 
 class AndroidRazorpayBrowser:

@@ -12,12 +12,16 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import com.srivani.booking.BuildConfig
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
 
 /**
  * Shows the TTD payment page for the request in [CheckoutSession].
@@ -25,11 +29,17 @@ import com.srivani.booking.BuildConfig
  * WLPG: the first request carries `ttd-auth-token` and `x-payment-nonce`; later requests carry
  * none. Razorpay: the engine's checkout HTML is loaded with a shim that forwards
  * `window.__ttdRazorpayResult(obj)` to a JavaScript interface.
- * Nothing here logs the token, nonce or cookies.
+ * WLPG payment evidence: a hook script (see [HOOK]) reports the Paytm status poll and the TTD callback form
+ * to [EvidenceFilter]; acknowledgement redirects are seen by the WebViewClient. Accepted events go to the
+ * request's `events` sink (Python replays them into the engine's PaymentCompletion).
+ * Nothing here logs the token, nonce, cookies or evidence.
  */
 class CheckoutActivity : Activity() {
     private var webView: WebView? = null
     private var request: CheckoutRequest? = null
+    private var evidence: ((String) -> Unit)? = null
+    private var lastAck: String? = null
+    private var offlineOrigin: String? = null
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,12 +73,35 @@ class CheckoutActivity : Activity() {
         }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        // Debug builds pointed at a mock (mock-origin.txt) never reach the real internet from this WebView.
+        val mockOrigin = if (BuildConfig.DEBUG) {
+            File(noBackupFilesDir, "mock-origin.txt").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null }
+        } else {
+            null
+        }
+        offlineOrigin = EvidenceFilter.originOf(mockOrigin)
+        val sink = req.events
+        val ttdOrigin = EvidenceFilter.originOf(req.url)
+        if (!req.razorpay && sink != null && ttdOrigin != null) {
+            val filter = EvidenceFilter(ttdOrigin, mockOrigin)
+            val accept: (String) -> Unit = { json -> if (filter.accept(json)) sink(json) }
+            evidence = accept
+            wv.addJavascriptInterface(EvidenceEvents(accept), EVENTS_INTERFACE)
+        }
         wv.webViewClient = object : WebViewClient() {
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
             }
 
+            override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
+                val allowed = offlineOrigin ?: return null
+                val origin = EvidenceFilter.originOf(r.url.toString()) ?: return null
+                if (origin == allowed) return null
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest): Boolean {
+                reportAck(r.url.toString())
                 val scheme = r.url.scheme?.lowercase()
                 if (scheme == "http" || scheme == "https") return false
                 // UPI / app deep links from the payment page.
@@ -80,7 +113,16 @@ class CheckoutActivity : Activity() {
                 return true
             }
 
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = Unit
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                reportAck(url)
+                injectHook(view)
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String?) = injectHook(view)
+
+            override fun onPageFinished(view: WebView, url: String?) = injectHook(view)
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = reportAck(url)
         }
 
         if (req.razorpay) {
@@ -109,6 +151,25 @@ class CheckoutActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun injectHook(view: WebView) {
+        if (evidence != null) view.evaluateJavascript(HOOK, null)
+    }
+
+    /** The redirect to the TTD acknowledgement page is the second half of the Paytm callback evidence. */
+    private fun reportAck(url: String?) {
+        val sink = evidence ?: return
+        if (url == null || !EvidenceFilter.isAcknowledgement(url) || url == lastAck) return
+        lastAck = url
+        sink(JSONObject().put("kind", "ack").put("location", url).toString())
+    }
+
+    private class EvidenceEvents(private val accept: (String) -> Unit) {
+        @JavascriptInterface
+        fun post(json: String?) {
+            if (json != null) accept(json)
+        }
+    }
+
     private class RazorpayResult(private val req: CheckoutRequest) {
         @JavascriptInterface
         fun post(json: String?) {
@@ -118,6 +179,40 @@ class CheckoutActivity : Activity() {
 
     private companion object {
         const val JS_INTERFACE = "AndroidCheckout"
+        const val EVENTS_INTERFACE = "AndroidCheckoutEvents"
+        /**
+         * Reports (idempotent via `window.__srivaniHook`): the 200 response body of POST
+         * /theia/v1/transactionStatus (XHR and fetch) as `paytm`, and POST form submits to
+         * /wlpgpayment/getPaymentResponsePaytm as `callback`. Everything is wrapped so the page never breaks.
+         */
+        const val HOOK = "(function(){if(window.__srivaniHook)return;window.__srivaniHook=true;" +
+            "var B=window.$EVENTS_INTERFACE;if(!B)return;" +
+            "function send(o){try{B.post(JSON.stringify(o));}catch(e){}}" +
+            "function abs(u){try{return new URL(u,location.href).href;}catch(e){return '';}}" +
+            "function path(u){try{return new URL(u,location.href).pathname;}catch(e){return '';}}" +
+            "function poll(u,s,t){if(typeof t==='string'&&t.length<=65536)send({kind:'paytm',url:abs(u),status:s,body:t});}" +
+            "var xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;" +
+            "XMLHttpRequest.prototype.open=function(m,u){this.__sm=String(m||'').toUpperCase();this.__su=u;" +
+            "return xo.apply(this,arguments);};" +
+            "XMLHttpRequest.prototype.send=function(){var x=this;" +
+            "try{if(x.__sm==='POST'&&path(x.__su)==='/theia/v1/transactionStatus'){" +
+            "x.addEventListener('load',function(){try{if(x.status===200&&(x.responseType===''||x.responseType==='text'))" +
+            "poll(x.__su,200,x.responseText);}catch(e){}});}}catch(e){}" +
+            "return xs.apply(this,arguments);};" +
+            "var f=window.fetch;if(f){window.fetch=function(i,n){var p=f.apply(this,arguments);" +
+            "try{var u=typeof i==='string'?i:(i&&i.url);var m=String((n&&n.method)||(i&&i.method)||'GET').toUpperCase();" +
+            "if(m==='POST'&&path(u)==='/theia/v1/transactionStatus'){p.then(function(r){if(r.status===200)" +
+            "r.clone().text().then(function(t){poll(u,200,t);}).catch(function(){});}).catch(function(){});}}catch(e){}" +
+            "return p;};}" +
+            "function body(F){var o=[];try{var E=F.elements;for(var k=0;k<E.length;k++){var e=E[k];" +
+            "if(!e.name||e.disabled)continue;if((e.type==='checkbox'||e.type==='radio')&&!e.checked)continue;" +
+            "o.push(encodeURIComponent(e.name)+'='+encodeURIComponent(e.value));}}catch(x){}return o.join('&');}" +
+            "function form(F){try{var a=F.getAttribute('action')||'';" +
+            "if(String(F.getAttribute('method')||'').toLowerCase()==='post'&&path(a)==='/wlpgpayment/getPaymentResponsePaytm')" +
+            "send({kind:'callback',url:abs(a),body:body(F)});}catch(e){}}" +
+            "var fs=HTMLFormElement.prototype.submit;HTMLFormElement.prototype.submit=function(){form(this);" +
+            "return fs.apply(this,arguments);};" +
+            "document.addEventListener('submit',function(e){form(e.target);},true);})();"
         const val SHIM = "<script>window.__ttdRazorpayResult=function(o){try{" +
             "$JS_INTERFACE.post(JSON.stringify(o||{}));}catch(e){}};</script>"
     }

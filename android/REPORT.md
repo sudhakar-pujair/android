@@ -30,7 +30,7 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
 | Password gate (`/login`, `/logout`, auth cookie, `authRoutes.js`) | Not ported. The phone's own lock screen protects the app. |
 | SSE stream (`/stream`) | Replaced by an in-app `StateFlow` (Run and Logs screens). |
 | Branch selector (`/api/config/:branch`, multiple engines) | Not ported. One engine is bundled. |
-| Chrome launch and CDP payment observer (`chrome.js`, `cdp.py`) | Replaced by the WebView checkout screen. UNION / ICICI payment completion is not observed (see Limitations in README). |
+| Chrome launch and CDP payment observer (`chrome.js`, `cdp.py`) | Replaced by the WebView checkout screen. UNION / ICICI completion is observed by page hooks and WebView redirects whose evidence is replayed into the engine's `PaymentCompletion` (`checkout.py` `_Evidence`, `checkout/EvidenceFilter.kt`); see Limitations in README. |
 | Clear attempt marker (`POST /api/attempt/clear`) | Not ported. Before each run the app moves leftover attempt/payment markers to `<noBackupFilesDir>/engine/attempt/` and `.../engine/payment/` (port of the dashboard's `archiveMarkers`), so no manual clear is needed. |
 | Log clear endpoints (`DELETE /api/logs/:kind`) | Not ported. Saved transcripts can be opened and deleted one at a time on the Logs screen. Engine debug logs (`debug/run-*.log`) and payment captures stay in private app storage and are not shown. |
 | Pilgrims and UPI preview (`/api/pilgrims/:branch`, `/api/upi/:branch`) | Ported: the Run screen's Pilgrims card (one sheet fetch via `bridge.load_tab_preview`), masked IDs and UPI like the dashboard, read-only `Tickets: N` = pilgrim count. |
@@ -40,7 +40,7 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
 ## Verified
 
 - `bash android/scripts/e2e.sh`: exit 0. It boots AVD `srivani-test` (Android 15, arm64-v8a)
-  headless and runs 2 `E2ETest` tests through the real UI against `mock-server/mock_server.py`
+  headless and runs 6 e2e tests (3 in `E2ETest`, 3 in `PaymentE2ETest`) through the real UI against `mock-server/mock_server.py`
   over `adb reverse`:
   - Full booking: lock through the reservation web app, TTD login with the sheet password,
     session in EncryptedSharedPreferences, quota summary, a 25 s countdown, 2-way
@@ -51,7 +51,13 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
   - Sold-out quota: the engine warns and still races; the mock rejects the single booking POST as
     TTD does ("Quota exceeded"); no payment initiation, no checkout, exit 2, Result on screen, one
     Login Details row, username unlocked.
-  - No test password or token in any file under the app's data directory, in the transcript, or
+  - Payment completion (`PaymentE2ETest`): with the mock Paytm flow the page's status poll and callback
+    form are captured by the WebView hooks, replayed into the engine's `PaymentCompletion`, and after
+    Close checkout the app prints "Payment completion observed.", records booked once and does not
+    unlock. With the failure flow nothing is booked and the username is unlocked. HDFC: the Razorpay
+    handler result is completed directly (the real `checkout.js` cannot load offline), the finalize
+    POST goes once through the TTD client, booked is recorded once. Booking POST count is 1 in each.
+  - No test password, token or payment checksum in any file under the app's data directory, in the transcript, or
     in logcat.
 - JVM tests, adapter pytest, Compose/instrumented tests and lint from earlier steps (see the
   commit messages on this branch).
@@ -65,8 +71,11 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
   apps. In particular: TTD's real WLPG redirect chain inside a WebView (the auth headers go on the
   first request only, as the desktop Playwright route did), Razorpay's real `checkout.js` and UPI
   intents, and Apps Script's cross-host 302 redirect through `HttpURLConnection`.
-- The HDFC (Razorpay) path on a device. It is covered by adapter pytest and by a WebView test
-  with an offline page only.
+- Real Paytm / WLPG page behaviour for payment completion: the page scripts, whether the XHR / form
+  hooks are installed before the status poll, CSP effects, the real status-poll cadence, and that
+  the real status poll comes from `https://securegw.paytm.in`. Only the mock pages were exercised.
+- The HDFC (Razorpay) path with the real `checkout.js`. The e2e completes the checkout request
+  directly; the WebView with an offline page is covered by `CheckoutBridgeTest`.
 - A physical phone, the `x86_64` ABI, a signed release build, OEM battery savers, the Android 14+
   6-hour `dataSync` limit, Stop pressed during a real countdown on a device (covered by JVM
   controller tests and adapter pytest), and session keep-alive timing on a device.

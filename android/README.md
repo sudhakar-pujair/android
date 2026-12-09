@@ -125,16 +125,22 @@ PYTHONPATH=../engine:app/src/main/python ../engine/.venv/bin/python -m pytest ap
 `scripts/e2e.sh` starts `mock-server/mock_server.py` on `127.0.0.1:18765` (`MOCK_PORT` to
 change), uses `adb reverse` so the emulator's `127.0.0.1` reaches it, writes the mock origin to the
 debug app's private `no_backup/mock-origin.txt`, runs the `com.srivani.booking.e2e` package
-(`EXPECTED_TESTS`, default 2), checks logcat for the test password and token and for
+(`EXPECTED_TESTS`, default 6), checks logcat for the test password, token and payment checksum and for
 FORTIFY / Fatal signal / tombstone / process-died lines, and stops the mock (and the emulator, if it booted it). It never contacts real
 TTD, banks, Google Sheets or Apps Script.
 
 ## Limitations
 
-- **Payment completion is not observed for UNION / ICICI.** A WebView cannot watch the gateway the
-  way the desktop's Chrome/CDP observer does. The engine prints "Payment completion was not
-  observed" and you must confirm the order in TTD history. The username is then released rather
-  than marked booked. HDFC (Razorpay) completion is observed because the TTD calls stay in Python.
+- **UNION / ICICI payment completion is observed in the WebView, not through CDP.** Hooks injected
+  into the checkout page report the Paytm status poll (`POST /theia/v1/transactionStatus`) and the
+  TTD callback form (`/wlpgpayment/getPaymentResponsePaytm`), and the WebView sees the redirect to
+  `#/acknowledgement_Srivani_currentday/...`. The adapter replays that evidence into the engine's own
+  `PaymentCompletion`, so the engine decides and prints "Payment completion observed." (the app then
+  records booked). This relies on the real Paytm and TTD pages behaving like the ones the desktop
+  observer sees (same URLs, scripts allowed to run, hooks installed before the status poll). If
+  they do not, the engine prints "Payment completion was not observed" and you must confirm the
+  order in TTD history; the username is then released rather than marked booked. HDFC (Razorpay)
+  completion is observed because the TTD calls stay in Python.
 - No Chrome or remote-debugging browser login: the app always logs in over HTTP (`--no-browser-login`).
 - Android 14+ limits `dataSync` foreground services to 6 hours a day; start a run within a few
   hours of the release time.

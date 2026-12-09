@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
+import com.chaquo.python.PyObject
 import com.srivani.booking.App
 import com.srivani.booking.data.CheckoutBridge
 import org.json.JSONArray
@@ -19,8 +20,9 @@ import org.json.JSONArray
 class WebViewCheckoutBridge(context: Context) : CheckoutBridge {
     private val appContext = context.applicationContext
 
-    override fun openWlpg(url: String, token: String, nonce: String, cookiesJson: String) {
-        val request = CheckoutRequest.wlpg(url, token, nonce, parseCookies(cookiesJson))
+    override fun openWlpg(url: String, token: String, nonce: String, cookiesJson: String, events: PyObject?) {
+        val sink: ((String) -> Unit)? = events?.let { e -> { json -> runCatching { e.callAttr("post", json) } } }
+        val request = CheckoutRequest.wlpg(url, token, nonce, parseCookies(cookiesJson), sink)
         show(request)
     }
 

@@ -25,6 +25,7 @@ TEST_PKG=$PKG.test
 USER_NAME="e2e.user@example.com"
 PASSWORD="e2e-secret-pw"
 TOKEN="e2e-token-0123456789"
+CHECKSUM="chk-E2E-CHECKSUM-0001"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/srivani-e2e.XXXXXX")"
 
 MOCK_PID=""
@@ -32,7 +33,7 @@ EMU_PID=""
 STARTED_EMU=0
 RC=1
 # Number of tests in the e2e package (later features bump this).
-EXPECTED_TESTS="${EXPECTED_TESTS:-3}"
+EXPECTED_TESTS="${EXPECTED_TESTS:-6}"
 
 log() { printf '[e2e] %s\n' "$*"; }
 
@@ -141,9 +142,9 @@ if [ -n "${E2E_LOG_DIR:-}" ] && [ -d "$E2E_LOG_DIR" ]; then
   grep -E "^INSTRUMENTATION" "$WORK/instrument.txt" >"$E2E_LOG_DIR/instrument.txt"
 fi
 
-# No secrets in logcat (password, token).
-if grep -F -e "$PASSWORD" -e "$TOKEN" "$WORK/logcat.txt" >/dev/null; then
-  log "FAIL: password or token found in logcat"
+# No secrets in logcat (password, token, payment checksum).
+if grep -F -e "$PASSWORD" -e "$TOKEN" -e "$CHECKSUM" "$WORK/logcat.txt" >/dev/null; then
+  log "FAIL: password, token or payment checksum found in logcat"
   FAIL=1
 else
   log "logcat clean: no password or token ($(wc -l <"$WORK/logcat.txt" | tr -d ' ') lines checked)"

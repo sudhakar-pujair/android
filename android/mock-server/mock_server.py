@@ -14,9 +14,14 @@ Served paths
                  /dms/validateAmount /common/getlinkstatus /common/banks /dms/continue
                  /dms/srivaniCurrentDayDarshanBooking (counted) /wlpgpayment/iciciPaymentDetails (302)
                  /pg/sendWLPGRequest.jsp (checkout page; records the ttd-auth-token / x-payment-nonce headers)
+  Payment flows  paymentOutcome 'success' | 'failure' makes the checkout page POST /theia/v1/transactionStatus (Paytm
+                 status poll) and then submit the callback form to /wlpgpayment/getPaymentResponsePaytm (302 to
+                 /index.html#/acknowledgement_Srivani_currentday/<order>/<amount> or #/payment-failed); 'none' (default)
+                 keeps the plain checkout page. gateway 'HDFC' lists pgId 15 and serves /wlpgpayment/razorpaymentDetails and
+                 /wlpgpayment/getPaymentResponseRazor (the real Razorpay checkout.js cannot load offline).
   Google Sheets  /spreadsheets/d/<doc>/gviz/tq (Usernames tab CSV), /spreadsheets/d/<doc>/export (pilgrims CSV)
   Apps Script    /apps/usernames?action=list|lock|unlock|booked, /apps/login-details?hostname=..&username=..
-  Control        POST /__mock/reset, POST /__mock/config {mode, releaseInSeconds, bookingStatus},
+  Control        POST /__mock/reset, POST /__mock/config {mode, releaseInSeconds, bookingStatus, paymentOutcome, gateway},
                  GET /__mock/state
 
 The state endpoint exposes counters and booleans only, never the password or the token.
@@ -62,6 +67,9 @@ class State:
             self.booked_calls: list[str] = []
             self.login_details: list[dict] = []
             self.sheet_requests = 0
+            self.payment_outcome = "none"  # "success", "failure" or "none"
+            self.gateway = "UNION"  # "UNION" or "HDFC"
+            self.amount = 10500  # the amount the engine sent to the payment-details endpoint
 
     def hit(self, key: str) -> None:
         with self.lock:
@@ -85,9 +93,48 @@ class State:
                 "bookedCalls": list(self.booked_calls),
                 "loginDetails": list(self.login_details),
                 "sheetRequests": self.sheet_requests,
+                "paymentOutcome": self.payment_outcome,
+                "gateway": self.gateway,
+                "amount": self.amount,
+                "statusPolls": self.counts.get("POST /theia/v1/transactionStatus", 0),
+                "callbackPosts": self.counts.get("POST /wlpgpayment/getPaymentResponsePaytm", 0),
+                "razorpayDetailsPosts": self.counts.get("POST /wlpgpayment/razorpaymentDetails", 0),
+                "razorpayFinalizePosts": self.counts.get("POST /wlpgpayment/getPaymentResponseRazor", 0),
             }
 
 
+CHECKSUM = "chk-E2E-CHECKSUM-0001"
+PAYTM_MID = "MID-E2E"
+PAYTM_TXNID = "TXN-E2E-1"
+ORDER_ID = "ORD-E2E-1"
+def txn_fields(outcome: str, amount: int) -> dict:
+    ok = outcome == "success"
+    return {
+        "ORDERID": ORDER_ID, "MID": PAYTM_MID, "TXNID": PAYTM_TXNID,
+        "STATUS": "TXN_SUCCESS" if ok else "TXN_FAILURE", "RESPCODE": "01" if ok else "227", "CURRENCY": "INR",
+        "TXNAMOUNT": f"{float(amount):.2f}", "CHECKSUMHASH": CHECKSUM,
+    }
+def ack_path(amount: int) -> str:
+    return f"/index.html#/acknowledgement_Srivani_currentday/{ORDER_ID}/{amount}"
+def posted_amount(body: bytes, default: int) -> int:
+    try:
+        value = json.loads(body or b"{}").get("amount")
+        return int(value) if isinstance(value, (int, float, str)) and int(value) > 0 else default
+    except (ValueError, TypeError, AttributeError):
+        return default
+def checkout_page(outcome: str, amount: int) -> str:
+    if outcome not in ("success", "failure"):
+        return "<html><head><title>Mock WLPG checkout</title></head><body><h1>Mock checkout</h1></body></html>"
+    fields = "".join(f'<input type="hidden" name="{k}" value="{v}">' for k, v in txn_fields(outcome, amount).items())
+    return (
+        "<html><head><title>Mock WLPG checkout</title></head><body><h1>Mock Paytm checkout</h1>"
+        f'<form id="cb" method="post" action="/wlpgpayment/getPaymentResponsePaytm">{fields}</form>'
+        "<script>setTimeout(function(){var x=new XMLHttpRequest();"
+        f"x.open('POST','/theia/v1/transactionStatus?mid={PAYTM_MID}&orderId={ORDER_ID}');"
+        "x.setRequestHeader('Content-Type','application/json');"
+        "x.onload=function(){setTimeout(function(){document.getElementById('cb').submit();},300);};"
+        "x.send('{}');},1500);</script></body></html>"
+    )
 def ist_clock(offset_seconds: float) -> str:
     return (datetime.now(IST) + timedelta(seconds=offset_seconds)).strftime("%H:%M:%S")
 
@@ -230,7 +277,9 @@ def make_handler(st: State):
             if p == "/common/getlinkstatus":
                 return self._json({"enabled": True})
             if p == "/common/banks":
-                return self._json({"bankList": [{"pgId": 1, "paymentGatewayName": "UNION"}]})
+                with st.lock:
+                    bank = {"pgId": 15, "paymentGatewayName": "HDFC"} if st.gateway == "HDFC" else {"pgId": 1, "paymentGatewayName": "UNION"}
+                return self._json({"bankList": [bank]})
             if p == "/dms/continue":
                 return self._json({"message": "SUCCESS", "paymentNonce": NONCE})
             if p == "/dms/srivaniCurrentDayDarshanBooking":
@@ -252,14 +301,45 @@ def make_handler(st: State):
                     }
                 )
             if p == "/wlpgpayment/iciciPaymentDetails":
+                with st.lock:
+                    st.amount = posted_amount(body, st.amount)
                 return self._send(302, b"", "text/plain", [("Location", "/pg/sendWLPGRequest.jsp?payload=e2e-payload")])
             if p == "/pg/sendWLPGRequest.jsp":
                 with st.lock:
                     st.checkout_hits += 1
                     st.checkout_token_ok = self.headers.get("ttd-auth-token") == TOKEN
                     st.checkout_nonce_ok = self.headers.get("x-payment-nonce") == NONCE
-                page = "<html><head><title>Mock WLPG checkout</title></head><body><h1>Mock checkout</h1></body></html>"
-                return self._send(200, page.encode(), "text/html; charset=utf-8")
+                    outcome, amount = st.payment_outcome, st.amount
+                return self._send(200, checkout_page(outcome, amount).encode(), "text/html; charset=utf-8")
+            if p == "/theia/v1/transactionStatus" and method == "POST":
+                with st.lock:
+                    outcome, amount = st.payment_outcome, st.amount
+                ok = outcome == "success"
+                txn = txn_fields(outcome, amount)
+                return self._json(
+                    {
+                        "body": {
+                            "isPollingRequired": False,
+                            "txnInfo": txn,
+                            "resultInfo": {"resultStatus": "S" if ok else "F", "resultCode": "01" if ok else "227"},
+                        }
+                    }
+                )
+            if p == "/wlpgpayment/getPaymentResponsePaytm" and method == "POST":
+                with st.lock:
+                    outcome, amount = st.payment_outcome, st.amount
+                target = ack_path(amount) if outcome == "success" else "/index.html#/payment-failed"
+                return self._send(302, b"", "text/plain", [("Location", target)])
+            if p == "/index.html":
+                return self._send(200, b"<html><body>Mock TTD page</body></html>", "text/html; charset=utf-8")
+            if p == "/wlpgpayment/razorpaymentDetails" and method == "POST":
+                with st.lock:
+                    st.amount = posted_amount(body, st.amount)
+                return self._json({"orderid": "order_E2E", "keyId": "rzp_test_E2E"})
+            if p == "/wlpgpayment/getPaymentResponseRazor" and method == "POST":
+                with st.lock:
+                    amount = posted_amount(body, st.amount)
+                return self._json({"status": "SUCCESS", "redirectUrl": ack_path(amount)})
             return self._json({"error": f"mock: unhandled {method} {p}"}, 404)
 
         # ---- control
@@ -277,6 +357,14 @@ def make_handler(st: State):
                         st.release_at = time.time() + st.release_in
                     if "bookingStatus" in cfg:
                         st.booking_status = int(cfg["bookingStatus"])
+                    if "paymentOutcome" in cfg:
+                        if cfg["paymentOutcome"] not in ("success", "failure", "none"):
+                            return self._json({"error": "paymentOutcome must be success, failure or none"}, 400)
+                        st.payment_outcome = cfg["paymentOutcome"]
+                    if "gateway" in cfg:
+                        if cfg["gateway"] not in ("UNION", "HDFC"):
+                            return self._json({"error": "gateway must be UNION or HDFC"}, 400)
+                        st.gateway = cfg["gateway"]
                 return self._json({"ok": True})
             if p == "/__mock/state" and method == "GET":
                 return self._json(st.snapshot())

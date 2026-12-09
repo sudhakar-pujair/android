@@ -31,6 +31,8 @@ fun parseConfiguration(
     raceCount: String,
     leadMs: String,
     quotaSeconds: String,
+    leadMinutes: String = "",
+    thresholdHours: String = "",
 ): Pair<AppSettings?, String?> {
     fun intIn(text: String, label: String, lo: Int, hi: Int): Pair<Int?, String?> {
         if (text.isBlank()) return null to null
@@ -44,6 +46,17 @@ fun parseConfiguration(
     lead.second?.let { return null to it }
     val quota = intIn(quotaSeconds, "Quota refresh (s)", 1, 600)
     quota.second?.let { return null to it }
+    // Unchanged text keeps the stored value (the seconds-scale values used by the emulator E2E survive a Save).
+    fun scaled(text: String, current: Int?, unit: Int, shown: String, label: String, lo: Int, hi: Int): Pair<Int?, String?> {
+        if (text.isBlank()) return null to null
+        if (text.trim() == shown) return current to null
+        val r = intIn(text, label, lo, hi)
+        return r.first?.let { it * unit } to r.second
+    }
+    val leadS = scaled(leadMinutes, base.scheduleLeadSeconds, 60, minutesText(base.scheduleLeadSeconds), "Wake-up lead (minutes)", 1, 120)
+    leadS.second?.let { return null to it }
+    val thrS = scaled(thresholdHours, base.scheduleThresholdSeconds, 3600, hoursText(base.scheduleThresholdSeconds), "Schedule threshold (hours)", 1, 12)
+    thrS.second?.let { return null to it }
     var tabs: LinkedHashMap<String, Long>? = null
     if (tabsText.isNotBlank()) {
         tabs = LinkedHashMap()
@@ -56,7 +69,11 @@ fun parseConfiguration(
             tabs[parts[0].trim()] = gid
         }
     }
-    return base.copy(
+    val withSchedule = base.copy(scheduleLeadSeconds = leadS.first, scheduleThresholdSeconds = thrS.first)
+    if (withSchedule.thresholdSeconds <= withSchedule.leadSeconds + 60) {
+        return null to "Schedule threshold must be longer than the wake-up lead"
+    }
+    return withSchedule.copy(
         sheetDoc = doc.trim().ifEmpty { null },
         tabs = tabs,
         webapp = webapp.trim().ifEmpty { null },
@@ -65,6 +82,19 @@ fun parseConfiguration(
         continueLeadMs = lead.first,
         quotaRefreshSeconds = quota.first,
     ) to null
+}
+
+/** Whole minutes of [seconds] for the form, or the plain seconds value ("45s") when it is not a whole minute. */
+fun minutesText(seconds: Int?): String = when {
+    seconds == null -> ""
+    seconds % 60 == 0 -> (seconds / 60).toString()
+    else -> "${seconds}s"
+}
+
+fun hoursText(seconds: Int?): String = when {
+    seconds == null -> ""
+    seconds % 3600 == 0 -> (seconds / 3600).toString()
+    else -> "${seconds}s"
 }
 
 @Composable
@@ -84,6 +114,8 @@ fun ConfigurationScreen(
     var race by remember(settings) { mutableStateOf(settings.continueRaceCount?.toString().orEmpty()) }
     var lead by remember(settings) { mutableStateOf(settings.continueLeadMs?.toString().orEmpty()) }
     var quota by remember(settings) { mutableStateOf(settings.quotaRefreshSeconds?.toString().orEmpty()) }
+    var leadMin by remember(settings) { mutableStateOf(minutesText(settings.scheduleLeadSeconds)) }
+    var thresholdH by remember(settings) { mutableStateOf(hoursText(settings.scheduleThresholdSeconds)) }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -101,12 +133,14 @@ fun ConfigurationScreen(
         OutlinedTextField(race, { race = it }, Modifier.fillMaxWidth(), label = { Text("Retry times (1-100)") }, singleLine = true)
         OutlinedTextField(lead, { lead = it }, Modifier.fillMaxWidth(), label = { Text("Continue lead ms (0-10000)") }, singleLine = true)
         OutlinedTextField(quota, { quota = it }, Modifier.fillMaxWidth(), label = { Text("Quota refresh seconds (1-600)") }, singleLine = true)
+        OutlinedTextField(leadMin, { leadMin = it }, Modifier.fillMaxWidth(), label = { Text("Wake-up lead minutes (1-120)") }, singleLine = true)
+        OutlinedTextField(thresholdH, { thresholdH = it }, Modifier.fillMaxWidth(), label = { Text("Schedule start when release is over (hours, 1-12)") }, singleLine = true)
         (error ?: message)?.let {
             Text(it, color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                val (parsed, err) = parseConfiguration(settings, doc, tabs, webapp, loginDetails, race, lead, quota)
+                val (parsed, err) = parseConfiguration(settings, doc, tabs, webapp, loginDetails, race, lead, quota, leadMin, thresholdH)
                 error = err
                 if (parsed != null) onSave(parsed)
             }) { Text("Save") }

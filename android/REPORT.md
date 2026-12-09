@@ -37,10 +37,35 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
 | `/api/hostname` | The Login Details row uses the phone model (`Build.MODEL`) as hostname. |
 | Usernames list, lock / unlock / booked, Login Details append, session, keep-alive, start / stop, run summary | Ported to Kotlin (`AppsScriptClient`, `LoginDetailsClient`, `RunController`, `SessionKeepAlive`, `RunSummary`). `RunSummary` is checked against golden output of `dashboard/server/src/runSummary.js` for 16 fixture transcripts. |
 
+## Foreground service type and scheduled start
+- `RunService` stays `dataSync`: a run is a network sync with TTD. Android 14+ caps `dataSync` at
+  6 hours per 24 hours (Android 15 calls `onTimeout`). `specialUse` has no cap, but it needs a Play
+  special-use declaration and would only hide the limit, so the design keeps each run well under
+  it instead.
+- A start whose release is more than the threshold (default 5 h) away runs no service while it
+  waits. An exact alarm (`setAlarmClock`, permission `SCHEDULE_EXACT_ALARM` with a Settings prompt;
+  `USE_EXACT_ALARM` is not declared because Play restricts it to alarm and calendar apps) fires
+  at release minus the lead (default 30 min) and starts the `dataSync` service from the alarm, which
+  Android allows for exact alarms. The run therefore lasts about 30 min plus the booking.
+- Session keep-alive while waiting is alarm driven: `setExactAndAllowWhileIdle` every 10 min starts
+  `KeepAliveService` (type `shortService`, 3 min limit, `onTimeout` stops it), which runs one
+  keep-alive ping. Exit 4 (session expired) clears the session and posts a notification; the session
+  is re-created at the start alarm with the password read from the Usernames sheet again.
+- `BootReceiver` (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) sets the alarms again and never starts a
+  `dataSync` service from boot (not allowed on Android 15). If the wake-up time passed while the phone
+  was off but the release is still ahead, it posts "Scheduled start was missed" and drops the schedule.
+- `RunService.onTimeout` (`TimeoutPolicy.decide`): no run -> stop the service; run and no booking POST
+  yet -> stop it like the Stop button (exit 130, username released) with a notification; booking POST
+  sent (the engine output reached the winning `/dms/continue` racer line or "Booking POST sent") ->
+  never cancel, notification "finish payment in the app", detach the notification and stop the service.
+  The flag is coarse and set from the winner line, which the engine prints just before the POST.
+- When Android refuses the `dataSync` start (budget used up, Android 14+/15), `RunService` posts a
+  notification and still runs the engine in the process.
+- The schedule (`ScheduleStore`, a JSON file in `noBackupFilesDir`) holds the run options only, never
+  the password or the TTD token.
 ## Verified
-
 - `bash android/scripts/e2e.sh`: exit 0. It boots AVD `srivani-test` (Android 15, arm64-v8a)
-  headless and runs 6 e2e tests (3 in `E2ETest`, 3 in `PaymentE2ETest`) through the real UI against `mock-server/mock_server.py`
+  headless and runs 10 e2e tests (3 in `E2ETest`, 3 in `PaymentE2ETest`, 3 in `ScheduledStartE2ETest`, 1 in `FgsTimeoutE2ETest`) through the real UI against `mock-server/mock_server.py`
   over `adb reverse`:
   - Full booking: lock through the reservation web app, TTD login with the sheet password,
     session in EncryptedSharedPreferences, quota summary, a 25 s countdown, 2-way
@@ -59,6 +84,32 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
     POST goes once through the TTD client, booked is recorded once. Booking POST count is 1 in each.
   - No test password, token or payment checksum in any file under the app's data directory, in the transcript, or
     in logcat.
+- Scheduled start (`ScheduledStartE2ETest`, shortened timings: threshold 20 s, lead 15 s, keep-alive 10 s,
+  `appops set ... SCHEDULE_EXACT_ALARM allow` by `e2e.sh`):
+  - Release 75 s out, Start: the Scheduled card appears, the schedule fires 15 s before the release,
+    `AlarmManager.nextAlarmClock` equals it, no engine run (run id unchanged), no `RunService`
+    (`dumpsys`), 0 booking POSTs. The alarm-driven keep-alive adds `/dms/darshansummarySrivaniCurrentDay`
+    requests before the fire time. The alarm then starts the run with no click (run id increments),
+    one booking POST, checkout opens, exit 0, the schedule and the alarm are gone.
+  - Cancel scheduled start: alarm and schedule cleared, username unlocked, nothing runs past the
+    fire time, 0 booking POSTs, 0 `/dms/continue`.
+  - A release inside the threshold starts at once with no schedule.
+- Android 15 dataSync timeout on the emulator (`FgsTimeoutE2ETest`): the test sets
+  `device_config put activity_manager data_sync_fgs_timeout_duration 20000`, starts a run with a
+  180 s countdown and sends the app to the background (the budget only counts while the app is not
+  on top). The system logs "FGS (dataSync) timed out", `onTimeout` stops the run like Stop: exit 130,
+  no booking POST, no `/dms/continue`, username unlocked, the "6-hour limit" notification posted. The
+  config value is deleted afterwards. The "booking already sent" branch is covered by
+  `TimeoutPolicyTest` only (the mock cannot hold a run after the POST for long enough).
+- Reboot re-arm, by hand on the emulator (once): a schedule file with a fire time 3 h ahead was
+  written with `run-as`, the app was launched once (so it is not in the stopped state), then
+  `adb shell svc power reboot`. After boot `dumpsys alarm` showed the `StartAlarmReceiver` alarm clock at
+  the stored fire time and the `KeepAliveReceiver` alarm 10 min out. Without the app launch after
+  `am force-stop` Android delivers no `BOOT_COMPLETED` (stopped state), as for every app.
+  - JVM: `StartPlannerTest` (8.5 h out -> scheduled at release minus 30 min, 4 h / passed / missing ->
+    immediate, lead >= threshold rejected, IST parsing), `TimeoutPolicyTest`, controller tests
+    (schedule persisted, cancel, fire once, second fire no-op, re-login once when the session expired,
+    failed login releases the username, booking-POST flag), settings and schedule store tests.
 - JVM tests, adapter pytest, Compose/instrumented tests and lint from earlier steps (see the
   commit messages on this branch).
 - Desktop regression: engine pytest 88 passed, 1 skipped (same as the baseline before the
@@ -66,7 +117,11 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
   8 failures predate this branch and are unrelated to Android.
 
 ## Not verified
-
+- Scheduled start: a real 8.5 h wait, real Doze and OEM alarm behaviour, an automated reboot test
+  (the re-arm was checked once by hand, see Verified; the missed-start notification after a reboot
+  past the fire time was not), `onTimeout` on a physical phone and its "booking already sent" branch on
+  any device (`TimeoutPolicyTest` only), the refusal of the `dataSync` start when the daily budget is
+  used up, and the Settings screen that grants exact alarms (the E2E grants it with `appops`).
 - No run against real TTD, a real bank gateway, real Google Sheets or the deployed Apps Script web
   apps. In particular: TTD's real WLPG redirect chain inside a WebView (the auth headers go on the
   first request only, as the desktop Playwright route did), Razorpay's real `checkout.js` and UPI

@@ -23,6 +23,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The engine prints this line only when payment completion is observed: the booking-success signal. */
 const val BOOKING_SUCCESS_MARKER = "Payment completion observed."
 
+/**
+ * True for the engine output at or right after the single booking POST: the winning /dms/continue racer
+ * line (printed just before the POST leaves) and "Booking POST sent". From here a run must not be cancelled.
+ */
+fun isBookingPostLine(line: String): Boolean =
+    (line.contains("/dms/continue racer ") && line.contains(" WON in ")) || line.contains("Booking POST sent")
+
 data class OpResult(val ok: Boolean, val error: String? = null)
 
 data class LoginResult(val ok: Boolean, val error: String? = null, val session: SessionMeta? = null)
@@ -33,6 +40,8 @@ data class RunUiState(
     val exitCode: Int? = null,
     val runId: Int = 0,
     val lines: List<String> = emptyList(),
+    /** Coarse and monotonic per run: set when the engine output reaches the booking POST. */
+    val bookingPostSent: Boolean = false,
     val summary: RunSnapshot = RunSummary().snapshot(),
 )
 
@@ -58,8 +67,9 @@ class RunController(
     val lockState: LockState = LockState(),
     private val hostname: () -> String = { "" },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val scheduleStore: ScheduleStore = InMemoryScheduleStore(),
 ) {
-    private enum class Activity { NONE, STARTING, RUN, LOGIN, KEEPALIVE }
+    private enum class Activity { NONE, STARTING, RUN, LOGIN, KEEPALIVE, WHEN }
 
     private val gate = Any()
     private var activity = Activity.NONE
@@ -69,6 +79,16 @@ class RunController(
     private val summary = RunSummary()
     private val _state = MutableStateFlow(RunUiState())
     val state: StateFlow<RunUiState> = _state
+
+    private val _scheduled = MutableStateFlow(scheduleStore.read())
+
+    /** The start waiting for its alarm, if any. */
+    val scheduled: StateFlow<ScheduledStart?> = _scheduled
+
+    /** Re-read the persisted schedule (it may have been fired, cleared at boot or changed by another process start). */
+    fun refreshSchedule() {
+        _scheduled.value = scheduleStore.read()
+    }
 
     private val stateLock = Any()
 
@@ -171,6 +191,7 @@ class RunController(
 
     suspend fun logout(): OpResult {
         if (isRunning) return OpResult(false, "Stop the run before logging out.")
+        if (scheduleStore.read() != null) return OpResult(false, "Cancel the scheduled start before logging out.")
         stopKeepAliveForForeground()
         val busy = synchronized(gate) { activity == Activity.LOGIN }
         if (busy) {
@@ -206,6 +227,93 @@ class RunController(
             }
             else -> KeepAliveResult(true)
         }
+    }
+
+    // ---- scheduled start ----
+
+    /**
+     * Runs the engine's read-only `--when` and returns the quota release time as epoch millis, or null
+     * when the engine is busy, fails, or reports no release time. Never starts a booking.
+     */
+    suspend fun fetchReleaseEpochMs(p: StartParams): Long? {
+        stopKeepAliveForForeground()
+        synchronized(gate) {
+            if (activity != Activity.NONE) return null
+            activity = Activity.WHEN
+        }
+        var hhmmss: String? = null
+        val code = try {
+            engine.run(EngineRequest(EngineMode.WHEN, settings().toEngineSettingsJson(), p.username.trim(), null, p)) { line ->
+                StartPlanner.parseReleaseLine(line)?.let { hhmmss = it }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            1
+        } finally {
+            synchronized(gate) { activity = Activity.NONE }
+        }
+        if (code != 0) return null
+        return hhmmss?.let { StartPlanner.releaseEpochMs(it, clock()) }
+    }
+
+    /**
+     * Start now when the release is near (or unknown), otherwise persist a [ScheduledStart] for the caller
+     * to arm. With [canSchedule] false (no exact-alarm permission) a far release schedules nothing and
+     * starts nothing. The engine is invoked at most once per start; nothing here repeats a booking POST.
+     */
+    suspend fun startOrSchedule(p: StartParams, canSchedule: Boolean = true): StartOutcome {
+        validate(p)?.let { return StartOutcome.Failed(it) }
+        val cfg = settings()
+        val leadMs = cfg.leadSeconds * 1000L
+        val thresholdMs = cfg.thresholdSeconds * 1000L
+        if (leadMs >= thresholdMs) return StartOutcome.Failed("Wake-up lead must be shorter than the schedule threshold")
+        val username = p.username.trim()
+        if (cfg.tabs?.containsKey(p.tab) != true) return StartOutcome.Failed("invalid tab: '${p.tab}'")
+        if (username.isEmpty()) return StartOutcome.Failed("select a username")
+        if (session()?.matches(username) != true) return StartOutcome.Failed("Log in as this username before starting.")
+        if (scheduleStore.read() != null) return StartOutcome.Failed("a start is already scheduled")
+        val release = fetchReleaseEpochMs(p)
+        val now = clock()
+        return when (val plan = StartPlanner.plan(now, release, thresholdMs, leadMs)) {
+            StartPlan.Immediate -> start(p).let { if (it.ok) StartOutcome.Started else StartOutcome.Failed(it.error ?: "could not start") }
+            is StartPlan.Scheduled -> {
+                if (!canSchedule) return StartOutcome.NeedsExactAlarm(plan.fireAtMs, release!!)
+                val s = ScheduledStart(
+                    username, p.tab, p.noNtp, p.showAadhaar, p.gateway, p.quotaRefresh, p.continueParallel, p.tickets,
+                    releaseEpochMs = release!!, fireAtMs = plan.fireAtMs,
+                )
+                scheduleStore.write(s)
+                _scheduled.value = s
+                StartOutcome.Scheduled(s)
+            }
+        }
+    }
+
+    /**
+     * Called by the start alarm: take the persisted schedule (exactly once), log in again when the session
+     * is gone, then [start]. A failure releases the username reservation.
+     */
+    suspend fun fireScheduled(): OpResult {
+        val s = scheduleStore.take() ?: return OpResult(false, "no scheduled start")
+        _scheduled.value = null
+        if (session()?.matches(s.username) != true) {
+            val r = login(s.username)
+            if (!r.ok) {
+                unlock()
+                return OpResult(false, "Scheduled start could not log in: ${r.error}")
+            }
+        }
+        val r = start(s.toParams())
+        if (!r.ok) unlock()
+        return r
+    }
+
+    /** Drop the schedule and release the username reservation (the caller cancels the alarms). */
+    suspend fun cancelScheduled(): OpResult {
+        scheduleStore.clear()
+        _scheduled.value = null
+        return unlock()
     }
 
     // ---- preview ----
@@ -428,6 +536,7 @@ class RunController(
                 exitCode = null,
                 runId = _state.value.runId + 1,
                 lines = emptyList(),
+                bookingPostSent = false,
             )
         }
     }
@@ -444,6 +553,7 @@ class RunController(
             val lines = _state.value.lines.let { if (it.size >= MAX_LINES) it.drop(it.size - MAX_LINES + 1) else it }
             _state.value = _state.value.copy(
                 lines = lines + line,
+                bookingPostSent = _state.value.bookingPostSent || (feedSummary && isBookingPostLine(line)),
                 summary = if (feedSummary) summary.snapshot() else _state.value.summary,
             )
         }

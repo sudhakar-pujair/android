@@ -80,8 +80,21 @@ private class FakeEngine(
 ) : Engine {
     val requests = Collections.synchronizedList(mutableListOf<EngineRequest>())
     @Volatile var cancelled = false
+    var whenLines: List<String> = emptyList()
+    var whenCode: Int = 0
+    var loginCode: Int? = null
+    var onLogin: () -> Unit = {}
     override suspend fun run(request: EngineRequest, onLine: (String) -> Unit): Int {
         requests += request
+        if (request.mode == EngineMode.WHEN) {
+            whenLines.forEach(onLine)
+            return whenCode
+        }
+        if (request.mode == EngineMode.LOGIN) {
+            onLogin()
+            lines.forEach(onLine)
+            return loginCode ?: code
+        }
         lines.forEach(onLine)
         val g = gate
         if (g != null) {
@@ -110,6 +123,8 @@ class RunControllerTest {
     private lateinit var engine: FakeEngine
     private lateinit var markerDir: File
     private lateinit var logRoot: File
+    private lateinit var schedules: InMemoryScheduleStore
+    private var nowMs = java.time.Instant.parse("2026-11-11T03:30:00Z").toEpochMilli() // 09:00:00 IST
     private var settings = AppSettings(
         sheetDoc = "DOC", tabs = mapOf("A1" to 0L), webapp = "http://apps/exec", loginDetailsWebapp = "http://details/exec",
     )
@@ -123,6 +138,8 @@ class RunControllerTest {
         engine = FakeEngine()
         markerDir = tmp.newFolder("markers")
         logRoot = tmp.newFolder("logs")
+        schedules = InMemoryScheduleStore()
+        nowMs = java.time.Instant.parse("2026-11-11T03:30:00Z").toEpochMilli()
     }
 
     @After
@@ -143,6 +160,8 @@ class RunControllerTest {
         markers = MarkerArchive(markerDir, logRoot),
         scope = scope,
         hostname = { "pixel-8" },
+        clock = { nowMs },
+        scheduleStore = schedules,
     )
 
     @Test
@@ -386,5 +405,127 @@ class RunControllerTest {
         assertEquals(1, pings)
         session = SessionMeta("a", "1", null, "garbage")
         assertTrue(later.tick().ran)
+    }
+
+    // ---- scheduled start (now = 09:00:00 IST)
+
+    private fun releaseAt(hhmmss: String) = listOf("Server-reported quota release time: $hhmmss IST.")
+
+    @Test
+    fun farReleaseIsScheduledAndPersistedWithoutStartingTheEngineRun() = runBlocking {
+        val c = controller()
+        engine.whenLines = releaseAt("17:30:00") // 8.5 h out
+        val o = c.startOrSchedule(params) as StartOutcome.Scheduled
+        val release = java.time.Instant.parse("2026-11-11T12:00:00Z").toEpochMilli()
+        assertEquals(release, o.schedule.releaseEpochMs)
+        assertEquals(release - 30 * 60_000, o.schedule.fireAtMs)
+        assertEquals(o.schedule, schedules.read())
+        assertEquals(o.schedule, c.scheduled.value)
+        assertEquals(listOf(EngineMode.WHEN), engine.requests.map { it.mode })
+        assertFalse(c.isRunning)
+        assertEquals("no run state change while waiting", 0, c.state.value.runId)
+        assertFalse("no password or token in the stored schedule", schedules.read()!!.toJson().let { it.contains(PASSWORD) || it.contains("tok-SECRET") })
+    }
+
+    @Test
+    fun nearReleaseMissingLineOrFailedLookupStartTheRunNow() = runBlocking {
+        for ((lines, code) in listOf(releaseAt("12:00:00") to 0, emptyList<String>() to 0, releaseAt("17:30:00") to 1)) {
+            engine.requests.clear()
+            engine.whenLines = lines
+            engine.whenCode = code
+            val c = controller()
+            assertEquals(StartOutcome.Started, c.startOrSchedule(params))
+            c.awaitIdle()
+            assertEquals(listOf(EngineMode.WHEN, EngineMode.RUN), engine.requests.map { it.mode })
+            assertNull(schedules.read())
+        }
+    }
+
+    @Test
+    fun farReleaseWithoutExactAlarmPermissionSchedulesAndStartsNothing() = runBlocking {
+        val c = controller()
+        engine.whenLines = releaseAt("17:30:00")
+        assertTrue(c.startOrSchedule(params, canSchedule = false) is StartOutcome.NeedsExactAlarm)
+        assertNull(schedules.read())
+        assertEquals(listOf(EngineMode.WHEN), engine.requests.map { it.mode })
+    }
+
+    @Test
+    fun cancelClearsTheScheduleAndReleasesTheReservation() = runBlocking {
+        val c = controller()
+        assertTrue(c.lock("a@x.com").ok)
+        engine.whenLines = releaseAt("17:30:00")
+        c.startOrSchedule(params)
+        assertEquals("a start is already scheduled", (c.startOrSchedule(params) as StartOutcome.Failed).error)
+        assertFalse("logout is refused while scheduled", c.logout().ok)
+        assertTrue(c.cancelScheduled().ok)
+        assertNull(schedules.read())
+        assertNull(c.scheduled.value)
+        assertTrue(appsScript.calls.contains("unlock:a@x.com"))
+        assertFalse("nothing fires after cancel", c.fireScheduled().ok)
+        assertTrue(engine.requests.none { it.mode == EngineMode.RUN })
+    }
+
+    @Test
+    fun fireStartsExactlyOnceAndASecondFireDoesNothing() = runBlocking {
+        val c = controller()
+        engine.whenLines = releaseAt("17:30:00")
+        c.startOrSchedule(params)
+        assertTrue(c.fireScheduled().ok)
+        c.awaitIdle()
+        assertFalse("second alarm is a no-op", c.fireScheduled().ok)
+        assertEquals(1, engine.requests.count { it.mode == EngineMode.RUN })
+        assertEquals(0, engine.requests.count { it.mode == EngineMode.LOGIN })
+        assertNull(schedules.read())
+        assertEquals(PASSWORD, engine.requests.last { it.mode == EngineMode.RUN }.password)
+    }
+
+    @Test
+    fun fireWithAnExpiredSessionLogsInOnceThenStarts() = runBlocking {
+        val c = controller()
+        engine.whenLines = releaseAt("17:30:00")
+        c.startOrSchedule(params)
+        storage.clearSession() // keep-alive saw exit 4
+        engine.onLogin = { storage.writeSession(SESSION) } // the login engine writes the new session
+        assertTrue(c.fireScheduled().ok)
+        c.awaitIdle()
+        assertEquals(listOf(EngineMode.WHEN, EngineMode.LOGIN, EngineMode.RUN), engine.requests.map { it.mode })
+    }
+
+    @Test
+    fun fireWhoseLoginFailsStartsNoRunAndReleasesTheReservation() = runBlocking {
+        val c = controller()
+        assertTrue(c.lock("a@x.com").ok)
+        engine.whenLines = releaseAt("17:30:00")
+        c.startOrSchedule(params)
+        storage.clearSession()
+        engine.loginCode = 1
+        assertFalse(c.fireScheduled().ok)
+        assertTrue(engine.requests.none { it.mode == EngineMode.RUN })
+        assertTrue(appsScript.calls.contains("unlock:a@x.com"))
+    }
+
+    @Test
+    fun bookingPostFlagIsSetAtTheWinnerLineAndStaysSetForTheRun() = runBlocking {
+        val c = controller()
+        val gate = CompletableDeferred<Unit>()
+        engine.gate = gate
+        engine.lines = listOf("Racing 2 concurrent /dms/continue requests.")
+        assertTrue(c.start(params).ok)
+        kotlinx.coroutines.delay(150)
+        assertFalse(c.state.value.bookingPostSent)
+        assertFalse(isBookingPostLine("Racing 2 concurrent /dms/continue requests."))
+        assertTrue(isBookingPostLine("     -> /dms/continue racer 1 WON in 212 ms."))
+        assertTrue(isBookingPostLine("Booking POST sent 1.20 ms after the nonce arrived."))
+        engine.lines = emptyList()
+        c.stop()
+        c.awaitIdle()
+        assertFalse("flag reflects only the lines seen", c.state.value.bookingPostSent)
+        // A second run whose output reaches the winner line sets it and keeps it through the end of the run.
+        engine.gate = null
+        engine.lines = listOf("/dms/continue racer 1 WON in 212 ms.")
+        assertTrue(c.start(params).ok)
+        c.awaitIdle()
+        assertTrue(c.state.value.bookingPostSent)
     }
 }

@@ -70,12 +70,17 @@ install. Android may show a Play Protect warning for an app not from the Play St
    otherwise Android can pause the app while it waits for the quota release. Some phone makers
    (Xiaomi, Oppo, Vivo, Samsung, OnePlus) also have their own "auto start" or "app battery saver"
    switches; set the app to "No restrictions" there too.
-3. **Configuration**: the fields start with the engine's own defaults from
+3. **Settings > Exact alarms**: for a scheduled start (see Booking run) Android must allow exact
+   alarms for the app (Android 12+: Settings > Apps > Special app access > Alarms & reminders).
+   The Settings tab shows "Exact alarms: allowed / not allowed" with a button that opens that screen.
+4. **Configuration**: the fields start with the engine's own defaults from
    `engine/srivani-config.json`.
    - Google Sheet id, and Tabs as `NAME=gid` lines (one per booking tab).
    - Username reservation web app URL (`Usernames.gs`, lock/unlock/booked) and Login Details web
      app URL (`LoginDetails.gs`). Leave a URL empty to turn that feature off.
    - Retry times (1-100), Continue lead ms (0-10000), Quota refresh seconds (1-600).
+   - Scheduled start: wake-up lead in minutes (1-120, default 30) and the threshold in hours
+     (1-12, default 5): a release further away than the threshold is scheduled instead of started now.
    - Save. "Reset to defaults" goes back to the engine defaults.
    - Settings also has the theme (System / Light / Dark).
 
@@ -94,9 +99,21 @@ On **Run**:
    The password comes from the Usernames sheet; it is handed to the engine in memory and is never
    saved by the app. The TTD session (token and cookies) is kept only in
    EncryptedSharedPreferences (Android Keystore).
-3. **Start** runs the engine (`--submit`). A foreground notification with a Stop button keeps the
-   app alive; a wake lock and a low-latency Wi-Fi lock are held only while the run is active. The
-   Status card shows the steps, countdown, quota and order id; the Result card shows the outcome.
+3. **Start** first reads the quota release time (engine `--when`, read-only).
+   - Release within the threshold (default 5 h), already open, or unknown: it runs the engine
+     (`--submit`) now. A foreground notification with a Stop button keeps the app alive; a wake lock
+     and a low-latency Wi-Fi lock are held only while the run is active. The Status card shows the
+     steps, countdown, quota and order id; the Result card shows the outcome.
+   - Release further away: no service runs while waiting. An exact alarm (alarm clock) is set for
+     the release minus the lead (default 30 min) and the **Scheduled** card shows "Scheduled start at
+     HH:mm (release HH:mm:ss IST)" with **Cancel scheduled start** (Start and Log out are disabled
+     meanwhile; the username stays reserved until cancel or the run end). Every 10 minutes an exact
+     alarm starts a short foreground service that pings TTD to keep the session alive. At the alarm
+     the app starts the run by itself, logging in again first if the session expired. After a reboot
+     the alarms are set again; if the wake-up time already passed while the phone was off, a
+     notification says so and the schedule is dropped. Without the exact-alarm allowance the app
+     does not schedule: it shows **Allow exact alarms** and a **Start now anyway** button (with the
+     6-hour warning) instead.
 4. When the booking is accepted the TTD payment page opens in the in-app browser (or tap the
    "Payment page is ready" notification if Android blocked opening it). Pay there, then tap
    **Close checkout**. UPI app links on the page open the UPI app.
@@ -125,7 +142,7 @@ PYTHONPATH=../engine:app/src/main/python ../engine/.venv/bin/python -m pytest ap
 `scripts/e2e.sh` starts `mock-server/mock_server.py` on `127.0.0.1:18765` (`MOCK_PORT` to
 change), uses `adb reverse` so the emulator's `127.0.0.1` reaches it, writes the mock origin to the
 debug app's private `no_backup/mock-origin.txt`, runs the `com.srivani.booking.e2e` package
-(`EXPECTED_TESTS`, default 6), checks logcat for the test password, token and payment checksum and for
+(`EXPECTED_TESTS`, default 10; the script allows `SCHEDULE_EXACT_ALARM` with `appops` after the install), checks logcat for the test password, token and payment checksum and for
 FORTIFY / Fatal signal / tombstone / process-died lines, and stops the mock (and the emulator, if it booted it). It never contacts real
 TTD, banks, Google Sheets or Apps Script.
 
@@ -142,8 +159,17 @@ TTD, banks, Google Sheets or Apps Script.
   order in TTD history; the username is then released rather than marked booked. HDFC (Razorpay)
   completion is observed because the TTD calls stay in Python.
 - No Chrome or remote-debugging browser login: the app always logs in over HTTP (`--no-browser-login`).
-- Android 14+ limits `dataSync` foreground services to 6 hours a day; start a run within a few
-  hours of the release time.
+- Android 14+ limits `dataSync` foreground services to 6 hours per 24 hours. The run service keeps
+  `dataSync`; a start far from the release is scheduled by alarm instead of running for hours, so
+  one run stays well inside the budget. The budget still applies to repeated manual runs in a day.
+  If Android refuses the start or times the service out (Android 15): before the booking POST the
+  run is stopped like Stop with a notification; after the booking POST it is never cancelled and the
+  notification tells you to finish payment in the app. If the budget is used up the run still goes
+  on while the app is on screen.
+- A scheduled start depends on the alarm: OEM battery savers can delay or drop alarms, the
+  exact-alarm allowance can be revoked in Settings (the app then cannot set the alarm), a session
+  can expire during a very long wait (it is then re-created at the alarm, with the password read from
+  the Usernames sheet again), and a phone that is off at the wake-up time misses the start.
 - Android may still delay a backgrounded app on aggressive OEM battery savers even with the
   exemption; keep the screen on or the app in front near the release time.
 - One engine only (no branch selector) and no dashboard login page.

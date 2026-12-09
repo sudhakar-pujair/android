@@ -55,26 +55,35 @@ open class E2EBase {
         origin = file.readText().trim()
         post("/__mock/reset", "{}")
         runBlocking {
+            // A schedule left by an earlier test must not fire into this one.
+            graph.scheduler.cancel()
+            graph.controller.cancelScheduled()
             graph.settingsRepo.save(
-                AppSettings(
-                    sheetDoc = DOC,
-                    tabs = mapOf("A1" to 0L),
-                    webapp = "$origin/apps/usernames",
-                    loginDetailsWebapp = "$origin/apps/login-details",
-                    continueRaceCount = 2,
-                    continueLeadMs = 0,
-                    quotaRefreshSeconds = 120,
+                configure(
+                    AppSettings(
+                        sheetDoc = DOC,
+                        tabs = mapOf("A1" to 0L),
+                        webapp = "$origin/apps/usernames",
+                        loginDetailsWebapp = "$origin/apps/login-details",
+                        continueRaceCount = 2,
+                        continueLeadMs = 0,
+                        quotaRefreshSeconds = 120,
+                    ),
                 ),
             )
         }
         runBlocking { graph.controller.logout() }
     }
+    /** Hook for tests that need more settings than the common ones. */
+    protected open fun configure(base: AppSettings): AppSettings = base
 
     @After
     fun tearDown() {
         if (!::origin.isInitialized) return
         runCatching { graph.checkoutBridge.close() }
         runBlocking {
+            runCatching { graph.scheduler.cancel() }
+            runCatching { graph.controller.cancelScheduled() }
             runCatching { if (graph.controller.isRunning) graph.controller.stop() }
             runCatching { graph.controller.awaitIdle() }
             runCatching { graph.controller.logout() }

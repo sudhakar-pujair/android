@@ -26,8 +26,29 @@ data class AppSettings(
     val continueRaceCount: Int? = null,
     val continueLeadMs: Int? = null,
     val quotaRefreshSeconds: Int? = null,
+    /** Scheduled start: how long before the quota release the exact alarm fires (app default [DEFAULT_LEAD_SECONDS]). */
+    val scheduleLeadSeconds: Int? = null,
+    /** Scheduled start: a release further away than this is scheduled instead of started now (default [DEFAULT_THRESHOLD_SECONDS]). */
+    val scheduleThresholdSeconds: Int? = null,
+    /** Scheduled start: seconds between alarm-driven session keep-alive pings (default [DEFAULT_KEEPALIVE_SECONDS]). */
+    val scheduleKeepAliveSeconds: Int? = null,
     val theme: ThemeMode = ThemeMode.SYSTEM,
 ) {
+    val leadSeconds: Int get() = scheduleLeadSeconds ?: DEFAULT_LEAD_SECONDS
+    val thresholdSeconds: Int get() = scheduleThresholdSeconds ?: DEFAULT_THRESHOLD_SECONDS
+    val keepAliveSeconds: Int get() = scheduleKeepAliveSeconds ?: DEFAULT_KEEPALIVE_SECONDS
+    /**
+     * Error text when the schedule values are outside the supported ranges, else null. The repository itself
+     * accepts smaller values (the emulator E2E runs with seconds-scale timings); the Configuration screen
+     * enforces these bounds.
+     */
+    fun scheduleError(): String? = when {
+        leadSeconds !in 60..7200 -> "Wake-up lead must be between 1 and 120 minutes"
+        thresholdSeconds <= leadSeconds + 60 -> "Schedule threshold must be more than the wake-up lead plus one minute"
+        keepAliveSeconds !in 5..900 -> "Keep-alive interval must be between 5 and 900 seconds"
+        else -> null
+    }
+
     /** JSON overlay for `srivani_android.runner.write_runtime_config` (null fields are omitted). */
     fun toEngineSettingsJson(): String {
         val sheet = JSONObject()
@@ -63,7 +84,16 @@ data class AppSettings(
             continueRaceCount = continueRaceCount ?: d.intOrNull("continue_race_count"),
             continueLeadMs = continueLeadMs ?: d.intOrNull("continue_lead_ms"),
             quotaRefreshSeconds = quotaRefreshSeconds ?: d.intOrNull("quota_refresh_seconds"),
+            // App constants, not engine defaults (and never part of toEngineSettingsJson()).
+            scheduleLeadSeconds = leadSeconds,
+            scheduleThresholdSeconds = thresholdSeconds,
+            scheduleKeepAliveSeconds = keepAliveSeconds,
         )
+    }
+    companion object {
+        const val DEFAULT_LEAD_SECONDS = 1800
+        const val DEFAULT_THRESHOLD_SECONDS = 18000
+        const val DEFAULT_KEEPALIVE_SECONDS = 600
     }
 }
 
@@ -78,6 +108,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             continueRaceCount = p[RACE_COUNT],
             continueLeadMs = p[LEAD_MS],
             quotaRefreshSeconds = p[QUOTA_REFRESH],
+            scheduleLeadSeconds = p[SCHEDULE_LEAD],
+            scheduleThresholdSeconds = p[SCHEDULE_THRESHOLD],
+            scheduleKeepAliveSeconds = p[SCHEDULE_KEEPALIVE],
             theme = p[THEME]?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } } ?: ThemeMode.SYSTEM,
         )
     }
@@ -94,6 +127,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             p.putOrRemove(RACE_COUNT, s.continueRaceCount)
             p.putOrRemove(LEAD_MS, s.continueLeadMs)
             p.putOrRemove(QUOTA_REFRESH, s.quotaRefreshSeconds)
+            p.putOrRemove(SCHEDULE_LEAD, s.scheduleLeadSeconds)
+            p.putOrRemove(SCHEDULE_THRESHOLD, s.scheduleThresholdSeconds)
+            p.putOrRemove(SCHEDULE_KEEPALIVE, s.scheduleKeepAliveSeconds)
             p[THEME] = s.theme.name
         }
     }
@@ -117,6 +153,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val RACE_COUNT = intPreferencesKey("continue_race_count")
         val LEAD_MS = intPreferencesKey("continue_lead_ms")
         val QUOTA_REFRESH = intPreferencesKey("quota_refresh_seconds")
+        val SCHEDULE_LEAD = intPreferencesKey("schedule_lead_seconds")
+        val SCHEDULE_THRESHOLD = intPreferencesKey("schedule_threshold_seconds")
+        val SCHEDULE_KEEPALIVE = intPreferencesKey("schedule_keepalive_seconds")
         val THEME = stringPreferencesKey("theme")
 
         fun encodeTabs(tabs: Map<String, Long>): String {

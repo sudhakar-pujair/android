@@ -24,8 +24,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 import com.srivani.booking.domain.Pilgrim
 import com.srivani.booking.domain.RunUiState
+import com.srivani.booking.domain.ScheduledStart
+import com.srivani.booking.domain.StartPlanner
 import com.srivani.booking.domain.maskId
 import com.srivani.booking.domain.maskUpi
 
@@ -34,6 +38,23 @@ sealed interface PreviewState {
     data object Idle : PreviewState
     data object Loading : PreviewState
     data class Error(val message: String) : PreviewState
+}
+
+/** A start waiting for its exact alarm, as shown in the Scheduled card. */
+data class ScheduledInfo(val fireAt: String, val release: String, val lead: String) {
+    companion object {
+        private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(StartPlanner.IST)
+        private val HMS = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(StartPlanner.IST)
+
+        fun from(s: ScheduledStart): ScheduledInfo {
+            val leadSec = (s.releaseEpochMs - s.fireAtMs) / 1000
+            return ScheduledInfo(
+                HM.format(Instant.ofEpochMilli(s.fireAtMs)),
+                HMS.format(Instant.ofEpochMilli(s.releaseEpochMs)),
+                if (leadSec >= 120) "${leadSec / 60} min" else "$leadSec s",
+            )
+        }
+    }
 }
 
 /** Everything the Run screen shows and edits. */
@@ -53,6 +74,9 @@ data class RunFormState(
     val continueParallel: Boolean = true,
     val sessionLabel: String? = null,
     val busy: Boolean = false,
+    val scheduled: ScheduledInfo? = null,
+    /** The release is far away but exact alarms are not allowed: show the prompt instead of scheduling. */
+    val needsExactAlarm: Boolean = false,
     val message: String? = null,
 )
 
@@ -71,6 +95,9 @@ class RunActions(
     val onLogout: () -> Unit = {},
     val onStart: () -> Unit = {},
     val onStop: () -> Unit = {},
+    val onCancelScheduled: () -> Unit = {},
+    val onAllowExactAlarms: () -> Unit = {},
+    val onStartNow: () -> Unit = {},
 )
 
 @Composable
@@ -80,8 +107,7 @@ fun RunScreen(form: RunFormState, run: RunUiState, actions: RunActions, modifier
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("Run", style = MaterialTheme.typography.headlineSmall)
-        val locked = run.running || form.busy
-
+        val locked = run.running || form.busy || form.scheduled != null
         OutlinedTextField(
             form.username, actions.onUsername, Modifier.fillMaxWidth(),
             label = { Text("Username") }, singleLine = true, enabled = !locked,
@@ -110,9 +136,41 @@ fun RunScreen(form: RunFormState, run: RunUiState, actions: RunActions, modifier
             OutlinedButton(onClick = actions.onLogout, enabled = !locked && form.sessionLabel != null) { Text("Log out") }
         }
         form.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
+        form.scheduled?.let { ScheduledCard(it, form.busy, actions) }
+        if (form.needsExactAlarm) ExactAlarmCard(form.busy, actions)
         StatusCard(run)
         ResultCard(run)
+    }
+}
+
+@Composable
+private fun ScheduledCard(info: ScheduledInfo, busy: Boolean, actions: RunActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Scheduled", style = MaterialTheme.typography.titleMedium)
+            Text("Scheduled start at ${info.fireAt} (release ${info.release} IST). The app will wake ${info.lead} before.")
+            OutlinedButton(onClick = actions.onCancelScheduled, enabled = !busy) { Text("Cancel scheduled start") }
+        }
+    }
+}
+
+@Composable
+private fun ExactAlarmCard(busy: Boolean, actions: RunActions) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Exact alarms are not allowed", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "The quota opens many hours from now, so the app would wake itself shortly before it. " +
+                    "Allow exact alarms for this app, then press Start again.",
+            )
+            Button(onClick = actions.onAllowExactAlarms) { Text("Allow exact alarms") }
+            Text(
+                "Starting now instead keeps the run active for hours. Android stops background data sync " +
+                    "after 6 hours per day, so the run may be stopped before the release.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = actions.onStartNow, enabled = !busy) { Text("Start now anyway") }
+        }
     }
 }
 

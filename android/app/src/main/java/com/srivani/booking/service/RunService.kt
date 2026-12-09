@@ -14,6 +14,7 @@ import com.srivani.booking.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -37,15 +38,35 @@ class RunService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val graph = (application as App).graph
-        startForeground(NOTIFICATION_ID, notification("Starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        val foreground = try {
+            startForeground(NOTIFICATION_ID, notification("Starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            true
+        } catch (e: RuntimeException) {
+            // Android 14+/15 refuse the start when the daily dataSync budget is used up or the start is not
+            // allowed (ForegroundServiceStartNotAllowedException is an IllegalStateException; SecurityException
+            // for a missing permission). The run still happens in this process while the app is on screen.
+            if (e !is IllegalStateException && e !is SecurityException) throw e
+            Notices.post(this, Notices.ID_RUN_ALERT, TimeoutPolicy.MSG_BUDGET)
+            false
+        }
         if (intent?.action == ACTION_STOP) {
             graph.scope.launch { graph.controller.stop() }
             if (watcher == null) stopSelf()
             return START_NOT_STICKY
         }
         if (watcher == null) {
+            val scheduled = intent?.action == ACTION_SCHEDULED
             watcher = scope.launch {
                 val state = graph.controller.state
+                if (scheduled) {
+                    // Alarm start: log in again if the session expired, then start the run (the engine is
+                    // invoked once). Hold the locks from here so the CPU stays up during the re-login.
+                    acquireLocks()
+                    val fired = graph.scope.async { graph.controller.fireScheduled() }.await()
+                    if (!fired.ok) {
+                        Notices.post(this@RunService, Notices.ID_RUN_ALERT, fired.error ?: "Scheduled start failed")
+                    }
+                }
                 // The caller starts the service just before or after the controller marks the run running.
                 val started = withTimeoutOrNull(START_GRACE_MS) { state.first { it.running } }
                 if (started != null) {
@@ -61,7 +82,41 @@ class RunService : Service() {
                 stopSelf()
             }
         }
+        if (!foreground) updateNotification("Running")
         return START_NOT_STICKY
+    }
+
+    /** Android 14 overload (short services); a dataSync timeout arrives in the two-argument form. */
+    override fun onTimeout(startId: Int) = handleTimeout()
+
+    /** Android 15: the dataSync budget (6 h per 24 h) ran out. */
+    override fun onTimeout(startId: Int, fgsType: Int) = handleTimeout()
+
+    private fun handleTimeout() {
+        val graph = (application as App).graph
+        val st = graph.controller.state.value
+        when (TimeoutPolicy.decide(graph.controller.isRunning, st.bookingPostSent)) {
+            TimeoutPolicy.Decision.STOP_SERVICE -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            TimeoutPolicy.Decision.STOP_RUN -> {
+                // Same as the Stop button (exit 130, username released). No booking POST was sent yet.
+                // Runs in the process scope: the watcher stops this service (and its scope) as soon as the run ends.
+                val app = applicationContext
+                graph.scope.launch {
+                    withTimeoutOrNull(STOP_WAIT_MS) { graph.controller.stop() }
+                    Notices.post(app, Notices.ID_RUN_ALERT, TimeoutPolicy.MSG_STOPPED)
+                }
+            }
+            TimeoutPolicy.Decision.KEEP_RUN_DETACHED -> {
+                // The booking POST was sent: never cancel. Leave the notification and end the service so the
+                // process can finish the payment through the visible checkout screen.
+                Notices.post(this, Notices.ID_RUN_ALERT, TimeoutPolicy.MSG_DETACHED)
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelf()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -115,12 +170,19 @@ class RunService : Service() {
     companion object {
         const val NOTIFICATION_ID = 7
         const val ACTION_STOP = "com.srivani.booking.STOP"
+        const val ACTION_SCHEDULED = "com.srivani.booking.SCHEDULED"
+        private const val STOP_WAIT_MS = 4_000L
         private const val START_GRACE_MS = 15_000L
         private const val MAX_LOCK_MS = 6 * 60 * 60 * 1000L
 
         /** Call from the foreground app right before or after starting a run or login. */
         fun start(context: Context) {
             context.startForegroundService(Intent(context, RunService::class.java))
+        }
+
+        /** From the start alarm: starts the service, which fires the persisted schedule. */
+        fun startScheduled(context: Context) {
+            context.startForegroundService(Intent(context, RunService::class.java).setAction(ACTION_SCHEDULED))
         }
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
 import com.srivani.booking.data.ThemeMode
 import com.srivani.booking.domain.Pilgrim
@@ -42,6 +43,49 @@ class RunScreenTest {
         rule.onNodeWithText("Log in").performClick()
         rule.onNodeWithText("Start").performClick()
         assertEquals(listOf(1, 1, 1), listOf(users, login, start))
+    }
+
+    @Test
+    fun scheduledCardShowsTimesCancelsAndLocksTheForm() {
+        var start = 0
+        var cancel = 0
+        rule.setContent {
+            AppTheme(ThemeMode.LIGHT) {
+                RunScreen(
+                    RunFormState(
+                        username = "alice", sessionLabel = "Logged in as alice",
+                        scheduled = ScheduledInfo("02:30", "03:00:00", "30 min"),
+                    ),
+                    RunUiState(),
+                    RunActions(onStart = { start++ }, onCancelScheduled = { cancel++ }),
+                )
+            }
+        }
+        rule.onNodeWithText("Scheduled start at 02:30 (release 03:00:00 IST). The app will wake 30 min before.").assertExists()
+        rule.onNodeWithText("Start").assertIsNotEnabled()
+        rule.onNodeWithText("Log out").assertIsNotEnabled()
+        rule.onNodeWithText("Cancel scheduled start").performClick()
+        assertEquals(listOf(0, 1), listOf(start, cancel))
+    }
+
+    @Test
+    fun missingExactAlarmPermissionShowsThePromptAndStartNowWarning() {
+        var allow = 0
+        var now = 0
+        rule.setContent {
+            AppTheme(ThemeMode.LIGHT) {
+                RunScreen(
+                    RunFormState(username = "alice", sessionLabel = "Logged in as alice", needsExactAlarm = true),
+                    RunUiState(),
+                    RunActions(onAllowExactAlarms = { allow++ }, onStartNow = { now++ }),
+                )
+            }
+        }
+        rule.onNodeWithText("Exact alarms are not allowed").assertExists()
+        rule.onNodeWithText("Allow exact alarms").performClick()
+        rule.onNodeWithText("Start now anyway").performClick()
+        rule.onNodeWithText("Android stops background data sync after 6 hours per day", substring = true).assertExists()
+        assertEquals(listOf(1, 1), listOf(allow, now))
     }
 
     @Test

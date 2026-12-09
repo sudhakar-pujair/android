@@ -80,6 +80,51 @@ class StoresTest {
     }
 
     @Test
+    fun scheduleSettingsRoundTripStayOutOfTheEngineJsonAndDefaultToAppConstants() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { File(tmp.root, "sched.preferences_pb") })
+        assertEquals(1800, repo.current().leadSeconds)
+        assertEquals(18000, repo.current().thresholdSeconds)
+        assertEquals(600, repo.current().keepAliveSeconds)
+        // seconds-scale values (the emulator E2E) are accepted by the repository
+        repo.save(AppSettings(scheduleLeadSeconds = 15, scheduleThresholdSeconds = 20, scheduleKeepAliveSeconds = 10))
+        val back = repo.current()
+        assertEquals(15, back.scheduleLeadSeconds)
+        assertEquals(20, back.scheduleThresholdSeconds)
+        assertEquals(10, back.scheduleKeepAliveSeconds)
+        assertEquals("{}", back.toEngineSettingsJson())
+        assertEquals(1800, AppSettings().withDefaults("{}").scheduleLeadSeconds)
+        assertEquals(15, back.withDefaults("{}").scheduleLeadSeconds)
+        repo.save(AppSettings())
+        assertNull(repo.current().scheduleLeadSeconds)
+        scope.cancel()
+    }
+
+    @Test
+    fun scheduleErrorEnforcesTheUiBounds() {
+        assertNull(AppSettings().scheduleError())
+        assertTrue(AppSettings(scheduleLeadSeconds = 30).scheduleError()!!.contains("Wake-up lead"))
+        assertTrue(AppSettings(scheduleLeadSeconds = 7201, scheduleThresholdSeconds = 40000).scheduleError()!!.contains("Wake-up lead"))
+        assertTrue(AppSettings(scheduleLeadSeconds = 1800, scheduleThresholdSeconds = 1860).scheduleError()!!.contains("threshold"))
+        assertTrue(AppSettings(scheduleKeepAliveSeconds = 4).scheduleError()!!.contains("Keep-alive"))
+        assertNull(AppSettings(scheduleLeadSeconds = 60, scheduleThresholdSeconds = 3600, scheduleKeepAliveSeconds = 900).scheduleError())
+    }
+
+    @Test
+    fun scheduleStorePersistsOptionsOnlyAndTakesOnce() {
+        val store = com.srivani.booking.domain.FileScheduleStore(File(tmp.root, "x/sched.json"))
+        assertNull(store.read())
+        val s = com.srivani.booking.domain.ScheduledStart("a@x.com", "A1", false, true, "UNION", true, true, 2, 2000L, 1000L)
+        store.write(s)
+        assertEquals(s, com.srivani.booking.domain.FileScheduleStore(File(tmp.root, "x/sched.json")).read())
+        assertFalse(File(tmp.root, "x/sched.json").readText().contains("token", ignoreCase = true))
+        assertFalse(File(tmp.root, "x/sched.json").readText().contains("password", ignoreCase = true))
+        assertEquals(s, store.take())
+        assertNull(store.take())
+        assertNull(store.read())
+    }
+
+    @Test
     fun defaultsFillOnlyUnsetFields() {
         val defaults = """{"continue_race_count":3,"quota_refresh_seconds":120,"continue_lead_ms":0,
             "sheet":{"doc":"D0","webapp":"W0","login_details_webapp":"L0","tabs":{"A1":0,"A2":9}}}"""

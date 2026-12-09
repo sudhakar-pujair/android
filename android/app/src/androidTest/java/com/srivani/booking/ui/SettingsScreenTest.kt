@@ -42,6 +42,23 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun exactAlarmRowShowsStateAndOffersTheButtonOnlyWhenNotAllowed() {
+        var asked = 0
+        val allowed = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            AppTheme(ThemeMode.LIGHT) {
+                SettingsScreen(SettingsUiState(exactAlarmsAllowed = allowed.value), {}, {}, {}, onRequestExactAlarms = { asked++ })
+            }
+        }
+        rule.onNodeWithText("Exact alarms: not allowed").assertExists()
+        rule.onNodeWithText("Allow exact alarms").performClick()
+        assertEquals(1, asked)
+        rule.runOnIdle { allowed.value = true }
+        rule.onNodeWithText("Exact alarms: allowed").assertExists()
+        rule.onNodeWithText("Allow exact alarms").assertDoesNotExist()
+    }
+
+    @Test
     fun exemptBatteryHidesButton() {
         rule.setContent {
             AppTheme(ThemeMode.LIGHT) {

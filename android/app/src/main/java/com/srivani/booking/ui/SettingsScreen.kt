@@ -23,6 +23,7 @@ import com.srivani.booking.data.ThemeMode
 data class SettingsUiState(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val batteryExempt: Boolean = false,
+    val exactAlarmsAllowed: Boolean = true,
     val sessionLabel: String? = null,
     val message: String? = null,
 )
@@ -34,6 +35,7 @@ fun SettingsScreen(
     onRequestBatteryExemption: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestExactAlarms: () -> Unit = {},
 ) {
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -61,6 +63,11 @@ fun SettingsScreen(
             Button(onClick = onRequestBatteryExemption) { Text("Allow background activity") }
         }
 
+        Text("Scheduled start", style = MaterialTheme.typography.titleMedium)
+        Text(if (state.exactAlarmsAllowed) "Exact alarms: allowed" else "Exact alarms: not allowed")
+        if (!state.exactAlarmsAllowed) {
+            Button(onClick = onRequestExactAlarms) { Text("Allow exact alarms") }
+        }
         Text("TTD session", style = MaterialTheme.typography.titleMedium)
         Text(state.sessionLabel ?: "Not logged in")
         if (state.sessionLabel != null) {

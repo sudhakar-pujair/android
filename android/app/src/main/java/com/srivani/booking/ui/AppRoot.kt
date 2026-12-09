@@ -21,7 +21,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.srivani.booking.service.BatteryOptimization
-
+import com.srivani.booking.service.StartScheduler
 private val TABS = listOf("Run", "Configuration", "Logs", "Settings")
 
 @Composable
@@ -39,6 +39,7 @@ fun AppRoot() {
             if (e == Lifecycle.Event.ON_RESUME) {
                 settingsVm.refresh()
                 runVm.refreshSession()
+                runVm.refreshSchedule()
             }
         }
         owner.lifecycle.addObserver(obs)
@@ -83,6 +84,9 @@ fun AppRoot() {
                                 onLogout = runVm::logout,
                                 onStart = runVm::start,
                                 onStop = runVm::stop,
+                                onCancelScheduled = runVm::cancelScheduled,
+                                onAllowExactAlarms = { context.startActivity(StartScheduler.requestIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                                onStartNow = runVm::startNow,
                             ),
                         )
                     }
@@ -104,6 +108,7 @@ fun AppRoot() {
                             settingsVm::setTheme,
                             { context.startActivity(BatteryOptimization.requestIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                             settingsVm::logout,
+                            onRequestExactAlarms = { context.startActivity(StartScheduler.requestIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                         )
                     }
                 }

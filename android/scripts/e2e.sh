@@ -33,7 +33,7 @@ EMU_PID=""
 STARTED_EMU=0
 RC=1
 # Number of tests in the e2e package (later features bump this).
-EXPECTED_TESTS="${EXPECTED_TESTS:-6}"
+EXPECTED_TESTS="${EXPECTED_TESTS:-10}"
 
 log() { printf '[e2e] %s\n' "$*"; }
 
@@ -104,6 +104,8 @@ TEST_APK="$ANDROID_DIR/app/build/outputs/apk/androidTest/debug/app-debug-android
 "$ADB" install -r -t "$APK" >/dev/null || { log "install failed"; exit 1; }
 "$ADB" install -r -t "$TEST_APK" >/dev/null || { log "test install failed"; exit 1; }
 "$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1
+# Scheduled-start tests need the exact-alarm allowance (a user toggle in Settings on a real phone).
+"$ADB" shell appops set "$PKG" SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1
 
 # ---- wire the app to the mock
 "$ADB" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null

@@ -17,11 +17,14 @@ import com.srivani.booking.data.PythonSheets
 import com.srivani.booking.data.RunLogStore
 import com.srivani.booking.data.SecureStore
 import com.srivani.booking.data.SettingsRepository
+import com.srivani.booking.domain.FileScheduleStore
 import com.srivani.booking.domain.RunController
 import com.srivani.booking.domain.SessionKeepAlive
+import com.srivani.booking.service.StartScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 private val android.content.Context.settingsStore by preferencesDataStore(name = "settings")
@@ -44,6 +47,8 @@ class AppGraph(app: Application) {
         { defaultsJson },
         mockOrigin(app),
     )
+    val scheduleStore = FileScheduleStore(File(app.noBackupFilesDir, "scheduled-start.json"))
+    val scheduler = StartScheduler(app)
     val controller = RunController(
         engine = engine,
         appsScript = AppsScriptClient(),
@@ -55,6 +60,7 @@ class AppGraph(app: Application) {
         markers = markers,
         scope = scope,
         hostname = { Build.MODEL ?: "" },
+        scheduleStore = scheduleStore,
     )
     private val keepAlive = SessionKeepAlive(
         isRunning = { controller.isRunning },
@@ -64,6 +70,8 @@ class AppGraph(app: Application) {
 
     suspend fun effectiveSettings(): AppSettings = settingsRepo.current().withDefaults(defaultsJson)
 
+    /** Interval of the alarm-driven keep-alive pings while a start is scheduled. */
+    fun keepAliveMs(): Long = runBlocking { effectiveSettings().keepAliveSeconds * 1000L }
     fun startKeepAlive() = keepAlive.start(scope)
 
     /** Debug builds only: a mock-server origin (http, loopback) in `<noBackupFilesDir>/mock-origin.txt`. */
@@ -91,12 +99,16 @@ class App : Application() {
             NotificationChannel(CHANNEL_RUN, "Booking run", NotificationManager.IMPORTANCE_LOW),
         )
         nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ALERT, "Alerts", NotificationManager.IMPORTANCE_HIGH),
+        )
+        nm.createNotificationChannel(
             NotificationChannel(CHANNEL_CHECKOUT, "Payment checkout", NotificationManager.IMPORTANCE_HIGH),
         )
     }
 
     companion object {
         const val CHANNEL_RUN = "run"
+        const val CHANNEL_ALERT = "alert"
         const val CHANNEL_CHECKOUT = "checkout"
     }
 }

@@ -10,6 +10,7 @@ import com.srivani.booking.data.RunLogEntry
 import com.srivani.booking.data.ThemeMode
 import com.srivani.booking.domain.RunController
 import com.srivani.booking.domain.RunUiState
+import com.srivani.booking.domain.StartOutcome
 import com.srivani.booking.domain.StartParams
 import com.srivani.booking.service.BatteryOptimization
 import com.srivani.booking.service.RunService
@@ -42,6 +43,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         extra.update {
             it.copy(
                 batteryExempt = BatteryOptimization.isIgnoring(getApplication()),
+                exactAlarmsAllowed = g.scheduler.canScheduleExact(),
                 sessionLabel = g.controller.session()?.let { s -> "Logged in as ${s.username}" },
             )
         }
@@ -103,9 +105,11 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
                 if (_form.value.tab != before || _form.value.preview == PreviewState.Idle) refreshPreview()
             }
         }
+        viewModelScope.launch {
+            c.scheduled.collect { s -> _form.update { it.copy(scheduled = s?.let(ScheduledInfo::from)) } }
+        }
         refreshSession()
     }
-
     fun selectTab(tab: String) {
         _form.update { it.copy(tab = tab) }
         refreshPreview()
@@ -189,25 +193,65 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun startParams(f: RunFormState) = StartParams(
+        username = f.username,
+        tab = f.tab,
+        noNtp = f.noNtp,
+        showAadhaar = f.showAadhaar,
+        gateway = f.gateway,
+        quotaRefresh = f.quotaRefresh,
+        continueParallel = f.continueParallel,
+        tickets = f.pilgrims.size,
+    )
+
+    /** Start now, or schedule an exact alarm when the quota release is far away. */
     fun start() {
         val f = _form.value
         viewModelScope.launch {
-            _form.update { it.copy(busy = true, message = null) }
-            val r = c.start(
-                StartParams(
-                    username = f.username,
-                    tab = f.tab,
-                    noNtp = f.noNtp,
-                    showAadhaar = f.showAadhaar,
-                    gateway = f.gateway,
-                    quotaRefresh = f.quotaRefresh,
-                    continueParallel = f.continueParallel,
-                    tickets = f.pilgrims.size,
-                ),
-            )
+            _form.update { it.copy(busy = true, message = null, needsExactAlarm = false) }
+            var message: String? = null
+            when (val o = c.startOrSchedule(startParams(f), canSchedule = g.scheduler.canScheduleExact())) {
+                StartOutcome.Started -> RunService.start(getApplication())
+                is StartOutcome.Scheduled -> try {
+                    g.scheduler.arm(o.schedule.fireAtMs)
+                    val ping = g.keepAliveMs()
+                    if (System.currentTimeMillis() + ping < o.schedule.fireAtMs) g.scheduler.armKeepAlive(ping)
+                } catch (e: SecurityException) {
+                    c.cancelScheduled()
+                    g.scheduler.cancel()
+                    message = "Could not set the exact alarm. Allow exact alarms in Settings and try again."
+                }
+                is StartOutcome.NeedsExactAlarm -> _form.update { it.copy(needsExactAlarm = true) }
+                is StartOutcome.Failed -> message = o.error
+            }
+            _form.update { it.copy(busy = false, message = message) }
+        }
+    }
+
+    /** The user chose to run now although the release is far away (no exact-alarm permission). */
+    fun startNow() {
+        val f = _form.value
+        viewModelScope.launch {
+            _form.update { it.copy(busy = true, message = null, needsExactAlarm = false) }
+            val r = c.start(startParams(f))
             if (r.ok) RunService.start(getApplication())
             _form.update { it.copy(busy = false, message = r.error) }
         }
+    }
+
+    fun cancelScheduled() {
+        viewModelScope.launch {
+            _form.update { it.copy(busy = true, message = null) }
+            g.scheduler.cancel()
+            val r = c.cancelScheduled()
+            _form.update { it.copy(busy = false, message = r.error) }
+        }
+    }
+
+    /** Re-read the persisted schedule (on resume) and drop the permission prompt once the permission is granted. */
+    fun refreshSchedule() {
+        c.refreshSchedule()
+        if (_form.value.needsExactAlarm && g.scheduler.canScheduleExact()) _form.update { it.copy(needsExactAlarm = false) }
     }
 
     fun stop() {

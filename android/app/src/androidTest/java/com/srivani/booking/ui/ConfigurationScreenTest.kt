@@ -55,6 +55,39 @@ class ConfigurationScreenTest {
     }
 
     @Test
+    fun scheduleFieldsTakeMinutesAndHoursAndKeepUnchangedValues() {
+        var saved: AppSettings? = null
+        val withSchedule = base.copy(scheduleLeadSeconds = 1800, scheduleThresholdSeconds = 18000)
+        rule.setContent {
+            AppTheme(ThemeMode.LIGHT) { ConfigurationScreen(withSchedule, null, onSave = { saved = it }, onResetDefaults = {}) }
+        }
+        rule.onNodeWithText("30").assertExists()
+        rule.onNodeWithText("5").assertExists()
+        rule.onNodeWithText("Save").performClick()
+        assertEquals(1800, saved?.scheduleLeadSeconds)
+        assertEquals(18000, saved?.scheduleThresholdSeconds)
+        rule.onNodeWithText("Wake-up lead minutes (1-120)").performTextClearance()
+        rule.onNodeWithText("Wake-up lead minutes (1-120)").performTextInput("45")
+        rule.onNodeWithText("Schedule start when release is over (hours, 1-12)").performTextClearance()
+        rule.onNodeWithText("Schedule start when release is over (hours, 1-12)").performTextInput("8")
+        rule.onNodeWithText("Save").performClick()
+        assertEquals(2700, saved?.scheduleLeadSeconds)
+        assertEquals(28800, saved?.scheduleThresholdSeconds)
+    }
+
+    @Test
+    fun rejectsScheduleValuesOutOfRange() {
+        var saved: AppSettings? = null
+        rule.setContent {
+            AppTheme(ThemeMode.LIGHT) { ConfigurationScreen(base, null, onSave = { saved = it }, onResetDefaults = {}) }
+        }
+        rule.onNodeWithText("Schedule start when release is over (hours, 1-12)").performTextInput("13")
+        rule.onNodeWithText("Save").performClick()
+        assertNull(saved)
+        rule.onNodeWithText("Schedule threshold (hours) must be an integer between 1 and 12").assertExists()
+    }
+
+    @Test
     fun resetCallsBack() {
         var reset = 0
         rule.setContent {

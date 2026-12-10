@@ -1,5 +1,11 @@
 package com.srivani.booking.ui
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -249,8 +255,17 @@ private fun AccountRow(form: RunFormState, locked: Boolean, actions: RunActions)
     val c = Ui.colors
     val s = form.session
     val loggedIn = form.loggedIn
+    val line = c.soft
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        // Dashed line above, like the design's `.row`.
+        Modifier.fillMaxWidth()
+            .drawBehind {
+                drawLine(
+                    line, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
+                )
+            }
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -291,10 +306,20 @@ private fun AccountRow(form: RunFormState, locked: Boolean, actions: RunActions)
 private fun UpiBox(form: RunFormState) {
     val c = Ui.colors
     val upi = form.upi
+    val upiBorder = c.fieldBorder
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(c.logBg)
+            .drawBehind {
+                // Design `.upi`: 1px dashed border.
+                val w = 1.dp.toPx()
+                drawRoundRect(
+                    upiBorder, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w),
+                    cornerRadius = CornerRadius(10.dp.toPx()),
+                    style = Stroke(width = w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))),
+                )
+            }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -380,7 +405,13 @@ private fun LogBox(lines: List<String>) {
         Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(c.logBg).padding(8.dp).testTag("live-log-lines"),
     ) {
         if (lines.isEmpty()) Text("No output yet", color = c.hint, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-        for (l in lines) Text(l, color = c.logText, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp)
+        // One line per transcript line, cut with "…" as in the design's live log.
+        for (l in lines) {
+            Text(
+                l, color = c.logText, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -1,6 +1,10 @@
 package com.srivani.booking.e2e
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -96,6 +100,12 @@ open class E2EBase {
     protected fun openTab(label: String) {
         rule.onNodeWithTag("nav-$label").performClick()
         rule.waitForIdle()
+        // The result view of a run that an earlier test finished stays until "New booking" dismisses it.
+        if (label == "Run" && rule.onAllNodesWithText("New booking").fetchSemanticsNodes().isNotEmpty()) {
+            // It sits below the fold, so click through semantics rather than a touch.
+            rule.onNodeWithText("New booking").performSemanticsAction(SemanticsActions.OnClick)
+            rule.waitForIdle()
+        }
     }
 
     protected fun loginThroughTheUi() {
@@ -106,8 +116,11 @@ open class E2EBase {
         rule.onNodeWithText(USER).performClick()
         // Tickets come from the pilgrim count of the tab (one sheet row in the mock).
         rule.waitUntil(60_000) { rule.onAllNodesWithText("1 · 1 (auto)").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("ttd-toggle").assertTextEquals("Login")
         rule.onNodeWithTag("ttd-toggle").performClick()
         rule.waitUntil(240_000) { rule.onAllNodesWithText("Logged in · userId", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // One button: it turns into Logout once logged in.
+        rule.onNodeWithTag("ttd-toggle").assertTextEquals("Logout")
     }
 
     /** Sets a text field through its semantics action, so no soft keyboard is shown (it crashes headless emulators). */
@@ -137,6 +150,10 @@ open class E2EBase {
     }
 
     // ---- assertions
+    /** Checkpoint `n` (1-7) of the Run tab timeline is in [state] (done/current/todo/failed/skipped). */
+    protected fun assertCheckpoint(n: Int, state: String) {
+        rule.onNodeWithTag("checkpoint-$n").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state))
+    }
 
     protected fun assertTranscriptSaved(expectedLine: String) {
         val runs = graph.runLogs.list()

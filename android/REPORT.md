@@ -3,6 +3,95 @@
 Branch `android` (from `python-ui`). The app lives in `android/`; `engine/` and `dashboard/`
 are unchanged.
 
+## New UI (overview with sections)
+
+The Compose UI follows the mockups in `docs/design/` (copied from `android-designs/overview-sections`;
+the r1-r5 Run / Settings revisions take precedence over 02 / 06 / 12). Tabs: Overview, Run, Pilgrims,
+History, Settings (the old Configuration and Logs tabs are gone). Account and Quota open from Overview;
+the log view opens from History; the checkout screen keeps its WebView and bridge and only got the
+new header, order banner and payment-watch card.
+
+- Booking process as 7 checkpoints (Reserve username, TTD login, Prepare, Countdown & quota refresh,
+  Get nonce, Book (sent once), Pay & confirm) on the Run tab before, during and after a run
+  (`domain/Checkpoints.kt`, from the transcript; the golden `RunSummary` JSON is unchanged).
+- Run options (racers, parallel Continue, lead, quota refresh, refresh seconds, default bank) and the
+  start mode (Scheduled / Immediate) are in Settings now. The Run tab has one Login / Logout button
+  and the UPI section with Copy.
+- Data additions: `AppSettings` gained `continueParallel`, `quotaRefresh`, `defaultBank`, `startMode`,
+  `showAadhaar`, `showUpi`; `AppsScriptUser` gained optional `locked`, `lockedBy`, `bookedToday`;
+  run statistics (`RunStats.kt`), race info (`Racers.kt`), pilgrim checks, suggestions and log-view
+  tabs/redaction (`LogView.kt`) are computed from saved transcripts. No new network calls.
+- Settings keeps editable fields the mockup shows read-only or leaves out (Sheet id, Tabs, both web app
+  URLs, schedule threshold), because the app has no other place to set them.
+- History now refreshes its list when the tab is shown and when a run ends (before, runs finished while
+  the app was open did not appear until a restart). Text uses CSS-like line height (1.2 em, no
+  letter spacing) to match the mockups; the live log cuts long lines with "…".
+
+### Values shown as "unavailable"
+
+Never invented; shown as `unavailable` (or not shown, where noted):
+
+- Hedges: the engine prints no hedge lines, so hedge counts are unavailable; only racers and the
+  winner (`racer N WON in X ms`) are shown. "Avg nonce" is that winner time, not the design's hedge
+  timing, and unavailable when no saved run has it.
+- Apps Script: the deployed `Usernames.gs` list returns only non-locked usernames, so "locked by
+  others" and "booked today" are unavailable; "available" is the list size.
+- Overview / Quota: Fires at (local), Released, Failed, Website timer, Donation range, Darshan per
+  person, Persons allowed, clock-offset uncertainty are always unavailable. Release time, Available,
+  Success / Pending, reporting slot and clock offset appear only after a run printed them. Bank
+  amount shows `BANK · unavailable`. Quota Refresh re-reads local state only.
+- Account: next keep-alive time is unavailable (not tracked). The design's "password stored
+  encrypted" is not shown: the password is never stored (read from the sheet at login); only the
+  session token is encrypted, and the screen says so. The TTD session shows "saved", not "valid"
+  (validity is not checked offline).
+- Pilgrims: Total (donation) and the persons-vs-donation check are unavailable (donation not known).
+- Run result: "Marked booked in sheet" and "Login Details row" are unavailable (the app does not
+  track their outcome on screen; the mock confirms both happen). Settings "Engine Python" is
+  unavailable until the interpreter started.
+- Checkpoint times: from transcript line stamps; checkpoint 1 has no time unless the controller
+  supplies it; checkpoint 7 uses the last stamp before the payment line. Prepare shows the engine's
+  `[prep k/N]` count (7 or 8).
+- Checkout: bank and order come from the run summary, `unavailable` if absent. Log-view tabs are
+  derived (Booking = without debug/trace lines, Debug = all, Payment = lines about payment); the
+  engine has no separate streams.
+
+### Screenshots
+
+`docs/screenshots/*.png` are emulator screenshots (AVD `srivani-test`, 1080x2400, mock data) taken by
+`androidTest/.../shots/ScreenshotTour.kt` with `UiAutomation.takeScreenshot()` (the same frame buffer
+as `adb exec-out screencap`, taken from inside the test so each state is captured at the right
+moment) and pulled by `e2e.sh` when `E2E_SHOTS_DIR` is set. Screens: Overview (empty and after runs),
+Run (logged out, logged in, scheduled, live, failed, success), Account, Quota, Pilgrims, Checkout,
+History, Log view, Settings, and dark Settings / Overview / Run / History.
+`docs/screenshots/comparison-board.png` (from `comparison-board.html`, headless Chrome; no PIL or
+ImageMagick on this machine) shows each next to its mockup. Remaining visible differences: the
+emulator's density and system font make everything larger than the 390 pt mockups; mock data differs
+from the mockup data; the success banner is light green instead of the mockup's solid green; the
+design's hedge and "locked by others" values are unavailable (above).
+
+### Verification of the new UI
+
+Run on branch `android`, AVD `srivani-test` (Android 15, arm64-v8a), 10 Dec 2026 IST:
+
+- `./gradlew assembleDebug testDebugUnitTest lint connectedDebugAndroidTest`: assembleDebug,
+  testDebugUnitTest (78 JVM tests, 0 failures) and lint (0 errors, 44 warnings) passed. The first
+  `connectedDebugAndroidTest` on the freshly booted emulator failed: the e2e tests found a stale
+  `mock-origin.txt` with no mock running (ConnectException), and `CheckoutBridgeTest.razorpayResultReachesTheBridge`
+  timed out once while the emulator was still settling. After clearing the stale file the rerun passed:
+  55 tests, 11 skipped (e2e package and `ScreenshotTour` skip themselves without the mock), 0 failed.
+- `bash scripts/e2e.sh`: E2E OK, 10/10 tests through the new UI (Run tab, username picker, one
+  Login / Logout button asserted to flip, checkpoint states asserted after the full booking
+  (1-6 done, 7 not done) and the sold-out run (1-5 done, 6 failed)), booking POST count 1 per run,
+  no FORTIFY / Fatal signal / tombstone / process-died lines, logcat free of the test password, token and
+  payment checksum. Test change: `openTab("Run")` dismisses a result view left by the previous test with
+  **New booking** (the controller is shared across tests); the 9 failures before that fix were
+  all "no picker-username node".
+- `bash scripts/e2e-repeat.sh 3`: 3/3 PASS from cold boots (362, 365, 562 s), 0 abort lines.
+- `ScreenshotTour` through `e2e.sh`: E2E OK, 2 booking POSTs for its 2 runs (one each), 19 screenshots.
+- Adapter pytest: 58 passed. Engine pytest: 88 passed, 1 skipped (same as before).
+- `git status` shows no changes under `engine/` or `dashboard/`; the dashboard tests were not rerun
+  (nothing they cover changed, and running them here could disturb the dashboard on :5005).
+
 ## Engine changes
 
 None. `git diff python-ui -- engine dashboard` is empty.

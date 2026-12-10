@@ -138,6 +138,12 @@ if [ -n "${E2E_TEST:-}" ]; then FILTER=(-e class "$E2E_TEST"); else FILTER=(-e p
   "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" >"$WORK/instrument.txt" 2>&1
 grep -E "^(INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|INSTRUMENTATION_RESULT|INSTRUMENTATION_CODE)" "$WORK/instrument.txt" | head -80
 "$ADB" logcat -b all -d >"$WORK/logcat.txt" 2>&1
+# Screenshots saved by com.srivani.booking.shots.ScreenshotTour (only when asked for).
+if [ -n "${E2E_SHOTS_DIR:-}" ]; then
+  mkdir -p "$E2E_SHOTS_DIR"
+  "$ADB" pull "/sdcard/Android/data/$PKG/files/shots/." "$E2E_SHOTS_DIR" >/dev/null 2>&1 \
+    && log "screenshots pulled to $E2E_SHOTS_DIR" || log "no screenshots to pull"
+fi
 
 FAIL=0
 # Raw instrumentation status codes: 1 start, 0 pass, -1 error, -2 failure, -3 ignored, -4 assumption failure (skipped).

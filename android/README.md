@@ -70,61 +70,76 @@ install. Android may show a Play Protect warning for an app not from the Play St
    otherwise Android can pause the app while it waits for the quota release. Some phone makers
    (Xiaomi, Oppo, Vivo, Samsung, OnePlus) also have their own "auto start" or "app battery saver"
    switches; set the app to "No restrictions" there too.
-3. **Settings > Exact alarms**: for a scheduled start (see Booking run) Android must allow exact
-   alarms for the app (Android 12+: Settings > Apps > Special app access > Alarms & reminders).
-   The Settings tab shows "Exact alarms: allowed / not allowed" with a button that opens that screen.
-4. **Configuration**: the fields start with the engine's own defaults from
-   `engine/srivani-config.json`.
-   - Google Sheet id, and Tabs as `NAME=gid` lines (one per booking tab).
-   - Username reservation web app URL (`Usernames.gs`, lock/unlock/booked) and Login Details web
-     app URL (`LoginDetails.gs`). Leave a URL empty to turn that feature off.
-   - Retry times (1-100), Continue lead ms (0-10000), Quota refresh seconds (1-600).
-   - Scheduled start: wake-up lead in minutes (1-120, default 30) and the threshold in hours
-     (1-12, default 5): a release further away than the threshold is scheduled instead of started now.
-   - Save. "Reset to defaults" goes back to the engine defaults.
-   - Settings also has the theme (System / Light / Dark).
+3. **Settings > Start mode > Exact alarms**: for a scheduled start (see Booking run) Android must allow
+   exact alarms for the app (Android 12+: Settings > Apps > Special app access > Alarms & reminders).
+   The row shows "allowed" / "not allowed"; the Run tab offers **Allow exact alarms** when needed.
+4. **Settings** (Save at the top right; the fields start with the engine's own defaults from
+   `engine/srivani-config.json`):
+   - **Run options** (moved here from the Run tab): Retry times (racers, 1-100), Parallel Continue,
+     Continue lead ms (0-10000), Quota refresh on/off, Refresh before release seconds (1-600), Default bank.
+   - **Start mode**: Scheduled or Immediate, the wake-up lead and the threshold: a release further
+     away than the threshold is scheduled instead of started now. Immediate never schedules.
+   - **Google Sheet**: Sheet id, Tabs as `NAME=gid` lines, the Username reservation web app URL
+     (`Usernames.gs`, lock/unlock/booked) and the Login Details web app URL (`LoginDetails.gs`).
+     Leave a URL empty to turn that feature off.
+   - **Privacy & display**: Show Aadhaar numbers, Show UPI, Theme (System / Light / Dark).
+   - "Reset to defaults" goes back to the engine defaults.
+
+## Tabs
+
+The bottom bar has **Overview**, **Run**, **Pilgrims**, **History** and **Settings**.
+- **Overview**: sections (filter chips All / Run / Account / Quota / History) for the countdown, account
+  and session, quota and booking, the last 7 runs and the pilgrims. **Open Account ›** and **Open Quota ›**
+  open the Account and Quota pages (back with **‹ Overview**). The bottom bar opens Run.
+- **Pilgrims**: the pilgrims of the chosen sheet tab with checks (ages, ID numbers), **Reload sheet**
+  and **Show / Hide Aadhaar**.
+- **History**: saved runs with filters (All / Booked / Failed / Unknown), the last 7 runs, success rate
+  and average nonce time. Tap a run for its log (Booking / Debug / Payment chips, Share, Delete, Back).
+  Share redacts the password, token, nonce, Authorization and Cookie values.
+
+Values the app cannot obtain are shown as "unavailable" (see `REPORT.md`).
 
 ## Booking run
 
 On **Run**:
-
-1. Type the username or tap **Load usernames** (non-locked names from the reservation web app),
-   pick the tab and the bank (UNION / ICICI / HDFC). There is no tickets field: the **Pilgrims**
-   card loads the tab's pilgrims from the sheet (also on tab change and **Refresh**), shows
-   `Tickets: N` (N = number of pilgrims, recorded in the Login Details row) and one line per pilgrim.
-   IDs are masked unless **Show Aadhaar numbers** is on; the UPI ID is masked (`***@okbank`)
-   unless **Show UPI** is on. If the sheet cannot be read the card shows the error and tickets is 0;
-   Start stays available because the engine reads the sheet itself.
-2. **Log in** reserves the username through the web app (when configured) and logs in to TTD.
-   The password comes from the Usernames sheet; it is handed to the engine in memory and is never
-   saved by the app. The TTD session (token and cookies) is kept only in
-   EncryptedSharedPreferences (Android Keystore).
-3. **Start** first reads the quota release time (engine `--when`, read-only).
-   - Release within the threshold (default 5 h), already open, or unknown: it runs the engine
-     (`--submit`) now. A foreground notification with a Stop button keeps the app alive; a wake lock
-     and a low-latency Wi-Fi lock are held only while the run is active. The Status card shows the
-     steps, countdown, quota and order id; the Result card shows the outcome.
+1. **Booking** section: pick the sheet tab, the bank (UNION / ICICI / HDFC) and the username (the list
+   is the non-locked names from the reservation web app; without that web app there is no list).
+   **Pilgrims · Tickets** comes from the tab's pilgrims (tickets = number of pilgrims, recorded in the
+   Login Details row). The **UPI** section shows the VPA from the sheet, masked (`***@okbank`) unless
+   Settings > Show UPI is on, with **Copy**.
+2. **TTD account**: one **Login / Logout** button. Login reserves the username through the web app
+   (when configured) and logs in to TTD. The password comes from the Usernames sheet; it is handed to
+   the engine in memory and is never saved by the app. The TTD session (token and cookies) is kept
+   only in EncryptedSharedPreferences (Android Keystore).
+3. **Booking checkpoints** show the process as 7 steps: Reserve username, TTD login, Prepare,
+   Countdown & quota refresh, Get nonce (/dms/continue), Book (sent once), Pay & confirm. Each is
+   done (green tick), current (amber ring), to do (grey), failed (red cross) or skipped.
+4. **Start booking** (bottom bar, enabled once logged in) first reads the quota release time (engine
+   `--when`, read-only).
+   - Release within the threshold (default 5 h), already open, unknown, or Start mode Immediate: it
+     runs the engine (`--submit`) now. A foreground notification with a Stop button keeps the app alive;
+     a wake lock and a low-latency Wi-Fi lock are held only while the run is active. The Run tab switches
+     to the live view (account line, checkpoints, live log) with **Stop run**.
    - Release further away: no service runs while waiting. An exact alarm (alarm clock) is set for
-     the release minus the lead (default 30 min) and the **Scheduled** card shows "Scheduled start at
-     HH:mm (release HH:mm:ss IST)" with **Cancel scheduled start** (Start and Log out are disabled
-     meanwhile; the username stays reserved until cancel or the run end). Every 10 minutes an exact
-     alarm starts a short foreground service that pings TTD to keep the session alive. At the alarm
-     the app starts the run by itself, logging in again first if the session expired. After a reboot
-     the alarms are set again; if the wake-up time already passed while the phone was off, a
-     notification says so and the schedule is dropped. Without the exact-alarm allowance the app
-     does not schedule: it shows **Allow exact alarms** and a **Start now anyway** button (with the
-     6-hour warning) instead.
-4. When the booking is accepted the TTD payment page opens in the in-app browser (or tap the
-   "Payment page is ready" notification if Android blocked opening it). Pay there, then tap
-   **Close checkout**. UPI app links on the page open the UPI app.
-5. **Stop** ends a run like Ctrl+C on the desktop (exit code 130). The booking POST is sent at most
+     the release minus the lead (default 30 min) and the **Scheduled** section shows "Scheduled start at
+     HH:mm (release HH:mm:ss IST)"; the bottom bar becomes **Booking scheduled · Cancel ✕** (the username
+     stays reserved until cancel or the run end). Every 10 minutes an exact alarm starts a short
+     foreground service that pings TTD to keep the session alive. At the alarm the app starts the run
+     by itself, logging in again first if the session expired. After a reboot the alarms are set again;
+     if the wake-up time already passed while the phone was off, a notification says so and the
+     schedule is dropped. Without the exact-alarm allowance the app does not schedule: it shows
+     **Allow exact alarms** and a **Start now anyway** button (with the 6-hour warning) instead.
+5. When the booking is accepted the TTD payment page opens in the in-app checkout ("Payment · BANK",
+   "Booked · order X · pay within 15 min"), or tap the "Payment page is ready" notification if Android
+   blocked opening it. Pay there, then close the checkout. UPI app links on the page open the UPI app.
+6. **Stop run** ends a run like Ctrl+C on the desktop (exit code 130). The booking POST is sent at most
    once per run and is never retried.
-6. At run end the app appends one Login Details row and releases the username (or marks it booked
-   when payment completion was observed).
+7. At run end the Run tab shows the result (banner, checkpoints, timing, sheet updates, suggestions)
+   with **View full log** and **New booking**. The app appends one Login Details row and releases the
+   username (or marks it booked when payment completion was observed).
 
-**Logs** shows the live output and saved transcripts (`run-YYYYMMDD-HHMMSS-mmm.log`, no secrets) with open and
-delete. While the app is open and idle, a logged-in TTD session is refreshed after 8 minutes
-without activity (same as the dashboard).
+Transcripts are saved as `run-YYYYMMDD-HHMMSS-mmm.log` (no secrets). While the app is open and idle,
+a logged-in TTD session is refreshed after 8 minutes without activity (same as the dashboard).
 
 ## Tests
 
@@ -132,7 +147,7 @@ without activity (same as the dashboard).
 cd android
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ./gradlew testDebugUnitTest                 # JVM tests (run summary golden files, clients, controller)
-./gradlew connectedDebugAndroidTest         # device tests, needs an emulator or phone (E2ETest skips itself)
+./gradlew connectedDebugAndroidTest         # device tests, needs an emulator or phone (e2e and screenshot tests skip themselves)
 bash scripts/e2e.sh                         # emulator end-to-end against the mock (boots AVD srivani-test if no device)
 bash scripts/e2e-repeat.sh 5                # e2e.sh N times, each from a cold-booted emulator, with a summary table
 # adapter tests (desktop Python with the engine's test deps):
@@ -145,6 +160,14 @@ debug app's private `no_backup/mock-origin.txt`, runs the `com.srivani.booking.e
 (`EXPECTED_TESTS`, default 10; the script allows `SCHEDULE_EXACT_ALARM` with `appops` after the install), checks logcat for the test password, token and payment checksum and for
 FORTIFY / Fatal signal / tombstone / process-died lines, and stops the mock (and the emulator, if it booted it). It never contacts real
 TTD, banks, Google Sheets or Apps Script.
+
+Screenshots of every screen go to `docs/screenshots/`; `docs/screenshots/comparison-board.png`
+(rendered from `comparison-board.html` with headless Chrome) puts each next to its mockup in
+`docs/design/`. To capture them again:
+
+```sh
+E2E_TEST=com.srivani.booking.shots.ScreenshotTour E2E_SHOTS_DIR=$PWD/docs/screenshots bash scripts/e2e.sh
+```
 
 The script clears the app's data (`pm clear`) after installing, so a session or schedule left by an
 interrupted run cannot leak into the tests. TTD reports the release as a same-day IST `HH:MM:SS`, and

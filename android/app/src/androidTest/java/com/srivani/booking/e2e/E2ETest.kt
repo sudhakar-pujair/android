@@ -1,6 +1,9 @@
 package com.srivani.booking.e2e
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -87,6 +90,9 @@ class E2ETest : E2EBase() {
         assertTrue(graph.controller.state.value.summary.result.title.isNotBlank())
         rule.onNodeWithTag("result-banner").assertExists()
         rule.onAllNodesWithText("Stopped at checkpoint", substring = true).onFirst().assertExists()
+        // The booking POST was rejected: checkpoint 6 (Book) failed after 1-5 were done.
+        for (n in 1..5) assertCheckpoint(n, "done")
+        assertCheckpoint(6, "failed")
         assertNoSecretsOnDisk()
     }
 
@@ -128,6 +134,11 @@ class E2ETest : E2EBase() {
         rule.onNodeWithText("ORD-E2E-1").assertExists()
         assertTrue(summary.result.title.isNotBlank())
         rule.onAllNodesWithText(summary.result.title, substring = true).onFirst().assertExists()
+        // Checkpoints 1-6 done (Book sent once); payment was not observed, so 7 is not done.
+        for (n in 1..6) assertCheckpoint(n, "done")
+        rule.onNodeWithTag("checkpoint-7").assert(
+            SemanticsMatcher("not done") { it.config.getOrElseNullable(SemanticsProperties.StateDescription) { null } != "done" },
+        )
 
         // Run end: one Login Details row, username released (no confirmed payment), transcript saved.
         assertEquals(1, s.getJSONArray("loginDetails").length())

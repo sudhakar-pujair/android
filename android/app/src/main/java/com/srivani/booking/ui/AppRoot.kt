@@ -130,6 +130,8 @@ fun AppRoot() {
                     TAB_RUN -> RunScreen(form, run, runActions)
                     TAB_PILGRIMS -> PilgrimsScreen(form, runActions)
                     TAB_HISTORY -> {
+                        // Runs saved since the app started (or while this tab is open) must show up.
+                        LaunchedEffect(run.runId, run.finished) { logsVm.refresh() }
                         val runs by logsVm.runs.collectAsStateWithLifecycle()
                         val opened by logsVm.opened.collectAsStateWithLifecycle()
                         val stats by logsVm.stats.collectAsStateWithLifecycle()

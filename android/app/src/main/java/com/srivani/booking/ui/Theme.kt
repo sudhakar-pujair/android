@@ -1,5 +1,9 @@
 package com.srivani.booking.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material3.Typography
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -107,6 +111,18 @@ fun AppTheme(mode: ThemeMode, content: @Composable () -> Unit) {
         )
     }
     CompositionLocalProvider(LocalAppColors provides c) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme, typography = DesignTypography, content = content)
     }
+}
+
+/** CSS `line-height: normal` (about 1.2 em) and no extra letter spacing, as in the design (f.css); M3 defaults are 24 sp / 0.5 sp. */
+private fun TextStyle.css() = copy(lineHeight = 1.2.em, letterSpacing = 0.sp)
+private val DesignTypography = Typography().let { t ->
+    Typography(
+        displayLarge = t.displayLarge.css(), displayMedium = t.displayMedium.css(), displaySmall = t.displaySmall.css(),
+        headlineLarge = t.headlineLarge.css(), headlineMedium = t.headlineMedium.css(), headlineSmall = t.headlineSmall.css(),
+        titleLarge = t.titleLarge.css(), titleMedium = t.titleMedium.css(), titleSmall = t.titleSmall.css(),
+        bodyLarge = t.bodyLarge.css(), bodyMedium = t.bodyMedium.css(), bodySmall = t.bodySmall.css(),
+        labelLarge = t.labelLarge.css(), labelMedium = t.labelMedium.css(), labelSmall = t.labelSmall.css(),
+    )
 }

@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import com.srivani.booking.data.AppSettings
 import com.srivani.booking.data.ThemeMode
 import com.srivani.booking.domain.RunOutcome
@@ -84,10 +86,10 @@ class OverviewScreenTest {
         rule.onNodeWithText("Booking scheduled").assertExists()
         rule.onNodeWithText("starts 08:33 ✓").assertExists()
         rule.onNodeWithText("08:33 (30 min before)").assertExists()
-        rule.onNodeWithTag("open-history").performClick()
+        rule.onNodeWithTag("open-history").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithTag("action-bar").performClick()
-        rule.onNodeWithTag("section-pilgrims-header").performClick()
-        rule.onNodeWithTag("open-pilgrims").performClick()
+        rule.onNodeWithTag("section-pilgrims-header").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithTag("open-pilgrims").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(1, 1, 1), listOf(run, pilgrims, history))
     }
 

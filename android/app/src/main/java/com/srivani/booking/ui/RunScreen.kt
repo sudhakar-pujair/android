@@ -70,7 +70,7 @@ data class ScheduledInfo(val fireAt: String, val release: String, val lead: Stri
 }
 
 /** The saved TTD session without its token. */
-data class SessionView(val username: String, val userId: String, val lastActiveMs: Long?) {
+data class SessionView(val username: String, val userId: String, val lastActiveMs: Long?, val createdMs: Long? = null) {
     fun matches(name: String): Boolean = username.lowercase() == name.trim().lowercase()
 }
 

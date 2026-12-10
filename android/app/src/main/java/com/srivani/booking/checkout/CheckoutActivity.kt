@@ -4,6 +4,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.TextView
+import com.srivani.booking.App
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
@@ -53,15 +59,56 @@ class CheckoutActivity : Activity() {
         req.done.whenComplete { _, _ -> runOnUiThread { if (!isFinishing) finish() } }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.setBackgroundColor(Color.parseColor("#FAFAF7"))
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        // Header: close, title, secure mark (design 07).
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(8), px(6), px(14), px(6))
+        }
         val close = Button(this).apply {
-            text = "Close checkout"
+            text = "\u2715"
             contentDescription = "Close checkout"
             setOnClickListener { req.done.complete("") }
         }
-        root.addView(close, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        header.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val summary = (application as? App)?.graph?.controller?.state?.value?.summary
+        val bank = summary?.bank?.name
+        header.addView(TextView(this).apply {
+            text = "Payment" + (if (bank != null) " \u00b7 $bank" else "")
+            setTextColor(Color.parseColor("#1A1A17"))
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(TextView(this).apply {
+            text = "secure"
+            setTextColor(Color.parseColor("#2E7D32"))
+            textSize = 11f
+        })
+        root.addView(header, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // Booked banner: the order id is shown only when the run printed it.
+        val order = summary?.orderId?.takeIf { it.isNotBlank() } ?: "unavailable"
+        root.addView(TextView(this).apply {
+            text = "\u2713 Booked \u00b7 order $order \u00b7 pay within 15 min"
+            setTextColor(Color.parseColor("#2E7D32"))
+            setBackgroundColor(Color.parseColor("#E8F5E9"))
+            textSize = 12f
+            setPadding(px(14), px(8), px(14), px(8))
+        }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         val wv = WebView(this)
         webView = wv
         root.addView(wv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val watching = TextView(this).apply {
+            text = "\uD83D\uDD0E Watching for payment \u00b7 pending"
+            setTextColor(Color.parseColor("#6B6B63"))
+            setBackgroundColor(Color.WHITE)
+            textSize = 12f
+            setPadding(px(14), px(10), px(14), px(10))
+            visibility = View.GONE
+        }
+        root.addView(watching, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         setContentView(root)
 
         wv.settings.apply {
@@ -87,6 +134,7 @@ class CheckoutActivity : Activity() {
             val accept: (String) -> Unit = { json -> if (filter.accept(json)) sink(json) }
             evidence = accept
             wv.addJavascriptInterface(EvidenceEvents(accept), EVENTS_INTERFACE)
+            watching.visibility = View.VISIBLE
         }
         wv.webViewClient = object : WebViewClient() {
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {

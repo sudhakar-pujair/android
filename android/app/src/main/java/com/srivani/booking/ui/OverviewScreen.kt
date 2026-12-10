@@ -59,6 +59,8 @@ class OverviewActions(
     val onOpenRun: () -> Unit = {},
     val onOpenPilgrims: () -> Unit = {},
     val onOpenHistory: () -> Unit = {},
+    val onOpenAccount: () -> Unit = {},
+    val onOpenQuota: () -> Unit = {},
 )
 
 @Composable
@@ -96,8 +98,8 @@ fun OverviewScreen(
             for (f in OverviewFilter.entries) Chip(f.label, filter == f, { filterName = f.name })
         }
         if (OverviewSection.Countdown in shown) CountdownSection(form, run, settings)
-        if (OverviewSection.Account in shown) AccountSection(form, run)
-        if (OverviewSection.Quota in shown) QuotaSection(form, run, settings)
+        if (OverviewSection.Account in shown) AccountSection(form, run, actions)
+        if (OverviewSection.Quota in shown) QuotaSection(form, run, settings, actions)
         if (OverviewSection.History in shown) HistorySection(stats, lastRun, live || form.scheduled != null, actions)
         if (OverviewSection.Pilgrims in shown) PilgrimsSection(form, actions)
     }
@@ -129,7 +131,7 @@ private fun CountdownSection(form: RunFormState, run: RunUiState, settings: AppS
 }
 
 @Composable
-private fun AccountSection(form: RunFormState, run: RunUiState) {
+private fun AccountSection(form: RunFormState, run: RunUiState, actions: OverviewActions) {
     val s = form.session
     SectionCard("Account & session", "account", Modifier.cardMargin(), icon = "👤") {
         val name = form.username.ifBlank { run.summary.username.orEmpty() }.ifBlank { s?.username.orEmpty() }
@@ -150,11 +152,12 @@ private fun AccountSection(form: RunFormState, run: RunUiState) {
         )
         val upi = form.upi?.let { if (form.showUpi) it else maskUpi(it) }
         unavailable(upi).let { (v, t) -> KeyValueRow("UPI", v, tone = t, tag = "upi") }
+        OpenLink("Open Account ›", "open-account", actions.onOpenAccount)
     }
 }
 
 @Composable
-private fun QuotaSection(form: RunFormState, run: RunUiState, settings: AppSettings) {
+private fun QuotaSection(form: RunFormState, run: RunUiState, settings: AppSettings, actions: OverviewActions) {
     val q = run.summary.quota
     val need = form.pilgrims.size
     SectionCard("Quota & booking", "quota", Modifier.cardMargin(), icon = "🎟") {
@@ -168,6 +171,7 @@ private fun QuotaSection(form: RunFormState, run: RunUiState, settings: AppSetti
         val mode = if (settings.continueParallel) "parallel" else "sequential"
         val lead = settings.continueLeadMs?.let { "$it ms" } ?: UNAVAILABLE
         KeyValueRow("Race · Mode · Lead", "$race · $mode · $lead", tag = "race")
+        OpenLink("Open Quota ›", "open-quota", actions.onOpenQuota)
     }
 }
 
@@ -229,4 +233,12 @@ private fun PilgrimsSection(form: RunFormState, actions: OverviewActions) {
             modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = actions.onOpenPilgrims).padding(top = 6.dp).testTag("open-pilgrims"),
         )
     }
+}
+
+@Composable
+private fun OpenLink(label: String, tag: String, onClick: () -> Unit) {
+    Text(
+        label, color = Ui.colors.muted, fontSize = 12.sp,
+        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(top = 6.dp).testTag(tag),
+    )
 }

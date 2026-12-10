@@ -8,12 +8,16 @@ import com.srivani.booking.AppGraph
 import com.srivani.booking.BuildConfig
 import com.srivani.booking.data.AppSettings
 import com.srivani.booking.data.RunLogEntry
+import com.srivani.booking.data.SessionMeta
 import com.srivani.booking.data.ThemeMode
+import com.srivani.booking.data.UsernameStats
+import com.srivani.booking.data.usernameStats
 import com.srivani.booking.domain.RunController
 import com.srivani.booking.domain.RunStats
 import com.srivani.booking.domain.computeRunStats
 import com.srivani.booking.domain.statsRunOf
 import com.srivani.booking.domain.RunUiState
+import com.srivani.booking.domain.StatsRun
 import com.srivani.booking.domain.StartOutcome
 import com.srivani.booking.domain.StartParams
 import com.srivani.booking.service.BatteryOptimization
@@ -172,11 +176,46 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshSession() {
         _form.update {
             it.copy(
-                session = c.session()?.let { s -> SessionView(s.username, s.userId, s.lastActiveMillis()) },
+                session = c.session()?.let { s -> SessionView(s.username, s.userId, s.lastActiveMillis(), SessionMeta.parseIsoMillis(s.createdAt)) },
                 lockHeld = c.lockState.get() != null,
                 nowMs = System.currentTimeMillis(),
             )
         }
+    }
+
+    private val _userStats = MutableStateFlow<UserStatsState>(UserStatsState.Idle)
+    val userStats: StateFlow<UserStatsState> = _userStats
+
+    /** Count the usernames of the sheet web app for the Account screen; unavailable when it is not configured or fails. */
+    fun refreshUserStats() {
+        viewModelScope.launch {
+            if (g.effectiveSettings().webapp.isNullOrBlank()) {
+                _userStats.value = UserStatsState.Unavailable
+                return@launch
+            }
+            _userStats.value = try {
+                UserStatsState.Loaded(usernameStats(c.listUsernames(), c.lockState.get()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                UserStatsState.Unavailable
+            }
+        }
+    }
+
+    /** Release the sheet lock this phone holds (the existing unlock path). */
+    fun releaseLock() {
+        viewModelScope.launch {
+            _form.update { it.copy(busy = true, message = null) }
+            val r = c.unlock()
+            _form.update { it.copy(busy = false, message = r.error) }
+            refreshSession()
+            refreshUserStats()
+        }
+    }
+
+    fun setShowAadhaar(show: Boolean) {
+        viewModelScope.launch { g.settingsRepo.save(g.settingsRepo.current().copy(showAadhaar = show)) }
     }
 
     fun setUsername(name: String) = _form.update { it.copy(username = name) }
@@ -306,11 +345,21 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
+/** Username pool counts for Account. */
+sealed interface UserStatsState {
+    data object Idle : UserStatsState
+    data object Unavailable : UserStatsState
+    data class Loaded(val stats: UsernameStats) : UserStatsState
+}
+
 class LogsViewModel(app: Application) : AndroidViewModel(app) {
     private val g = graph()
     val live: StateFlow<RunUiState> = g.controller.state
     private val _runs = MutableStateFlow<List<RunLogEntry>>(emptyList())
     val runs: StateFlow<List<RunLogEntry>> = _runs
+    private val _stats = MutableStateFlow<Map<String, StatsRun>>(emptyMap())
+    /** Outcome and nonce time of each saved run, by name. */
+    val stats: StateFlow<Map<String, StatsRun>> = _stats
     private val _opened = MutableStateFlow<OpenedLog?>(null)
     val opened: StateFlow<OpenedLog?> = _opened
 
@@ -319,7 +368,14 @@ class LogsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
-        viewModelScope.launch { _runs.value = withContext(Dispatchers.IO) { g.runLogs.list() } }
+        viewModelScope.launch {
+            val (list, st) = withContext(Dispatchers.IO) {
+                val l = g.runLogs.list()
+                l to l.associate { it.name to statsRunOf(it, g.runLogs.read(it.name)) }
+            }
+            _runs.value = list
+            _stats.value = st
+        }
     }
 
     fun open(name: String) {

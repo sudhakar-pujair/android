@@ -13,6 +13,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +44,8 @@ fun AppRoot() {
     val overviewVm: OverviewViewModel = viewModel()
     val theme by settingsVm.theme.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(TAB_OVERVIEW) }
+    // Account and Quota open from Overview: 0 = none, 1 = Account, 2 = Quota.
+    var sub by rememberSaveable { mutableIntStateOf(0) }
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -74,6 +77,7 @@ fun AppRoot() {
         onAllowExactAlarms = { context.startActivity(StartScheduler.requestIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
         onStartNow = runVm::startNow,
         onNewBooking = runVm::newBooking,
+        onShowAadhaar = runVm::setShowAadhaar,
         onViewLog = { logsVm.openLatest(); tab = TAB_HISTORY },
     )
     AppTheme(theme) {
@@ -85,7 +89,7 @@ fun AppRoot() {
                     TABS.forEachIndexed { i, (label, glyph) ->
                         NavigationBarItem(
                             selected = tab == i,
-                            onClick = { tab = i },
+                            onClick = { tab = i; sub = 0 },
                             icon = { Text(glyph, fontSize = 15.sp) },
                             label = { Text(label, fontSize = 10.sp) },
                             alwaysShowLabel = true,
@@ -104,22 +108,34 @@ fun AppRoot() {
                 when (tab) {
                     TAB_OVERVIEW -> {
                         val data by overviewVm.data.collectAsStateWithLifecycle()
-                        OverviewScreen(
-                            form, run, effective, data.stats, data.lastRun,
-                            OverviewActions(
-                                onOpenRun = { tab = TAB_RUN },
-                                onOpenPilgrims = { tab = TAB_PILGRIMS },
-                                onOpenHistory = { tab = TAB_HISTORY },
-                            ),
-                        )
+                        val userStats by runVm.userStats.collectAsStateWithLifecycle()
+                        when (sub) {
+                            1 -> {
+                                LaunchedEffect(Unit) { runVm.refreshUserStats() }
+                                AccountScreen(form, run.running, userStats, runActions, runVm::releaseLock, { sub = 0 })
+                            }
+                            2 -> QuotaScreen(form, run, effective, { runVm.refreshSession(); overviewVm.refresh() }, { sub = 0 })
+                            else -> OverviewScreen(
+                                form, run, effective, data.stats, data.lastRun,
+                                OverviewActions(
+                                    onOpenRun = { tab = TAB_RUN },
+                                    onOpenPilgrims = { tab = TAB_PILGRIMS },
+                                    onOpenHistory = { tab = TAB_HISTORY },
+                                    onOpenAccount = { sub = 1 },
+                                    onOpenQuota = { sub = 2 },
+                                ),
+                            )
+                        }
                     }
                     TAB_RUN -> RunScreen(form, run, runActions)
                     TAB_PILGRIMS -> PilgrimsScreen(form, runActions)
                     TAB_HISTORY -> {
-                        val live by logsVm.live.collectAsStateWithLifecycle()
                         val runs by logsVm.runs.collectAsStateWithLifecycle()
                         val opened by logsVm.opened.collectAsStateWithLifecycle()
-                        LogsScreen(live.lines, runs, opened, logsVm::open, logsVm::close, logsVm::delete, logsVm::refresh)
+                        val stats by logsVm.stats.collectAsStateWithLifecycle()
+                        val log = opened
+                        if (log != null) LogsScreen(log, logsVm::close, logsVm::delete)
+                        else HistoryScreen(runs, stats, logsVm::open)
                     }
                     else -> {
                         val s by settingsVm.state.collectAsStateWithLifecycle()

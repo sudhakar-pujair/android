@@ -106,15 +106,30 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
   `adb shell svc power reboot`. After boot `dumpsys alarm` showed the `StartAlarmReceiver` alarm clock at
   the stored fire time and the `KeepAliveReceiver` alarm 10 min out. Without the app launch after
   `am force-stop` Android delivers no `BOOT_COMPLETED` (stopped state), as for every app.
-  - JVM: `StartPlannerTest` (8.5 h out -> scheduled at release minus 30 min, 4 h / passed / missing ->
-    immediate, lead >= threshold rejected, IST parsing), `TimeoutPolicyTest`, controller tests
-    (schedule persisted, cancel, fire once, second fire no-op, re-login once when the session expired,
-    failed login releases the username, booking-POST flag), settings and schedule store tests.
-- JVM tests, adapter pytest, Compose/instrumented tests and lint from earlier steps (see the
-  commit messages on this branch).
+- JVM scheduled-start tests: `StartPlannerTest` (8.5 h out -> scheduled at release minus 30 min, 4 h /
+  passed / missing -> immediate, lead >= threshold rejected, IST parsing), `TimeoutPolicyTest`, controller
+  tests (schedule persisted, cancel, fire once, second fire no-op, re-login once when the session expired,
+  failed login releases the username, booking-POST flag), settings and schedule store tests.
+- Final integration run of all features together (branch `android`, AVD `srivani-test`, Android 15):
+  - `./gradlew assembleDebug testDebugUnitTest lint`: BUILD SUCCESSFUL, 56 JVM tests, 0 failures; lint
+    0 errors (28 warnings).
+  - `./gradlew connectedDebugAndroidTest` on the headless AVD: 44 tests, 34 passed, 10 skipped (the e2e
+    package skips itself without `mock-origin.txt`), 0 failed. This includes the Compose screen tests
+    (`RunScreenTest` pilgrim card and scheduled card, `ConfigurationScreenTest`, `SettingsScreenTest`),
+    `CheckoutBridgeTest` and `EngineSmokeTest` with the concurrent Python start.
+  - Adapter pytest (`app/src/test/python`): 58 passed.
+  - `bash scripts/e2e-repeat.sh 5` with the final 10-test e2e suite: 5/5 PASS, each from a cold boot
+    (326 to 332 s per iteration, 0 abort lines, logcat free of the test password, token and payment
+    checksum, emulator stopped afterwards). These ran between 07:25 and 07:55 IST, so the sold-out test
+    used the mock's shifted clock; earlier full passes of the same suite ran after 12:00 IST.
 - Desktop regression: engine pytest 88 passed, 1 skipped (same as the baseline before the
-  Android work). Dashboard `npm test`: same 141 pass / 8 fail as the `python-ui` baseline; the
-  8 failures predate this branch and are unrelated to Android.
+  Android work). Dashboard server tests (`npm --prefix server test`, the first half of `npm test`, run
+  in a temporary copy of `dashboard/` and `engine/` with the main checkout's `node_modules` linked
+  read-only): 149 tests, 143 pass, 6 fail; the recorded `python-ui` baseline is 141 pass / 8 fail. The
+  failures are environment-dependent (engine `parse_cli` and the Python-engine e2e need the engine
+  venv) and `git diff python-ui -- engine dashboard` is empty, so they are not caused by this branch.
+  The client tests (`vitest run`, not reached by `npm test` because the server step fails) give
+  88 pass / 11 fail on the same unchanged code.
 
 ## Not verified
 - Scheduled start: a real 8.5 h wait, real Doze and OEM alarm behaviour, an automated reboot test
@@ -122,6 +137,10 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
   past the fire time was not), `onTimeout` on a physical phone and its "booking already sent" branch on
   any device (`TimeoutPolicyTest` only), the refusal of the `dataSync` start when the daily budget is
   used up, and the Settings screen that grants exact alarms (the E2E grants it with `appops`).
+- A start on a sold-out day before 12:00 IST: the engine (unchanged) polls for quota until 12:00 IST
+  and then books, so a `dataSync` run started early in the morning can reach the 6-hour limit and be
+  stopped by `onTimeout` before the booking POST. Only the policy is tested (`TimeoutPolicyTest`, the
+  20 s emulator timeout); no long real wait was run.
 - No run against real TTD, a real bank gateway, real Google Sheets or the deployed Apps Script web
   apps. In particular: TTD's real WLPG redirect chain inside a WebView (the auth headers go on the
   first request only, as the desktop Playwright route did), Razorpay's real `checkout.js` and UPI
@@ -143,9 +162,17 @@ password reaches the engine only through `os.environ["TTD_PASSWORD"]` during the
   idempotent) used by `App`, `ChaquopyEngine`, `PythonSheets` and `EngineSmokeTest`, and `App`
   starts it once on a 16 MB-stack thread so it never starts lazily during the first frame.
   `e2e.sh` fails on `FORTIFY`, `Fatal signal`, `tombstone` or `Process ... has died` in logcat.
-  Result: `bash scripts/e2e-repeat.sh 5` passed 5/5 from cold boots (65 to 67 s each, no abort
-  lines, "python started in 1.1 to 1.8 s"). One earlier attempt lost its emulator because the
-  tool session that launched the script was killed, not because of the app.
+  Result: `bash scripts/e2e-repeat.sh 5` passed 5/5 from cold boots with the 2-test suite of that
+  step (65 to 67 s each, no abort lines, "python started in 1.1 to 1.8 s"), and again with the final
+  10-test suite (see Verified). No FORTIFY, Fatal signal, tombstone or process-died line appeared in
+  any of the cold-boot runs since. One earlier attempt lost its emulator because the tool session that
+  launched the script was killed, not because of the app.
+- E2E failures seen during the final runs that were test-setup problems, not app bugs, and are fixed
+  in `e2e.sh` and the mock: (1) near IST midnight the mock's same-day release times wrapped
+  (`FgsTimeoutE2ETest` saw a passed release and booked at once; the sold-out test saw a release
+  23 h away and Start scheduled instead of running); (2) before 12:00 IST the sold-out test never
+  ended, because the engine waits for quota until `quota_wait_until` (12:00 IST) before booking;
+  (3) app data left by an interrupted run gave the Run screen a stale "Logged in as" label.
 ## Other additions
 
 - Homebrew: `python@3.13` (Chaquopy needs a build Python of the same minor version;

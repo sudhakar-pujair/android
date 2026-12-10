@@ -103,6 +103,9 @@ APK="$ANDROID_DIR/app/build/outputs/apk/debug/app-debug.apk"
 TEST_APK="$ANDROID_DIR/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 "$ADB" install -r -t "$APK" >/dev/null || { log "install failed"; exit 1; }
 "$ADB" install -r -t "$TEST_APK" >/dev/null || { log "test install failed"; exit 1; }
+# Start from empty app data: a session, schedule or settings left by an interrupted earlier run
+# would otherwise be read by the Run screen before the tests' setUp clears them.
+"$ADB" shell pm clear "$PKG" >/dev/null || { log "could not clear app data"; exit 1; }
 "$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1
 # Scheduled-start tests need the exact-alarm allowance (a user toggle in Settings on a real phone).
 "$ADB" shell appops set "$PKG" SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1
@@ -115,6 +118,20 @@ TEST_APK="$ANDROID_DIR/app/build/outputs/apk/androidTest/debug/app-debug-android
 "$ADB" logcat -c
 
 # ---- run the test
+# TTD's quotaReleaseTime is a same-day IST HH:MM:SS, and the mock derives it from the clock
+# (sold-out: now - 10 min; open: now + up to 180 s). Near IST midnight those wrap to the other
+# side of the day, so the engine and StartPlanner (correctly) read them as ~24 h away or already
+# passed and the tests fail. Wait until 00:12 IST when the suite would overlap 23:45-00:12 IST.
+IST_SECS=$(( 10#$(TZ=Asia/Kolkata date +%H) * 3600 + 10#$(TZ=Asia/Kolkata date +%M) * 60 + 10#$(TZ=Asia/Kolkata date +%S) ))
+if [ "$IST_SECS" -ge 85500 ] || [ "$IST_SECS" -lt 720 ]; then
+  WAIT_SECS=$(( (720 - IST_SECS + 86400) % 86400 ))
+  log "IST time is near midnight; waiting ${WAIT_SECS}s until 00:12 IST so mock release times stay on one IST day"
+  sleep "$WAIT_SECS"
+  # The screen may have timed out meanwhile.
+  "$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+  "$ADB" shell wm dismiss-keyguard >/dev/null 2>&1
+  "$ADB" logcat -c
+fi
 log "running e2e tests"
 if [ -n "${E2E_TEST:-}" ]; then FILTER=(-e class "$E2E_TEST"); else FILTER=(-e package "$PKG.e2e"); fi
 "$ADB" shell am instrument -w -r "${FILTER[@]}" \

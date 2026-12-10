@@ -54,6 +54,8 @@ class State:
             self.mode = "open"  # "soldout" or "open"
             self.release_in = 8  # quotaReleaseTime = request time + this, until /__mock/config pins it
             self.release_at: float | None = None  # absolute epoch, set by releaseInSeconds
+            # Seconds added to the clock of the Date header and the sold-out release time (soldout mode only).
+            self.clock_shift = 0.0
             self.booking_status = 200
             self.hits: list[str] = []
             self.counts: dict[str, int] = {}
@@ -143,6 +145,18 @@ def ist_at(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, IST).strftime("%H:%M:%S")
 
 
+def soldout_clock_shift() -> float:
+    """Seconds to push the mock's clock to 12:05 IST when it is earlier in the IST day, else 0.
+
+    With quota 0 and a passed release the engine polls until ``quota_wait_until`` (12:00 IST by
+    default) before it books. Real sold-out days are seen after that cutoff; shifting the Date header
+    (the engine's server clock) past it makes the sold-out scenario independent of the time of day.
+    """
+    now = datetime.now(IST)
+    target = now.replace(hour=12, minute=5, second=0, microsecond=0)
+    return max(0.0, (target - now).total_seconds())
+
+
 def make_handler(st: State):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -153,6 +167,10 @@ def make_handler(st: State):
 
         # ---- helpers
         # send_response() already adds the (single) Date header the engine uses for its clock offset.
+        def date_time_string(self, timestamp=None) -> str:
+            if timestamp is None:
+                timestamp = time.time() + st.clock_shift
+            return super().date_time_string(timestamp)
         def _send(self, status: int, body: bytes, ctype: str, extra=()) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
@@ -253,13 +271,14 @@ def make_handler(st: State):
             if p == "/dms/darshansummarySrivaniCurrentDay":
                 with st.lock:
                     sold_out, release_in, release_at = st.mode == "soldout", st.release_in, st.release_at
+                    shift = st.clock_shift
                 return self._json(
                     {
                         "quotaCount": 0 if sold_out else 10,
                         "released": 500,
                         "success": 500 if sold_out else 100,
                         "pending": 0,
-                        "quotaReleaseTime": ist_clock(-600)
+                        "quotaReleaseTime": ist_clock(shift - 600)
                         if sold_out
                         else (ist_at(release_at) if release_at else ist_clock(release_in)),
                         "slottime": "04:00 PM",
@@ -352,6 +371,7 @@ def make_handler(st: State):
                 with st.lock:
                     if "mode" in cfg:
                         st.mode = cfg["mode"]
+                        st.clock_shift = soldout_clock_shift() if st.mode == "soldout" else 0.0
                     if "releaseInSeconds" in cfg:
                         st.release_in = float(cfg["releaseInSeconds"])
                         st.release_at = time.time() + st.release_in

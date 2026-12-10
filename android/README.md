@@ -146,6 +146,14 @@ debug app's private `no_backup/mock-origin.txt`, runs the `com.srivani.booking.e
 FORTIFY / Fatal signal / tombstone / process-died lines, and stops the mock (and the emulator, if it booted it). It never contacts real
 TTD, banks, Google Sheets or Apps Script.
 
+The script clears the app's data (`pm clear`) after installing, so a session or schedule left by an
+interrupted run cannot leak into the tests. TTD reports the release as a same-day IST `HH:MM:SS`, and
+the mock derives it from the clock, so between 23:45 and 00:12 IST the script waits until 00:12 IST
+before running the tests (otherwise the times would wrap to the other side of the day). For the
+sold-out test the mock moves its `Date` header (the engine's server clock) to 12:05 IST when it is
+earlier: with quota 0 and a passed release the engine waits until `quota_wait_until` (12:00 IST)
+before it books, as it does against real TTD.
+
 ## Limitations
 
 - **UNION / ICICI payment completion is observed in the WebView, not through CDP.** Hooks injected
@@ -166,6 +174,10 @@ TTD, banks, Google Sheets or Apps Script.
   run is stopped like Stop with a notification; after the booking POST it is never cancelled and the
   notification tells you to finish payment in the app. If the budget is used up the run still goes
   on while the app is on screen.
+- On a sold-out day (quota 0, release time passed) the engine waits for quota until 12:00 IST before
+  it books, as on the desktop. Start does not schedule that wait, so a run started early in the
+  morning keeps the `dataSync` service running and can reach the 6-hour limit, which stops it before
+  the booking POST.
 - A scheduled start depends on the alarm: OEM battery savers can delay or drop alarms, the
   exact-alarm allowance can be revoked in Settings (the app then cannot set the alarm), a session
   can expire during a very long wait (it is then re-created at the alarm, with the password read from

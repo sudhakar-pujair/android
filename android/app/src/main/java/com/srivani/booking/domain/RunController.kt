@@ -42,6 +42,8 @@ data class RunUiState(
     val lines: List<String> = emptyList(),
     /** Coarse and monotonic per run: set when the engine output reaches the booking POST. */
     val bookingPostSent: Boolean = false,
+    /** True for a booking run (set by [RunController.start]); false for a login-only engine run. */
+    val booking: Boolean = false,
     val summary: RunSnapshot = RunSummary().snapshot(),
 )
 
@@ -273,7 +275,7 @@ class RunController(
         if (username.isEmpty()) return StartOutcome.Failed("select a username")
         if (session()?.matches(username) != true) return StartOutcome.Failed("Log in as this username before starting.")
         if (scheduleStore.read() != null) return StartOutcome.Failed("a start is already scheduled")
-        val release = fetchReleaseEpochMs(p)
+        val release = if (cfg.startMode == com.srivani.booking.data.StartMode.IMMEDIATE) null else fetchReleaseEpochMs(p)
         val now = clock()
         return when (val plan = StartPlanner.plan(now, release, thresholdMs, leadMs)) {
             StartPlan.Immediate -> start(p).let { if (it.ok) StartOutcome.Started else StartOutcome.Failed(it.error ?: "could not start") }
@@ -357,7 +359,7 @@ class RunController(
 
             markers.archive()
             val log = runLogs.open(clock())
-            resetStream()
+            resetStream(booking = true)
             summary.start(clock())
             publishSummary(running = true)
             val request = EngineRequest(EngineMode.RUN, cfg.toEngineSettingsJson(), username, account.password, p)
@@ -528,7 +530,7 @@ class RunController(
         }
     }
 
-    private fun resetStream() {
+    private fun resetStream(booking: Boolean = false) {
         synchronized(stateLock) {
             _state.value = _state.value.copy(
                 running = true,
@@ -537,6 +539,7 @@ class RunController(
                 runId = _state.value.runId + 1,
                 lines = emptyList(),
                 bookingPostSent = false,
+                booking = booking,
             )
         }
     }

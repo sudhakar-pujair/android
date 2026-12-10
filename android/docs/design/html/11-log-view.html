@@ -1,0 +1,24 @@
+<html><head><link rel="stylesheet" href="f.css"></head><body><div class="status"><span>8:58</span><span>5G ▮▮▮ 82%</span></div>
+<div class="hd"><span class="back">‹</span><b style="flex:1">Run log · 09 Dec 09:03</b><span>Share</span></div>
+<div class="tabs"><div class="on">Booking</div><div>Debug</div><div>Payment</div></div>
+<div class="acc"><div class="ab" style="padding-top:8px"><div class="log" style="height:600px;overflow:hidden">
+[01] 08:33:00.6 Loading booking data (CSV)…<br>&nbsp;&nbsp;-> Loaded 4 pilgrim(s).<br>
+[02] 08:33:01.8 Using saved TTD session (userId 1234567)<br>
+[03] 08:33:01.9 [prep 1/8] Account profile… ok<br>
+[04] 08:33:02.0 [prep 2/8] Donor flag… ok<br>
+[05] 08:33:02.1 [prep 3/8] Quota summary<br>&nbsp;&nbsp;Available 0 | Release 09:03:00 | Success 500<br>
+[06] 08:33:02.2 [prep 4/8] Trusts… ok<br>
+[07] 08:33:02.3 [prep 5/8] Entitlement 4 persons<br>
+[08] 08:33:02.4 [prep 6/8] Validate amount… ok<br>
+[09] 08:33:02.5 [prep 7/8] Link status… ok<br>
+[10] 08:33:02.6 [prep 8/8] Banks: UNION pgId=1<br>
+[11] 08:33:02.6 Clock offset −140 ms ±106<br>
+[12] 08:33:02.7 Preparation complete<br>&nbsp;&nbsp;-> fires 09:03:00.034 local<br>
+&nbsp;&nbsp;-> 120 s: quota 219, slot 04:00 PM<br>
+[13] 09:03:00.034 Racing 3 /dms/continue…<br>
+[14] 09:03:06.247 hedge 1 WON in 5906 ms<br>
+[15] 09:03:06.249 POST booking (attempt 1)…<br>
+[16] 09:03:21.612 HTTP 200, 15364 ms<br>
+BOOKING RESPONSE: {"error":"Cannot book<br>&nbsp;&nbsp;as quota exceeded"}<br>
+STOPPED: TTD rejected the booking.</div></div></div>
+</body></html>

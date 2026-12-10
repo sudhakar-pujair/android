@@ -46,7 +46,7 @@ class ScheduledStartE2ETest : E2EBase() {
         loginThroughTheUi()
         post("/__mock/config", """{"mode":"open","releaseInSeconds":75}""")
         val runIdBefore = graph.controller.state.value.runId
-        rule.onNodeWithText("Start").performClick()
+        rule.onNodeWithText("Start booking").performClick()
         waitForScheduledCard()
         val s = graph.scheduleStore.read()
         assertNotNull("schedule persisted", s)
@@ -59,7 +59,7 @@ class ScheduledStartE2ETest : E2EBase() {
         assertFalse(graph.controller.isRunning)
         assertFalse("no RunService while waiting", shell("dumpsys activity services com.srivani.booking").contains("RunService"))
         assertEquals(0, mock().getInt("bookingPosts"))
-        rule.onNodeWithText("Cancel scheduled start").assertExists()
+        rule.onNodeWithText("Cancel ✕").assertExists()
         // The alarm-driven keep-alive pings TTD while waiting.
         val pings = summaryPosts()
         waitForMock(30_000, "alarm-driven keep-alive ping") { it.getJSONObject("counts").optInt("POST /dms/darshansummarySrivaniCurrentDay") > pings }
@@ -72,7 +72,7 @@ class ScheduledStartE2ETest : E2EBase() {
         assertEquals("exactly one booking POST", 1, mock().getInt("bookingPosts"))
         graph.checkoutBridge.close()
         waitForRunEnd(runIdBefore)
-        rule.waitUntil(30_000) { rule.onAllNodesWithText("Finished (exit 0)").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("exit 0").fetchSemanticsNodes().isNotEmpty() }
         waitForRunEndHooks()
         assertEquals("booking POST at most once per run", 1, mock().getInt("bookingPosts"))
         assertNull(graph.scheduleStore.read())
@@ -87,14 +87,14 @@ class ScheduledStartE2ETest : E2EBase() {
         loginThroughTheUi()
         post("/__mock/config", """{"mode":"open","releaseInSeconds":60}""")
         val runIdBefore = graph.controller.state.value.runId
-        rule.onNodeWithText("Start").performClick()
+        rule.onNodeWithText("Start booking").performClick()
         waitForScheduledCard()
         val fireAt = graph.scheduleStore.read()!!.fireAtMs
         assertNotNull(alarms.nextAlarmClock)
         // The button is disabled while Start is still arming the alarms.
-        rule.waitUntil(30_000) { rule.onAllNodes(hasText("Cancel scheduled start") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodes(hasText("Cancel ✕") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         // The card sits below the fold of the scrolling Run screen: scroll it into view before the click.
-        rule.onNodeWithText("Cancel scheduled start").performScrollTo().performClick()
+        rule.onNodeWithText("Cancel ✕").performClick()
         rule.waitUntil(30_000) { rule.onAllNodesWithText("Scheduled start at", substring = true).fetchSemanticsNodes().isEmpty() }
         assertNull("alarm cleared", alarms.nextAlarmClock)
         assertNull("schedule cleared", graph.scheduleStore.read())

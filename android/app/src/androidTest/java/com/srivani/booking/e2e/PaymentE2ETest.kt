@@ -3,6 +3,7 @@ package com.srivani.booking.e2e
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.srivani.booking.checkout.CheckoutSession
@@ -42,7 +43,7 @@ class PaymentE2ETest : E2EBase() {
         assertNull("lock cleared", graph.controller.lockState.get())
         assertEquals("exactly one booking POST", 1, s.getInt("bookingPosts"))
         waitForRunEnd(before)
-        rule.waitUntil(30_000) { rule.onAllNodesWithText("Finished (exit 0)").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("exit 0").fetchSemanticsNodes().isNotEmpty() }
         waitForMock(30_000, "Login Details row") { it.getJSONArray("loginDetails").length() >= 1 }
         Thread.sleep(2_000)
         s = mock()
@@ -85,7 +86,7 @@ class PaymentE2ETest : E2EBase() {
         post("/__mock/config", """{"mode":"open","gateway":"HDFC"}""")
         loginThroughTheUi()
         post("/__mock/config", """{"releaseInSeconds":25}""")
-        rule.onAllNodesWithText("UNION").onFirst().performClick() // bank picker
+        rule.onNodeWithTag("picker-bank").performClick()
         rule.onNodeWithText("HDFC").performClick()
         val before = startRunThroughTheUi()
         waitForMock(240_000, "Razorpay order details") { it.getInt("razorpayDetailsPosts") >= 1 }
@@ -101,7 +102,7 @@ class PaymentE2ETest : E2EBase() {
         waitForLine(60_000, "Payment completion observed.")
         waitForMock(30_000, "booked recorded") { it.getJSONArray("bookedCalls").length() >= 1 }
         waitForRunEnd(before)
-        rule.waitUntil(30_000) { rule.onAllNodesWithText("Finished (exit 0)").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("exit 0").fetchSemanticsNodes().isNotEmpty() }
         waitForMock(30_000, "Login Details row") { it.getJSONArray("loginDetails").length() >= 1 }
         Thread.sleep(2_000)
         val s = mock()

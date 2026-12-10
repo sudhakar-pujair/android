@@ -47,7 +47,7 @@ fun LogsScreen(
         return
     }
     LazyColumn(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item { Text("Logs", style = MaterialTheme.typography.headlineSmall) }
+        item { Text("History", style = MaterialTheme.typography.headlineSmall) }
         item { Text("Live output", style = MaterialTheme.typography.titleMedium) }
         if (liveLines.isEmpty()) {
             item { Text("No output yet") }

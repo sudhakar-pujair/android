@@ -2,6 +2,7 @@ package com.srivani.booking.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -11,6 +12,9 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+/** Scheduled: a far release is waited for with an exact alarm. Immediate: always start the run now. */
+enum class StartMode { SCHEDULED, IMMEDIATE }
 
 /**
  * User settings. A null field means "use the engine's default" (`engine/srivani-config.json`);
@@ -33,13 +37,20 @@ data class AppSettings(
     /** Scheduled start: seconds between alarm-driven session keep-alive pings (default [DEFAULT_KEEPALIVE_SECONDS]). */
     val scheduleKeepAliveSeconds: Int? = null,
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** Run options (moved from the Run screen to Settings; the defaults are the former Run form defaults). */
+    val continueParallel: Boolean = true,
+    val quotaRefresh: Boolean = true,
+    val defaultBank: String = "UNION",
+    val startMode: StartMode = StartMode.SCHEDULED,
+    val showAadhaar: Boolean = false,
+    val showUpi: Boolean = false,
 ) {
     val leadSeconds: Int get() = scheduleLeadSeconds ?: DEFAULT_LEAD_SECONDS
     val thresholdSeconds: Int get() = scheduleThresholdSeconds ?: DEFAULT_THRESHOLD_SECONDS
     val keepAliveSeconds: Int get() = scheduleKeepAliveSeconds ?: DEFAULT_KEEPALIVE_SECONDS
     /**
      * Error text when the schedule values are outside the supported ranges, else null. The repository itself
-     * accepts smaller values (the emulator E2E runs with seconds-scale timings); the Configuration screen
+     * accepts smaller values (the emulator E2E runs with seconds-scale timings); the Settings screen
      * enforces these bounds.
      */
     fun scheduleError(): String? = when {
@@ -112,6 +123,12 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             scheduleThresholdSeconds = p[SCHEDULE_THRESHOLD],
             scheduleKeepAliveSeconds = p[SCHEDULE_KEEPALIVE],
             theme = p[THEME]?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } } ?: ThemeMode.SYSTEM,
+            continueParallel = p[CONTINUE_PARALLEL] ?: true,
+            quotaRefresh = p[QUOTA_REFRESH_ON] ?: true,
+            defaultBank = p[DEFAULT_BANK] ?: "UNION",
+            startMode = p[START_MODE]?.let { name -> StartMode.entries.firstOrNull { it.name == name } } ?: StartMode.SCHEDULED,
+            showAadhaar = p[SHOW_AADHAAR] ?: false,
+            showUpi = p[SHOW_UPI] ?: false,
         )
     }
 
@@ -131,6 +148,12 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             p.putOrRemove(SCHEDULE_THRESHOLD, s.scheduleThresholdSeconds)
             p.putOrRemove(SCHEDULE_KEEPALIVE, s.scheduleKeepAliveSeconds)
             p[THEME] = s.theme.name
+            p[CONTINUE_PARALLEL] = s.continueParallel
+            p[QUOTA_REFRESH_ON] = s.quotaRefresh
+            p[DEFAULT_BANK] = s.defaultBank
+            p[START_MODE] = s.startMode.name
+            p[SHOW_AADHAAR] = s.showAadhaar
+            p[SHOW_UPI] = s.showUpi
         }
     }
 
@@ -157,6 +180,12 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val SCHEDULE_THRESHOLD = intPreferencesKey("schedule_threshold_seconds")
         val SCHEDULE_KEEPALIVE = intPreferencesKey("schedule_keepalive_seconds")
         val THEME = stringPreferencesKey("theme")
+        val CONTINUE_PARALLEL = booleanPreferencesKey("continue_parallel")
+        val QUOTA_REFRESH_ON = booleanPreferencesKey("quota_refresh_on")
+        val DEFAULT_BANK = stringPreferencesKey("default_bank")
+        val START_MODE = stringPreferencesKey("start_mode")
+        val SHOW_AADHAAR = booleanPreferencesKey("show_aadhaar")
+        val SHOW_UPI = booleanPreferencesKey("show_upi")
 
         fun encodeTabs(tabs: Map<String, Long>): String {
             val arr = org.json.JSONArray()

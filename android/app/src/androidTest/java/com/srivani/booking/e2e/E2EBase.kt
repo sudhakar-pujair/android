@@ -4,10 +4,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -93,12 +93,21 @@ open class E2EBase {
 
     // ---- UI steps
 
+    protected fun openTab(label: String) {
+        rule.onNodeWithTag("nav-$label").performClick()
+        rule.waitForIdle()
+    }
+
     protected fun loginThroughTheUi() {
-        setText("Username", USER)
+        openTab("Run")
+        // The username picker loads the (unlocked) usernames from the mock web app when it opens.
+        rule.onNodeWithTag("picker-username").performClick()
+        rule.waitUntil(60_000) { rule.onAllNodesWithText(USER).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(USER).performClick()
         // Tickets come from the pilgrim count of the tab (one sheet row in the mock).
-        rule.waitUntil(60_000) { rule.onAllNodesWithText("Tickets: 1").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Log in").performClick()
-        rule.waitUntil(240_000) { rule.onAllNodesWithText("Logged in as $USER").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(60_000) { rule.onAllNodesWithText("1 · 1 (auto)").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("ttd-toggle").performClick()
+        rule.waitUntil(240_000) { rule.onAllNodesWithText("Logged in · userId", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** Sets a text field through its semantics action, so no soft keyboard is shown (it crashes headless emulators). */
@@ -111,7 +120,7 @@ open class E2EBase {
     /** Clicks Start and returns the runId it replaced (login also bumps it, so read it here). */
     protected fun startRunThroughTheUi(): Int {
         val before = graph.controller.state.value.runId
-        rule.onNodeWithText("Start").performClick()
+        rule.onNodeWithText("Start booking").performClick()
         rule.waitUntil(60_000) { graph.controller.state.value.runId > before }
         return before
     }

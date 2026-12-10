@@ -5,10 +5,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.srivani.booking.App
 import com.srivani.booking.AppGraph
+import com.srivani.booking.BuildConfig
 import com.srivani.booking.data.AppSettings
 import com.srivani.booking.data.RunLogEntry
 import com.srivani.booking.data.ThemeMode
 import com.srivani.booking.domain.RunController
+import com.srivani.booking.domain.RunStats
+import com.srivani.booking.domain.computeRunStats
+import com.srivani.booking.domain.statsRunOf
 import com.srivani.booking.domain.RunUiState
 import com.srivani.booking.domain.StartOutcome
 import com.srivani.booking.domain.StartParams
@@ -17,10 +21,12 @@ import com.srivani.booking.service.RunService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -31,52 +37,52 @@ private fun AndroidViewModel.graph(): AppGraph = getApplication<App>().graph
 
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val g = graph()
-    private val extra = MutableStateFlow(SettingsUiState(batteryExempt = BatteryOptimization.isIgnoring(app)))
+    private val extra = MutableStateFlow(
+        SettingsUiState(batteryExempt = BatteryOptimization.isIgnoring(app), appVersion = BuildConfig.VERSION_NAME),
+    )
     val state: StateFlow<SettingsUiState> = combine(g.settingsRepo.settings, extra) { s, e ->
         e.copy(theme = s.theme)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState())
-
     val theme: StateFlow<ThemeMode> = g.settingsRepo.settings.map { it.theme }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
+
+    private val _settings = MutableStateFlow(AppSettings())
+    /** Stored settings with the engine defaults filled in (what the form shows). */
+    val settings: StateFlow<AppSettings> = _settings
+
+    init {
+        viewModelScope.launch { g.settingsRepo.settings.collect { _settings.value = it.withDefaults(g.defaultsJson) } }
+    }
 
     fun refresh() {
         extra.update {
             it.copy(
                 batteryExempt = BatteryOptimization.isIgnoring(getApplication()),
                 exactAlarmsAllowed = g.scheduler.canScheduleExact(),
-                sessionLabel = g.controller.session()?.let { s -> "Logged in as ${s.username}" },
             )
         }
+        viewModelScope.launch {
+            val v = withContext(Dispatchers.IO) { pythonVersion() }
+            extra.update { it.copy(pythonVersion = v) }
+        }
+    }
+
+    /** The embedded engine's Python version, or null while the interpreter has not started yet. */
+    private fun pythonVersion(): String? = try {
+        if (!com.chaquo.python.Python.isStarted()) null
+        else com.chaquo.python.Python.getInstance().getModule("platform").callAttr("python_version").toString()
+    } catch (_: Exception) {
+        null
     }
 
     fun setTheme(mode: ThemeMode) {
         viewModelScope.launch { g.settingsRepo.setTheme(mode) }
     }
 
-    fun logout() {
-        viewModelScope.launch {
-            val r = g.controller.logout()
-            if (r.ok) g.controller.unlock()
-            extra.update { it.copy(message = r.error) }
-            refresh()
-        }
-    }
-}
-
-class ConfigurationViewModel(app: Application) : AndroidViewModel(app) {
-    private val g = graph()
-    private val _settings = MutableStateFlow(AppSettings())
-    val settings: StateFlow<AppSettings> = _settings
-    val message = MutableStateFlow<String?>(null)
-
-    init {
-        viewModelScope.launch { g.settingsRepo.settings.collect { _settings.value = it.withDefaults(g.defaultsJson) } }
-    }
-
     fun save(s: AppSettings) {
         viewModelScope.launch {
             g.settingsRepo.save(s)
-            message.value = "Saved"
+            extra.update { it.copy(message = "Saved") }
         }
     }
 
@@ -84,7 +90,7 @@ class ConfigurationViewModel(app: Application) : AndroidViewModel(app) {
     fun resetDefaults() {
         viewModelScope.launch {
             g.settingsRepo.save(AppSettings(theme = g.settingsRepo.current().theme))
-            message.value = "Reset to engine defaults"
+            extra.update { it.copy(message = "Reset to engine defaults") }
         }
     }
 }
@@ -96,14 +102,39 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
     val form: StateFlow<RunFormState> = _form
     val run: StateFlow<RunUiState> = c.state
 
+    private var gatewayPicked = false
+    private val _settings = MutableStateFlow(AppSettings())
+    /** Effective settings (engine defaults filled in): the Run options live in Settings now. */
+    val settings: StateFlow<AppSettings> = _settings
+
     init {
         viewModelScope.launch {
             g.settingsRepo.settings.collect { raw ->
-                val tabs = raw.withDefaults(g.defaultsJson).tabs?.keys?.toList().orEmpty()
+                val eff = raw.withDefaults(g.defaultsJson)
+                _settings.value = eff
+                val tabs = eff.tabs?.keys?.toList().orEmpty()
                 val before = _form.value.tab
-                _form.update { it.copy(tabs = tabs, tab = it.tab.takeIf { t -> t in tabs } ?: tabs.firstOrNull().orEmpty()) }
+                _form.update {
+                    it.copy(
+                        tabs = tabs,
+                        tab = it.tab.takeIf { t -> t in tabs } ?: tabs.firstOrNull().orEmpty(),
+                        gateway = if (gatewayPicked) it.gateway else eff.defaultBank,
+                        showAadhaar = eff.showAadhaar,
+                        showUpi = eff.showUpi,
+                    )
+                }
                 if (_form.value.tab != before || _form.value.preview == PreviewState.Idle) refreshPreview()
             }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(2000)
+                _form.update { it.copy(nowMs = System.currentTimeMillis(), lockHeld = c.lockState.get() != null) }
+            }
+        }
+        viewModelScope.launch {
+            // Login, logout and run end change the saved session.
+            c.state.map { it.running }.distinctUntilChanged().collect { refreshSession() }
         }
         viewModelScope.launch {
             c.scheduled.collect { s -> _form.update { it.copy(scheduled = s?.let(ScheduledInfo::from)) } }
@@ -139,10 +170,27 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshSession() {
-        _form.update { it.copy(sessionLabel = c.session()?.let { s -> "Logged in as ${s.username}" }) }
+        _form.update {
+            it.copy(
+                session = c.session()?.let { s -> SessionView(s.username, s.userId, s.lastActiveMillis()) },
+                lockHeld = c.lockState.get() != null,
+                nowMs = System.currentTimeMillis(),
+            )
+        }
     }
 
-    fun edit(f: (RunFormState) -> RunFormState) = _form.update(f)
+    fun setUsername(name: String) = _form.update { it.copy(username = name) }
+
+    fun setGateway(bank: String) {
+        gatewayPicked = true
+        _form.update { it.copy(gateway = bank) }
+    }
+
+    /** Leave the result view of the finished run. */
+    fun newBooking() {
+        val id = c.state.value.runId
+        _form.update { it.copy(dismissedRunId = id) }
+    }
 
     fun loadUsernames() {
         viewModelScope.launch {
@@ -193,14 +241,13 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startParams(f: RunFormState) = StartParams(
+    private fun startParams(f: RunFormState, s: AppSettings) = StartParams(
         username = f.username,
         tab = f.tab,
-        noNtp = f.noNtp,
-        showAadhaar = f.showAadhaar,
+        showAadhaar = s.showAadhaar,
         gateway = f.gateway,
-        quotaRefresh = f.quotaRefresh,
-        continueParallel = f.continueParallel,
+        quotaRefresh = s.quotaRefresh,
+        continueParallel = s.continueParallel,
         tickets = f.pilgrims.size,
     )
 
@@ -210,7 +257,7 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _form.update { it.copy(busy = true, message = null, needsExactAlarm = false) }
             var message: String? = null
-            when (val o = c.startOrSchedule(startParams(f), canSchedule = g.scheduler.canScheduleExact())) {
+            when (val o = c.startOrSchedule(startParams(f, g.effectiveSettings()), canSchedule = g.scheduler.canScheduleExact())) {
                 StartOutcome.Started -> RunService.start(getApplication())
                 is StartOutcome.Scheduled -> try {
                     g.scheduler.arm(o.schedule.fireAtMs)
@@ -233,7 +280,7 @@ class RunViewModel(app: Application) : AndroidViewModel(app) {
         val f = _form.value
         viewModelScope.launch {
             _form.update { it.copy(busy = true, message = null, needsExactAlarm = false) }
-            val r = c.start(startParams(f))
+            val r = c.start(startParams(f, g.effectiveSettings()))
             if (r.ok) RunService.start(getApplication())
             _form.update { it.copy(busy = false, message = r.error) }
         }
@@ -286,11 +333,47 @@ class LogsViewModel(app: Application) : AndroidViewModel(app) {
         _opened.value = null
     }
 
+    /** Open the newest saved transcript (the run that just finished). */
+    fun openLatest() {
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) { g.runLogs.list().firstOrNull()?.name } ?: return@launch
+            open(name)
+            refresh()
+        }
+    }
+
     fun delete(name: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { g.runLogs.delete(name) }
             _opened.value = null
             refresh()
+        }
+    }
+}
+
+/** What Overview shows beyond the live run: the last 7 runs and the newest saved result. */
+data class OverviewData(val stats: RunStats? = null, val lastRun: RunLogEntry? = null)
+
+class OverviewViewModel(app: Application) : AndroidViewModel(app) {
+    private val g = graph()
+    private val _data = MutableStateFlow(OverviewData())
+    val data: StateFlow<OverviewData> = _data
+
+    init {
+        refresh()
+        // A finished run adds a saved transcript.
+        viewModelScope.launch {
+            g.controller.state.map { it.running }.distinctUntilChanged().collect { refresh() }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _data.value = withContext(Dispatchers.IO) {
+                val runs = g.runLogs.list()
+                val stats = computeRunStats(runs.take(7).map { statsRunOf(it, g.runLogs.read(it.name)) })
+                OverviewData(stats, runs.firstOrNull())
+            }
         }
     }
 }

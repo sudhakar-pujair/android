@@ -1,37 +1,49 @@
 package com.srivani.booking.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.format.DateTimeFormatter
+import androidx.compose.ui.unit.sp
+import com.srivani.booking.domain.Checkpoint
+import com.srivani.booking.domain.CheckpointProgress
+import com.srivani.booking.domain.CheckpointState
 import com.srivani.booking.domain.Pilgrim
 import com.srivani.booking.domain.RunUiState
 import com.srivani.booking.domain.ScheduledStart
 import com.srivani.booking.domain.StartPlanner
-import com.srivani.booking.domain.maskId
+import com.srivani.booking.domain.buildCheckpoints
 import com.srivani.booking.domain.maskUpi
+import com.srivani.booking.domain.parseRaceInfo
+import com.srivani.booking.domain.suggestionsFor
+import com.srivani.booking.ui.components.ActionBar
+import com.srivani.booking.ui.components.CheckpointTimeline
+import com.srivani.booking.ui.components.CopyButton
+import com.srivani.booking.ui.components.KeyValueRow
+import com.srivani.booking.ui.components.ScreenFrame
+import com.srivani.booking.ui.components.ScreenHeader
+import com.srivani.booking.ui.components.SectionCard
+import com.srivani.booking.ui.components.SelectBox
+import com.srivani.booking.ui.components.Tone
+import com.srivani.booking.ui.components.UNAVAILABLE
+import com.srivani.booking.ui.components.cardMargin
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Load state of the pilgrims/UPI preview. */
 sealed interface PreviewState {
@@ -40,24 +52,29 @@ sealed interface PreviewState {
     data class Error(val message: String) : PreviewState
 }
 
-/** A start waiting for its exact alarm, as shown in the Scheduled card. */
-data class ScheduledInfo(val fireAt: String, val release: String, val lead: String) {
+/** A start waiting for its exact alarm, as shown on Run and Overview. */
+data class ScheduledInfo(val fireAt: String, val release: String, val lead: String, val releaseEpochMs: Long? = null) {
     companion object {
         private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(StartPlanner.IST)
         private val HMS = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(StartPlanner.IST)
-
         fun from(s: ScheduledStart): ScheduledInfo {
             val leadSec = (s.releaseEpochMs - s.fireAtMs) / 1000
             return ScheduledInfo(
                 HM.format(Instant.ofEpochMilli(s.fireAtMs)),
                 HMS.format(Instant.ofEpochMilli(s.releaseEpochMs)),
                 if (leadSec >= 120) "${leadSec / 60} min" else "$leadSec s",
+                s.releaseEpochMs,
             )
         }
     }
 }
 
-/** Everything the Run screen shows and edits. */
+/** The saved TTD session without its token. */
+data class SessionView(val username: String, val userId: String, val lastActiveMs: Long?) {
+    fun matches(name: String): Boolean = username.lowercase() == name.trim().lowercase()
+}
+
+/** Everything the Run and Pilgrims screens show and edit. */
 data class RunFormState(
     val username: String = "",
     val usernames: List<String> = emptyList(),
@@ -67,18 +84,24 @@ data class RunFormState(
     val pilgrims: List<Pilgrim> = emptyList(),
     val upi: String? = null,
     val showUpi: Boolean = false,
-    val preview: PreviewState = PreviewState.Idle,
-    val noNtp: Boolean = false,
     val showAadhaar: Boolean = false,
-    val quotaRefresh: Boolean = true,
-    val continueParallel: Boolean = true,
-    val sessionLabel: String? = null,
+    val preview: PreviewState = PreviewState.Idle,
+    val session: SessionView? = null,
+    /** This phone holds the sheet lock on the username (Apps Script reservation). */
+    val lockHeld: Boolean = false,
     val busy: Boolean = false,
     val scheduled: ScheduledInfo? = null,
     /** The release is far away but exact alarms are not allowed: show the prompt instead of scheduling. */
     val needsExactAlarm: Boolean = false,
     val message: String? = null,
-)
+    /** Run id whose result view the user left with "New booking". */
+    val dismissedRunId: Int = -1,
+    /** Wall clock for ages and countdowns, ticked by the view model (never inside a composable). */
+    val nowMs: Long = System.currentTimeMillis(),
+) {
+    /** The saved session belongs to the selected username. */
+    val loggedIn: Boolean get() = session != null && username.isNotBlank() && session.matches(username)
+}
 
 class RunActions(
     val onUsername: (String) -> Unit = {},
@@ -86,11 +109,8 @@ class RunActions(
     val onTab: (String) -> Unit = {},
     val onGateway: (String) -> Unit = {},
     val onShowUpi: (Boolean) -> Unit = {},
-    val onRefreshPreview: () -> Unit = {},
-    val onNoNtp: (Boolean) -> Unit = {},
     val onShowAadhaar: (Boolean) -> Unit = {},
-    val onQuotaRefresh: (Boolean) -> Unit = {},
-    val onParallel: (Boolean) -> Unit = {},
+    val onRefreshPreview: () -> Unit = {},
     val onLogin: () -> Unit = {},
     val onLogout: () -> Unit = {},
     val onStart: () -> Unit = {},
@@ -98,174 +118,336 @@ class RunActions(
     val onCancelScheduled: () -> Unit = {},
     val onAllowExactAlarms: () -> Unit = {},
     val onStartNow: () -> Unit = {},
+    val onNewBooking: () -> Unit = {},
+    val onViewLog: () -> Unit = {},
 )
+
+/** `mm:ss` (or `h:mm:ss` from one hour) of a duration in ms. */
+fun formatAge(ms: Long): String {
+    val s = (ms.coerceAtLeast(0) / 1000)
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%02d:%02d", m, sec)
+}
+
+/** `07:58:41` of a duration in ms (countdown). */
+fun formatCountdown(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+}
+
+/** "keep-alive mm:ss" age text of the saved session, or null when the last activity is unknown. */
+fun keepAliveText(session: SessionView, nowMs: Long): String? =
+    session.lastActiveMs?.let { "keep-alive ${formatAge(nowMs - it)}" }
+
+/**
+ * The 7 checkpoints for the Run tab. Before a run starts they show the saved state (lock, session,
+ * schedule); during and after a run they come from the transcript via [buildCheckpoints].
+ */
+fun runCheckpoints(form: RunFormState, run: RunUiState): CheckpointProgress {
+    val reserve = if (form.lockHeld || form.loggedIn) CheckpointState.Done else null
+    val base = buildCheckpoints(
+        run.summary,
+        run.lines,
+        reserve = if (run.booking) reserve else null,
+        reserveDetail = if (form.lockHeld) "lock held by this phone" else null,
+    )
+    if (run.booking && (run.running || run.finished)) return base
+    val list = base.checkpoints.toMutableList()
+    list[0] = list[0].copy(
+        state = if (form.lockHeld || form.loggedIn) CheckpointState.Done else CheckpointState.Current,
+        detail = if (form.lockHeld) "sheet lock held by this phone" else "",
+        time = if (form.lockHeld || form.loggedIn) null else "lock now",
+    )
+    list[1] = list[1].copy(state = if (form.loggedIn) CheckpointState.Done else CheckpointState.Todo, time = null)
+    form.scheduled?.let {
+        list[3] = list[3].copy(state = CheckpointState.Current, time = "starts ${it.fireAt}")
+    }
+    return CheckpointProgress(list)
+}
+
+private fun today(nowMs: Long): String =
+    DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.US).withZone(StartPlanner.IST).format(Instant.ofEpochMilli(nowMs))
 
 @Composable
 fun RunScreen(form: RunFormState, run: RunUiState, actions: RunActions, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("Run", style = MaterialTheme.typography.headlineSmall)
-        val locked = run.running || form.busy || form.scheduled != null
-        OutlinedTextField(
-            form.username, actions.onUsername, Modifier.fillMaxWidth(),
-            label = { Text("Username") }, singleLine = true, enabled = !locked,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = actions.onLoadUsernames, enabled = !locked) { Text("Load usernames") }
-            Picker("Pick username", form.usernames, form.username, enabled = !locked && form.usernames.isNotEmpty(), onPick = actions.onUsername)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Tab")
-            Picker(form.tab.ifEmpty { "Select tab" }, form.tabs, form.tab, enabled = !locked && form.tabs.isNotEmpty(), onPick = actions.onTab)
-            Text("Bank")
-            Picker(form.gateway, listOf("UNION", "ICICI", "HDFC"), form.gateway, enabled = !locked, onPick = actions.onGateway)
-        }
-        PilgrimsCard(form, locked, actions)
-        ToggleRow("Skip NTP clock sync", form.noNtp, !locked, actions.onNoNtp)
-        ToggleRow("Show Aadhaar numbers", form.showAadhaar, !locked, actions.onShowAadhaar)
-        ToggleRow("Refresh quota while waiting", form.quotaRefresh, !locked, actions.onQuotaRefresh)
-        ToggleRow("Parallel continue", form.continueParallel, !locked, actions.onParallel)
-
-        Text(form.sessionLabel ?: "Not logged in to TTD", style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = actions.onLogin, enabled = !locked) { Text("Log in") }
-            Button(onClick = actions.onStart, enabled = !locked && form.sessionLabel != null) { Text("Start") }
-            OutlinedButton(onClick = actions.onStop, enabled = run.running) { Text("Stop") }
-            OutlinedButton(onClick = actions.onLogout, enabled = !locked && form.sessionLabel != null) { Text("Log out") }
-        }
-        form.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        form.scheduled?.let { ScheduledCard(it, form.busy, actions) }
-        if (form.needsExactAlarm) ExactAlarmCard(form.busy, actions)
-        StatusCard(run)
-        ResultCard(run)
+    val liveView = run.running && run.booking
+    val resultView = run.finished && run.booking && run.runId != form.dismissedRunId && run.summary.result.status != "idle"
+    when {
+        liveView -> LiveRun(form, run, actions, modifier)
+        resultView -> RunResultView(form, run, actions, modifier)
+        else -> RunSetup(form, run, actions, modifier)
     }
 }
 
 @Composable
-private fun ScheduledCard(info: ScheduledInfo, busy: Boolean, actions: RunActions) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Scheduled", style = MaterialTheme.typography.titleMedium)
-            Text("Scheduled start at ${info.fireAt} (release ${info.release} IST). The app will wake ${info.lead} before.")
-            OutlinedButton(onClick = actions.onCancelScheduled, enabled = !busy) { Text("Cancel scheduled start") }
+private fun RunSetup(form: RunFormState, run: RunUiState, actions: RunActions, modifier: Modifier) {
+    val c = Ui.colors
+    val locked = run.running || form.busy || form.scheduled != null
+    val progress = runCheckpoints(form, run)
+    ScreenFrame(
+        modifier,
+        bar = {
+            val scheduled = form.scheduled
+            if (scheduled != null) {
+                ActionBar("Booking scheduled", trailing = "Cancel ✕", enabled = !form.busy, onClick = actions.onCancelScheduled)
+            } else if (form.loggedIn) {
+                ActionBar("Start booking", trailing = "▶", enabled = !locked, onClick = actions.onStart)
+            } else {
+                ActionBar("Start booking", trailing = "log in first", trailingColor = androidx.compose.ui.graphics.Color.White, background = c.barDisabled, enabled = false)
+            }
+        },
+    ) {
+        ScreenHeader("Run", hint = today(form.nowMs))
+        form.message?.let { Text(it, color = c.red, fontSize = 12.sp, modifier = Modifier.cardMargin().testTag("run-message")) }
+        form.scheduled?.let { s ->
+            SectionCard("Scheduled", "scheduled", Modifier.cardMargin(), icon = "⏰", collapsible = false) {
+                Text(
+                    "Scheduled start at ${s.fireAt} (release ${s.release} IST). The app will wake ${s.lead} before.",
+                    color = c.amber, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         }
+        if (form.needsExactAlarm) ExactAlarmCard(form.busy, actions)
+        SectionCard("Booking", "booking", Modifier.cardMargin(), icon = "📄") {
+            KeyValueRow("Sheet tab", tag = "tab") {
+                SelectBox(form.tab.ifEmpty { "Select" }, form.tabs, actions.onTab, "tab", enabled = !locked && form.tabs.isNotEmpty(), emptyText = "no tabs")
+            }
+            KeyValueRow("Bank", tag = "bank") {
+                SelectBox(form.gateway, listOf("UNION", "ICICI", "HDFC"), actions.onGateway, "bank", enabled = !locked)
+            }
+            KeyValueRow("Username", tag = "username") {
+                SelectBox(
+                    form.username.ifEmpty { "Select" }, form.usernames, actions.onUsername, "username",
+                    enabled = !locked, emptyText = "no usernames", onOpen = actions.onLoadUsernames,
+                )
+            }
+            val n = form.pilgrims.size
+            KeyValueRow(
+                "Pilgrims · Tickets",
+                when {
+                    form.preview is PreviewState.Error -> UNAVAILABLE
+                    form.preview == PreviewState.Loading && n == 0 -> "loading…"
+                    else -> "$n · $n (auto)"
+                },
+                tone = if (form.preview is PreviewState.Error) Tone.Muted else Tone.Normal,
+                tag = "tickets",
+            )
+        }
+        SectionCard("TTD account", "account", Modifier.cardMargin(), icon = "🛕") { AccountRow(form, locked, actions) }
+        SectionCard("UPI", "upi", Modifier.cardMargin(), icon = "💳", hint = "from sheet", collapsible = false) { UpiBox(form) }
+        SectionCard("Booking checkpoints", "checkpoints", Modifier.cardMargin(), icon = "🧭", hint = progress.label, collapsible = false) {
+            CheckpointTimeline(progress.checkpoints, Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** Status text and the one Login / Logout toggle button. */
+@Composable
+private fun AccountRow(form: RunFormState, locked: Boolean, actions: RunActions) {
+    val c = Ui.colors
+    val s = form.session
+    val loggedIn = form.loggedIn
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Status", color = c.muted, fontSize = 12.sp)
+            if (loggedIn && s != null) {
+                Text("Logged in · userId ${s.userId}", color = c.ok, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("session-status"))
+                keepAliveText(s, form.nowMs)?.let { Text(it, color = c.hint, fontSize = 10.sp) }
+            } else if (s != null) {
+                Text("Logged in as another user (${s.username})", color = c.amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("session-status"))
+            } else {
+                Text("Not logged in", color = c.red, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("session-status"))
+            }
+        }
+        val enabled = if (loggedIn) !locked else (!locked && form.username.isNotBlank())
+        val label = if (loggedIn) "Logout" else "Login"
+        Text(
+            label,
+            color = if (loggedIn) c.dangerText else c.chipOnText,
+            fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        !enabled -> c.soft
+                        loggedIn -> c.dangerBg
+                        else -> c.chipOn
+                    },
+                )
+                .clickable(enabled = enabled, role = Role.Button) { if (loggedIn) actions.onLogout() else actions.onLogin() }
+                .testTag("ttd-toggle")
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun UpiBox(form: RunFormState) {
+    val c = Ui.colors
+    val upi = form.upi
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.logBg)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("VPA", color = c.hint, fontSize = 10.sp)
+            Text(
+                when {
+                    upi == null -> UNAVAILABLE
+                    form.showUpi -> upi
+                    else -> maskUpi(upi)
+                },
+                color = if (upi == null) c.hint else c.text, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("upi-value"),
+            )
+        }
+        if (upi != null) CopyButton(upi, tag = "copy-upi")
     }
 }
 
 @Composable
 private fun ExactAlarmCard(busy: Boolean, actions: RunActions) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Exact alarms are not allowed", style = MaterialTheme.typography.titleMedium)
+    val c = Ui.colors
+    SectionCard("Exact alarms are not allowed", "exact-alarm", Modifier.cardMargin(), icon = "⚠", collapsible = false) {
+        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 "The quota opens many hours from now, so the app would wake itself shortly before it. " +
-                    "Allow exact alarms for this app, then press Start again.",
+                    "Allow exact alarms for this app, then press Start booking again.",
+                color = c.text, fontSize = 12.sp,
             )
-            Button(onClick = actions.onAllowExactAlarms) { Text("Allow exact alarms") }
+            Text(
+                "Allow exact alarms", color = c.chipOnText, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.chipOn)
+                    .clickable(role = Role.Button, onClick = actions.onAllowExactAlarms)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
             Text(
                 "Starting now instead keeps the run active for hours. Android stops background data sync " +
                     "after 6 hours per day, so the run may be stopped before the release.",
-                style = MaterialTheme.typography.bodySmall,
+                color = c.muted, fontSize = 11.sp,
             )
-            OutlinedButton(onClick = actions.onStartNow, enabled = !busy) { Text("Start now anyway") }
+            Text(
+                "Start now anyway", color = c.text, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.soft)
+                    .clickable(enabled = !busy, role = Role.Button, onClick = actions.onStartNow)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun PilgrimsCard(form: RunFormState, locked: Boolean, actions: RunActions) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Pilgrims", style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = actions.onRefreshPreview, enabled = !locked && form.preview != PreviewState.Loading) { Text("Refresh") }
-            }
-            Text("Tickets: ${form.pilgrims.size}")
-            when (val p = form.preview) {
-                PreviewState.Loading -> Text("Loading pilgrims...")
-                is PreviewState.Error -> Text(p.message, color = MaterialTheme.colorScheme.error)
-                PreviewState.Idle -> {}
-            }
-            for (p in form.pilgrims) {
-                val id = if (form.showAadhaar) p.idProofNumber else maskId(p.idProofNumber)
-                Text("${p.name} · ${p.age} · ${p.gender} · ${p.idProofType} $id")
-            }
-            form.upi?.let { upi ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("UPI: ${if (form.showUpi) upi else maskUpi(upi)}")
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Show UPI", style = MaterialTheme.typography.bodySmall)
-                        Switch(checked = form.showUpi, onCheckedChange = actions.onShowUpi)
-                    }
-                }
-            }
+private fun LiveRun(form: RunFormState, run: RunUiState, actions: RunActions, modifier: Modifier) {
+    val c = Ui.colors
+    val progress = runCheckpoints(form, run)
+    val current = progress.checkpoints.firstOrNull { it.state == CheckpointState.Current }
+    ScreenFrame(
+        modifier,
+        bar = { ActionBar("Stop run", trailing = "■", trailingColor = androidx.compose.ui.graphics.Color.White, background = c.barDanger, onClick = actions.onStop) },
+    ) {
+        ScreenHeader("Run #${run.runId} · live", hint = current?.let { "● ${it.title.lowercase(Locale.US)}" } ?: "● running", hintColor = c.amber)
+        SectionCard(
+            run.summary.username ?: form.username.ifEmpty { UNAVAILABLE }, "live-account", Modifier.cardMargin(),
+            icon = "🛕", hint = if (form.loggedIn) "logged in" else "session", hintColor = if (form.loggedIn) c.ok else c.muted, collapsible = false,
+        ) {
+            val tickets = "${form.pilgrims.size} tickets"
+            val upi = form.upi?.let { if (form.showUpi) it else maskUpi(it) } ?: UNAVAILABLE
+            KeyValueRow("${form.tab.ifEmpty { UNAVAILABLE }} · ${form.gateway} · $tickets", "UPI $upi")
+        }
+        SectionCard("Booking checkpoints", "checkpoints", Modifier.cardMargin(), icon = "🧭", hint = progress.label, collapsible = false) {
+            CheckpointTimeline(progress.checkpoints, Modifier.padding(top = 4.dp))
+        }
+        SectionCard("Live log", "live-log", Modifier.cardMargin(), icon = "📜", hint = "auto-scroll", collapsible = false) {
+            LogBox(run.lines.takeLast(12))
         }
     }
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label)
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+private fun LogBox(lines: List<String>) {
+    val c = Ui.colors
+    Column(
+        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(c.logBg).padding(8.dp).testTag("live-log-lines"),
+    ) {
+        if (lines.isEmpty()) Text("No output yet", color = c.hint, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+        for (l in lines) Text(l, color = c.logText, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp)
     }
 }
 
 @Composable
-private fun Picker(label: String, options: List<String>, selected: String, enabled: Boolean, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { open = true }, enabled = enabled) { Text(label) }
-    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        for (o in options) {
-            DropdownMenuItem(text = { Text(o) }, onClick = { open = false; onPick(o) })
-        }
-    }
-}
-
-@Composable
-fun StatusCard(run: RunUiState) {
-    val s = run.summary
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Status", style = MaterialTheme.typography.titleMedium)
+private fun RunResultView(form: RunFormState, run: RunUiState, actions: RunActions, modifier: Modifier) {
+    val c = Ui.colors
+    val snap = run.summary
+    val r = snap.result
+    val progress = runCheckpoints(form, run)
+    val failed = progress.failed
+    val success = r.status == "success"
+    val race = parseRaceInfo(run.lines)
+    val suggestions = suggestionsFor(snap, run.lines)
+    ScreenFrame(modifier) {
+        ScreenHeader("Run #${run.runId} · result", hint = "exit ${run.exitCode ?: "?"}")
+        val (bg, fg) = if (success) c.okBg to c.okText else c.dangerBg to c.dangerText
+        Column(
+            Modifier.cardMargin().fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg).padding(12.dp).testTag("result-banner"),
+        ) {
             Text(
                 when {
-                    run.running -> "Running"
-                    run.finished -> "Finished (exit ${run.exitCode ?: "?"})"
-                    else -> "Idle"
+                    success -> "✓ ${r.title}"
+                    failed != null -> "✕ Stopped at checkpoint ${failed.n} · ${failed.title}"
+                    else -> "✕ ${r.title}"
                 },
+                color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             )
-            if (s.latest.isNotBlank()) Text(s.latest)
-            s.countdown?.let { Text("Countdown: $it") }
-            s.bank?.let { Text("Bank: ${it.name}") }
-            s.orderId?.let { Text("Order: $it") }
-            s.quota.available?.let { Text("Quota available: $it") }
-            for (step in s.steps) {
-                Text("${marker(step.status)} ${step.label}${if (step.detail.isNotBlank()) ": ${step.detail}" else ""}")
+            val detail = buildString {
+                r.ttdMessage?.takeIf { it.isNotBlank() }?.let { append("TTD: \"$it\". ") }
+                if (r.message.isNotBlank()) append(r.message)
+            }
+            if (detail.isNotBlank()) Text(detail, color = fg, fontSize = 11.5.sp)
+        }
+        SectionCard("Booking checkpoints", "checkpoints", Modifier.cardMargin(), icon = "🧭", hint = progress.label, collapsible = false) {
+            CheckpointTimeline(progress.checkpoints, Modifier.padding(top = 4.dp))
+        }
+        SectionCard("Timing", "timing", Modifier.cardMargin(), icon = "⏱") {
+            KeyValueRow("Nonce time", race.nonceMs?.let { "$it ms" } ?: UNAVAILABLE, tone = if (race.nonceMs == null) Tone.Muted else Tone.Normal, tag = "nonce")
+            KeyValueRow("Quota open gap", snap.quotaOpenGapMs?.let { "$it ms" } ?: UNAVAILABLE, tone = if (snap.quotaOpenGapMs == null) Tone.Muted else Tone.Normal, tag = "gap")
+            KeyValueRow("Clock offset", snap.clockOffsetMs?.let { "$it ms" } ?: UNAVAILABLE, tone = if (snap.clockOffsetMs == null) Tone.Muted else Tone.Normal, tag = "offset")
+            snap.orderId?.let { KeyValueRow("Order", it, tag = "order") }
+        }
+        SectionCard("Sheet updates", "sheet-updates", Modifier.cardMargin(), icon = "📊") {
+            KeyValueRow("Username lock", if (form.lockHeld) "still held" else "released", tone = if (form.lockHeld) Tone.Amber else Tone.Ok, tag = "lock")
+            KeyValueRow("Marked booked in sheet", UNAVAILABLE, tone = Tone.Muted, tag = "marked")
+            KeyValueRow("Login Details row", UNAVAILABLE, tone = Tone.Muted, tag = "login-details")
+        }
+        if (suggestions.isNotEmpty()) {
+            SectionCard("Suggestions", "suggestions", Modifier.cardMargin(), icon = "💡", collapsible = false) {
+                for (s in suggestions) Text("• ${s.text}", color = c.text, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
             }
         }
+        Row(Modifier.cardMargin().fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ResultButton("View full log", dark = false, Modifier.weight(1f), actions.onViewLog)
+            ResultButton("New booking", dark = true, Modifier.weight(1f), actions.onNewBooking)
+        }
     }
-}
-
-private fun marker(status: String) = when (status) {
-    "done" -> "[x]"
-    "active" -> "[>]"
-    "failed" -> "[!]"
-    "skipped" -> "[-]"
-    else -> "[ ]"
 }
 
 @Composable
-fun ResultCard(run: RunUiState) {
-    val r = run.summary.result
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Result", style = MaterialTheme.typography.titleMedium)
-            Text(r.title)
-            if (r.message.isNotBlank()) Text(r.message)
-            r.ttdMessage?.let { Text("TTD: $it") }
-        }
-    }
+private fun ResultButton(label: String, dark: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = Ui.colors
+    Text(
+        label,
+        color = if (dark) c.chipOnText else c.text, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).background(if (dark) c.chipOn else c.soft)
+            .clickable(role = Role.Button, onClick = onClick).padding(9.dp),
+    )
 }

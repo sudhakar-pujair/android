@@ -3,7 +3,32 @@ package com.srivani.booking.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class AppsScriptUser(val username: String, val attempts: Int?, val bookedCount: Int)
+/**
+ * [locked], [lockedBy] and [bookedToday] are optional: the deployed script's `list` returns only
+ * non-locked usernames and no per-day count, so they stay null (unavailable) unless present.
+ */
+data class AppsScriptUser(
+    val username: String,
+    val attempts: Int?,
+    val bookedCount: Int,
+    val locked: Boolean? = null,
+    val lockedBy: String? = null,
+    val bookedToday: Int? = null,
+)
+
+/** Username pool counts for the UI; null = the list response does not carry that data. */
+data class UsernameStats(val available: Int?, val lockedByOthers: Int?, val bookedToday: Int?)
+
+/** [thisPhone] is the username this phone holds a lock on, so it is not counted as "by others". */
+fun usernameStats(users: List<AppsScriptUser>, thisPhone: String? = null): UsernameStats {
+    val hasLockInfo = users.any { it.locked != null }
+    val hasToday = users.any { it.bookedToday != null }
+    return UsernameStats(
+        available = if (hasLockInfo) users.count { it.locked == false } else users.size,
+        lockedByOthers = if (hasLockInfo) users.count { it.locked == true && it.username != thisPhone } else null,
+        bookedToday = if (hasToday) users.sumOf { it.bookedToday ?: 0 } else null,
+    )
+}
 
 data class LockResult(val ok: Boolean, val error: String? = null)
 
@@ -47,6 +72,9 @@ class AppsScriptClient : AppsScript {
                 username = name,
                 attempts = if (r.has("attempts") && !r.isNull("attempts")) r.optInt("attempts") else null,
                 bookedCount = if (r.opt("bookedCount") is Number) r.optInt("bookedCount") else 0,
+                locked = if (r.opt("locked") is Boolean) r.optBoolean("locked") else null,
+                lockedBy = r.optString("lockedBy", "").ifEmpty { null },
+                bookedToday = if (r.opt("bookedToday") is Number) r.optInt("bookedToday") else null,
             )
         }
     }
